@@ -8,6 +8,18 @@
  * Every meaningful moment is emitted on the bus. Gameplay code here does not
  * play sounds or spawn effects beyond the base particle burst, it reports what
  * happened and lets the audio and effects modules decide.
+ *
+ * TWO THINGS TO KNOW BEFORE EDITING
+ *
+ * 1. Collision is swept, not sampled. A slug covers nearly ten units in a bad
+ *    frame and a rock is four across, so a point test at the end of the step
+ *    misses targets it flew straight through. Everything that moves fast is
+ *    tested against the segment it covered this frame.
+ *
+ * 2. Several paths can end the leg mid frame, because damage can take the hull
+ *    to zero. The moment that happens `leg` is null and anything that touches
+ *    it throws. Every function that can reach `damage()` returns a boolean and
+ *    every caller bails out on true. Keep that discipline in anything new.
  */
 
 import * as THREE from 'three';
@@ -18,9 +30,10 @@ import { S, holdFree } from '../state.js';
 import { emit } from '../bus.js';
 import {
   rocks, foes, bolts, slugs, puffs,
-  spawnRock, spawnSlug, spawnBolt, puff, despawn
+  spawnRock, spawnSlug, spawnBolt, puff, despawn,
+  setRockDanger, pulseRockDanger, setGrabberLatched, pulseHaulerWeak
 } from '../scene/entities.js';
-import { flyShip, muzzle } from '../scene/ship.js';
+import { flyShip } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, resetLook } from '../scene/camera.js';
 import { updateCockpit } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
@@ -55,12 +68,13 @@ export function stepFlight(dt, t) {
 
   const FWD = LEG.forwardSpeed * dt;
 
+  updateSystems(dt);
   steer(dt, t);
   fire(dt);
   streamOre(dt);
   scheduleWaves(dt);
 
-  if (updateRocks(dt, FWD)) return;
+  if (updateRocks(dt, FWD, t)) return;
   if (updateFoes(dt, t, FWD)) return;
   updateSlugs(dt);
   if (updateBolts(dt)) return;
@@ -68,7 +82,117 @@ export function stepFlight(dt, t) {
 
   updateCockpit(t, leg, vx);
 
-  if (leg.t >= leg.len && !leg.active) end(false);
+  // The leg ends when the clock runs out and the sky is clear. The overrun is
+  // a safety valve: nothing, not a station keeping hauler and not a bug, is
+  // allowed to leave a child flying forever.
+  if (leg.t >= leg.len && !leg.active) { end(false); return; }
+  if (leg.t >= leg.len + LEG.overrun) { end(false); return; }
+}
+
+/* ============================================================
+   BATTLE DAMAGE
+   ============================================================ */
+
+/**
+ * Tick the ship's knocked out systems back to health.
+ *
+ * Damage here is always temporary. Design pillar three says no hard fail, and
+ * a permanent handicap inside a run is a slow motion version of one, so the
+ * crew always patch it and the player always gets their ship back.
+ *
+ * @param {number} dt
+ */
+function updateSystems(dt) {
+  if (leg.systemGrace > 0) leg.systemGrace -= dt;
+  if (leg.rockGrace > 0) leg.rockGrace -= dt;
+
+  if (leg.engineDown > 0) {
+    leg.engineDown -= dt;
+    if (leg.engineDown <= 0) { leg.engineDown = 0; systemRestored('engine'); }
+  }
+  if (leg.gunDown > 0) {
+    leg.gunDown -= dt;
+    if (leg.gunDown <= 0) { leg.gunDown = 0; systemRestored('gun'); }
+  }
+}
+
+/** @param {'engine'|'gun'} system */
+function systemRestored(system) {
+  leg.systemGrace = SHIP.systemGraceSeconds;
+  emit('ship:system', { system, down: false, seconds: 0 });
+}
+
+/**
+ * Decide whether a hit knocked something loose.
+ *
+ * Only ever one system at a time, only from a hit that was genuinely solid,
+ * and never twice in quick succession. A ten year old can hold one thing being
+ * wrong with the ship in their head. Two is just noise.
+ *
+ * @param {number} share the hit as a fraction of max hull
+ * @returns {'engine'|'gun'|null}
+ */
+function breakSystem(share) {
+  if (leg.systemGrace > 0) return null;
+  if (share < SHIP.systemHitFraction) return null;
+  if (leg.engineDown > 0 || leg.gunDown > 0) return null;
+  if (Math.random() >= SHIP.systemChance) return null;
+
+  const system = Math.random() < SHIP.systemEngineShare ? 'engine' : 'gun';
+  if (system === 'engine') leg.engineDown = SHIP.systemDownSeconds;
+  else leg.gunDown = SHIP.systemDownSeconds;
+
+  emit('ship:system', { system, down: true, seconds: SHIP.systemDownSeconds });
+  return system;
+}
+
+/**
+ * Apply hull damage.
+ *
+ * Emits the one event the cockpit and the effects layer build the whole
+ * visible battle damage story on, so the shape of this payload is a contract.
+ * See the catalogue in bus.js.
+ *
+ * @param {number} n hull points
+ * @param {'rock'|'bolt'|'ram'|'grab'} source
+ * @param {THREE.Vector3} [pos] where it landed, in world space
+ * @returns {boolean} true if this ended the leg, and the caller must bail out
+ */
+export function damage(n, source, pos) {
+  if (n <= 0) return false;
+
+  S.hull -= n;
+  const hull = Math.max(0, S.hull);
+  const hullMax = S.hullMax;
+  const frac = hullMax > 0 ? hull / hullMax : 0;
+  const share = hullMax > 0 ? n / hullMax : 0;
+
+  // A word for how hard it landed, so effects do not have to invent a scale.
+  const severity = share >= SHIP.heavyHitFraction ? 'heavy'
+    : (share < SHIP.grazeHitFraction ? 'graze' : 'hit');
+
+  // Nothing gets knocked loose by the blow that ends the run. The abort screen
+  // is the story at that point.
+  const system = hull > 0 ? breakSystem(share) : null;
+
+  emit('ship:damage', {
+    amount: n,
+    hull,
+    hullMax,
+    frac,
+    source,
+    severity,
+    system,
+    pos: pos ? pos.clone() : null
+  });
+
+  if (S.hull <= 0) {
+    S.hull = 0;
+    emit('ship:abort', {});
+    end(true);
+    return true;
+  }
+  return false;
 }
 
 /* ============================================================
@@ -79,8 +203,13 @@ function steer(dt, t) {
   const { ax, ay } = readSteering(px, py);
   const look = readLook();
 
-  vx += ax * SHIP.accelX * dt;
-  vy += ay * SHIP.accelY * dt;
+  // A coughing engine does not stop the ship, it makes it heavy. The player
+  // can still fly, they just cannot dart, which is legible the instant they
+  // try to dodge something.
+  const thrust = leg.engineDown > 0 ? SHIP.engineSteerFactor : 1;
+
+  vx += ax * SHIP.accelX * thrust * dt;
+  vy += ay * SHIP.accelY * thrust * dt;
 
   // Damping is expressed per 60fps frame, so normalise it to the real step.
   const damp = Math.pow(SHIP.damping, dt * 60);
@@ -105,8 +234,14 @@ function fire(dt) {
   fireCool -= dt;
   if (!readFire() || fireCool > 0) return;
 
-  const rate = GUN.baseCooldown - (S.gunLevel - 1) * GUN.cooldownPerLevel;
-  fireCool = Math.max(GUN.minCooldown, rate);
+  let rate = Math.max(
+    GUN.minCooldown,
+    GUN.baseCooldown - (S.gunLevel - 1) * GUN.cooldownPerLevel
+  );
+  // A jammed gun still fires, it just labours. Taking the gun away entirely
+  // would leave a child with nothing to do but wait.
+  if (leg.gunDown > 0) rate *= GUN.jamFactor;
+  fireCool = rate;
 
   // In the cockpit the gun follows the pilot's eye, so where you look is
   // where you shoot. In chase view it fires straight down the hull.
@@ -123,7 +258,7 @@ function fire(dt) {
   const mz = GUN.muzzle.z + _aim.z * 0.6;
 
   spawnSlug(mx, my, mz, _aim);
-  emit('gun:fire', { x: mx, y: my, z: mz, level: S.gunLevel });
+  emit('gun:fire', { x: mx, y: my, z: mz, level: S.gunLevel, jammed: leg.gunDown > 0 });
 }
 
 /* ============================================================
@@ -139,8 +274,15 @@ function streamOre(dt) {
 }
 
 function scheduleWaves(dt) {
-  if (leg.active || leg.wave >= leg.maxWaves) return;
+  // No wave may be launched once the dock is in reach, or the run cannot end.
+  if (leg.active || leg.wave >= leg.maxWaves || leg.t >= leg.len) return;
+
+  const before = leg.countdown;
   leg.countdown -= dt;
+
+  if (before > LEG.waveWarnAt && leg.countdown <= LEG.waveWarnAt) {
+    emit('wave:warn', { wave: leg.wave + 1 });
+  }
   if (leg.countdown <= 0) startWave();
 }
 
@@ -148,12 +290,21 @@ function scheduleWaves(dt) {
    ENTITIES
    ============================================================ */
 
+/** Scratch for swept tests. Reused every frame, never allocated in the loop. */
+const _prev = new THREE.Vector3();
+const _hitPos = new THREE.Vector3();
+
 /** @returns {boolean} true if the leg ended and the frame must bail out */
-function updateRocks(dt, FWD) {
+function updateRocks(dt, FWD, t) {
+  pulseRockDanger(t);
+
+  const warnR2 = ROCKS.warnRadius * ROCKS.warnRadius;
+
   for (let i = rocks.length - 1; i >= 0; i--) {
     const o = rocks[i];
     const u = o.userData;
 
+    _prev.copy(o.position);
     o.position.z += FWD;
     o.rotation.x += u.spin.x * dt;
     o.rotation.y += u.spin.y * dt;
@@ -163,11 +314,35 @@ function updateRocks(dt, FWD) {
       continue;
     }
 
-    if (hitShip(o, ROCKS.shipHitRadius)) {
+    // A chunk that is lined up with the ship lights up. Chunks do not move in
+    // x or y, so this tracks live as the player steers, which turns it into an
+    // instruction rather than a warning: get out of the way.
+    const dx = o.position.x - px;
+    const dy = o.position.y - py;
+    const onLine = o.position.z > ROCKS.warnZ &&
+      o.position.z < COLLISION.slabFar &&
+      (dx * dx + dy * dy) < warnR2;
+    setRockDanger(o, onLine);
+
+    if (onLine && !leg.rockWarned) {
+      leg.rockWarned = true;
+      emit('rock:near', { ore: u.ore, pos: o.position.clone() });
+    }
+
+    if (sweptHitShip(_prev, o.position, ROCKS.shipHitRadius, COLLISION.rockForgiveness)) {
+      // The hull shoulders through a cluster. Without this a single bad drift
+      // through three chunks costs a third of the ship.
+      const bites = leg.rockGrace <= 0;
+
+      _hitPos.copy(o.position);
       puff(o.position, ORE[u.ore].col, FX.puffRockCrash);
-      emit('rock:crash', { ore: u.ore, pos: o.position.clone() });
+      emit('rock:crash', { ore: u.ore, pos: o.position.clone(), damaged: bites });
       despawn(o); rocks.splice(i, 1);
-      if (damage(ROCKS.crashDamage, 'rock')) return true;
+
+      if (bites) {
+        leg.rockGrace = ROCKS.crashGrace;
+        if (damage(ROCKS.crashDamage, 'rock', _hitPos)) return true;
+      }
     }
   }
   return false;
@@ -181,11 +356,25 @@ function updateFoes(dt, t, FWD) {
     const cfg = FOES[u.kind];
 
     if (u.fleeing) {
-      o.position.z += 140 * dt;
-      o.position.y += 20 * dt;
+      o.position.z += FOES.fleeSpeed * dt;
+      o.position.y += FOES.fleeRise * dt;
+      o.rotation.z += dt * 3;
       if (o.position.z > FOES.despawnZ + 10) { despawn(o); foes.splice(i, 1); }
       continue;
     }
+
+    // A grabber on the hull is its own little scene and skips everything else.
+    if (u.latched > 0) {
+      if (updateLatched(o, dt)) return true;
+      continue;
+    }
+
+    if (u.kind === 'hauler') {
+      if (updateHauler(o, dt, t)) return true;
+      continue;
+    }
+
+    _prev.copy(o.position);
 
     o.position.z += FWD * cfg.closeSpeed;
     o.position.x += (px - o.position.x) * cfg.track * dt;
@@ -196,27 +385,34 @@ function updateFoes(dt, t, FWD) {
       u.cool -= dt;
       if (u.cool <= 0 && o.position.z < FOES.stinger.fireBeyondZ) {
         spawnBolt(o, px, py);
-        emit('bolt:fire', { pos: o.position.clone() });
+        emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
         u.cool = FOES.stinger.fireCoolMin +
           Math.random() * (FOES.stinger.fireCoolMax - FOES.stinger.fireCoolMin);
       }
     }
 
-    if (hitShip(o, cfg.hitRadius)) {
+    if (sweptHitShip(_prev, o.position, cfg.hitRadius)) {
+      if (u.kind === 'grabber') {
+        // It does not steal on contact any more. It grabs hold, and for one
+        // second the player can shoot it off. That second is the whole point.
+        u.latched = FOES.grabber.latchSeconds;
+        u.latchAngle = Math.atan2(o.position.y - py, o.position.x - px);
+        setGrabberLatched(o, true);
+        emit('grabber:latch', {
+          pos: o.position.clone(),
+          seconds: FOES.grabber.latchSeconds
+        });
+        continue;
+      }
+
       const pos = o.position.clone();
+      _hitPos.copy(o.position);
       puff(o.position, 0xff8a5c, FX.puffRam);
       despawn(o); foes.splice(i, 1);
       leg.alive--;
+      emit('foe:die', { kind: u.kind, pos });
 
-      if (u.kind === 'grabber') {
-        // A grab can itself end the leg, when the hold is empty and the
-        // grabber takes it out on the hull instead.
-        if (steal(pos)) return true;
-      } else {
-        emit('foe:die', { kind: u.kind, pos });
-        if (damage(FOES.stinger.ramDamage, 'ram')) return true;
-      }
-
+      if (damage(FOES.stinger.ramDamage, 'ram', _hitPos)) return true;
       if (leg.alive <= 0) waveCleared();
       continue;
     }
@@ -231,79 +427,240 @@ function updateFoes(dt, t, FWD) {
   return false;
 }
 
+/**
+ * A grabber riding the hull.
+ *
+ * It clings just ahead of the nose at a fixed angle, well inside the gun's
+ * hit radius, so firing straight ahead in chase view connects and in the
+ * cockpit the player only has to look at it.
+ *
+ * @param {THREE.Group} o
+ * @param {number} dt
+ * @returns {boolean} true if the leg ended
+ */
+function updateLatched(o, dt) {
+  const u = o.userData;
+  const G = FOES.grabber;
+
+  u.latched -= dt;
+  o.position.set(
+    px + Math.cos(u.latchAngle) * G.latchRadius,
+    py + Math.sin(u.latchAngle) * G.latchRadius,
+    G.latchZ
+  );
+  o.rotation.z += dt * G.latchSpin;
+
+  if (u.latched > 0) return false;
+
+  // Time is up. It takes what it came for and peels off.
+  u.latched = 0;
+  u.fleeing = true;
+  setGrabberLatched(o, false);
+  leg.alive--;
+
+  const pos = o.position.clone();
+  _hitPos.copy(o.position);
+  if (steal(pos, _hitPos)) return true;
+
+  if (leg.alive <= 0) waveCleared();
+  return false;
+}
+
+/**
+ * The hauler. It holds station ahead of the ship and shells it, and the only
+ * thing that hurts it is the drive pod glowing on its flank.
+ *
+ * It never rams and it never chases, so it cannot corner anybody. If it is
+ * still up when the dock comes into reach it breaks off, which means a player
+ * who cannot beat it still finishes the run and still gets paid.
+ *
+ * @param {THREE.Group} o
+ * @param {number} dt @param {number} t
+ * @returns {boolean} true if the leg ended
+ */
+function updateHauler(o, dt, t) {
+  const u = o.userData;
+  const H = FOES.hauler;
+
+  if (leg.t >= leg.len) {
+    u.fleeing = true;
+    leg.boss = null;
+    leg.alive--;
+    emit('foe:escape', { kind: 'hauler' });
+    if (leg.alive <= 0) waveCleared();
+    return false;
+  }
+
+  o.position.z += (H.holdZ - o.position.z) * H.approachRate * dt;
+  o.position.x = u.baseX + Math.sin(t * H.driftRate * Math.PI * 2 + u.phase) * H.driftX;
+  o.position.y = u.baseY + Math.sin(t * H.driftRate * Math.PI * 3 + u.phase) * 2;
+
+  // Cached once a frame so every slug can test against it without walking the
+  // scene graph again.
+  u.weak.getWorldPosition(u.weakPos);
+  pulseHaulerWeak(t, u.hp / u.hpMax);
+
+  u.cool -= dt;
+  if (u.cool <= 0) {
+    for (let s = 0; s < H.salvo; s++) spawnBolt(o, px, py, H.salvoSpread);
+    emit('bolt:fire', { kind: 'hauler', pos: o.position.clone() });
+    u.cool = H.fireCoolMin + Math.random() * (H.fireCoolMax - H.fireCoolMin);
+  }
+  return false;
+}
+
+/**
+ * Player slugs.
+ *
+ * Cannot end the leg, so it returns nothing. Do not add anything here that
+ * calls damage() without changing that.
+ *
+ * @param {number} dt
+ */
 function updateSlugs(dt) {
   const step = GUN.slugSpeed * dt;
 
   for (let i = slugs.length - 1; i >= 0; i--) {
     const o = slugs[i];
-    o.position.addScaledVector(o.userData.dir, step);
-    o.userData.travelled += step;
+    const u = o.userData;
+
+    u.prev.copy(o.position);
+    o.position.addScaledVector(u.dir, step);
+    u.travelled += step;
 
     // Range limited rather than plane limited, because a slug fired sideways
     // out of the cockpit would otherwise live forever.
-    if (o.userData.travelled > GUN.slugRange) {
+    if (u.travelled > GUN.slugRange) {
       despawn(o); slugs.splice(i, 1);
       continue;
     }
 
-    let consumed = false;
-
-    // Rocks first, so a chunk in front of a hostile shields it.
+    // Rocks first, so a chunk in front of a hostile shields it. Within each
+    // list the nearest hit along the segment wins, which matters now that a
+    // single frame's travel can cross several targets.
+    let hitRock = -1, hitRockT = 2;
     for (let j = rocks.length - 1; j >= 0; j--) {
       const r = rocks[j];
-      if (o.position.distanceTo(r.position) < r.userData.r + GUN.slugRockPad) {
-        mine(r);
-        despawn(r); rocks.splice(j, 1);
-        consumed = true;
-        break;
+      const rad = r.userData.r + GUN.slugRockPad;
+      if (segDistSq(u.prev, o.position, r.position) < rad * rad && segT < hitRockT) {
+        hitRockT = segT;
+        hitRock = j;
       }
     }
 
-    if (!consumed) {
-      for (let j = foes.length - 1; j >= 0; j--) {
-        const f = foes[j];
-        if (f.userData.fleeing) continue;
-        if (o.position.distanceTo(f.position) >= GUN.slugFoeRadius) continue;
+    if (hitRock >= 0) {
+      const r = rocks[hitRock];
+      mine(r);
+      despawn(r); rocks.splice(hitRock, 1);
+      despawn(o); slugs.splice(i, 1);
+      continue;
+    }
 
-        f.userData.hp--;
-        puff(o.position, 0xbdf5d8, FX.puffFoeHit);
-        emit('foe:hit', { kind: f.userData.kind, pos: o.position.clone(), hp: f.userData.hp });
+    let hitFoe = -1, hitFoeT = 2, hitWeak = false;
+    for (let j = foes.length - 1; j >= 0; j--) {
+      const f = foes[j];
+      const fu = f.userData;
+      if (fu.fleeing) continue;
 
-        if (f.userData.hp <= 0) {
-          const pos = f.position.clone();
-          puff(f.position, 0xff8a5c, FX.puffFoeDie);
-          emit('foe:die', { kind: f.userData.kind, pos });
-          S.stats.hostilesDowned++;
-          leg.downed++;
-          despawn(f); foes.splice(j, 1);
-          leg.alive--;
-          if (leg.alive <= 0) waveCleared();
+      if (fu.kind === 'hauler') {
+        // The pod is the only thing worth hitting. Anywhere else the slug
+        // clangs off the plating and dies, which is how the lesson lands.
+        if (segDistSq(u.prev, o.position, fu.weakPos) < GUN.slugWeakRadius * GUN.slugWeakRadius) {
+          if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitWeak = true; }
+        } else if (segDistSq(u.prev, o.position, f.position) < fu.r * fu.r) {
+          if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitWeak = false; }
         }
-        consumed = true;
-        break;
+        continue;
+      }
+
+      if (segDistSq(u.prev, o.position, f.position) < GUN.slugFoeRadius * GUN.slugFoeRadius) {
+        if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitWeak = false; }
       }
     }
 
-    if (consumed) { despawn(o); slugs.splice(i, 1); }
+    if (hitFoe >= 0) {
+      hitHostile(hitFoe, hitWeak, o.position);
+      despawn(o); slugs.splice(i, 1);
+    }
   }
+}
+
+/**
+ * Land a slug on a hostile.
+ * @param {number} j index into foes
+ * @param {boolean} weak did it find a hauler's drive pod
+ * @param {THREE.Vector3} at where the slug was
+ */
+function hitHostile(j, weak, at) {
+  const f = foes[j];
+  const u = f.userData;
+
+  if (u.kind === 'hauler' && !weak) {
+    // Armour. No damage, but it has to make a noise or it reads as a bug.
+    puff(at, 0xdedede, FX.puffFoeHit);
+    emit('foe:hit', { kind: 'hauler', pos: at.clone(), hp: u.hp, blocked: true });
+    return;
+  }
+
+  u.hp--;
+  puff(at, 0xbdf5d8, FX.puffFoeHit);
+  emit('foe:hit', { kind: u.kind, pos: at.clone(), hp: u.hp, blocked: false });
+
+  if (u.hp > 0) return;
+
+  const pos = f.position.clone();
+  puff(f.position, 0xff8a5c, u.kind === 'hauler' ? FOES.hauler.dieBurst : FX.puffFoeDie);
+
+  // Shot off the hull with nothing to show for it. This is the save, and it
+  // deserves its own event so it can be celebrated properly.
+  if (u.latched > 0) emit('grabber:shakeoff', { pos });
+
+  emit('foe:die', { kind: u.kind, pos });
+  S.stats.hostilesDowned++;
+  leg.downed++;
+
+  if (u.kind === 'hauler') {
+    // The hold splits open. Free ore, right where the player is already
+    // pointing, which is the reward for winning the fight.
+    const H = FOES.hauler;
+    for (let k = 0; k < H.dropRocks; k++) {
+      spawnRock(
+        f.position.x + (Math.random() - 0.5) * H.dropSpreadX,
+        f.position.y + (Math.random() - 0.5) * H.dropSpreadY,
+        f.position.z + (Math.random() - 0.5) * H.dropSpreadZ
+      );
+    }
+    leg.boss = null;
+  }
+
+  despawn(f); foes.splice(j, 1);
+  leg.alive--;
+  if (leg.alive <= 0) waveCleared();
 }
 
 /** @returns {boolean} true if the leg ended */
 function updateBolts(dt) {
+  const step = FOES.bolt.speed * dt;
+
   for (let i = bolts.length - 1; i >= 0; i--) {
     const o = bolts[i];
-    o.userData.prev.copy(o.position);
-    o.position.addScaledVector(o.userData.dir, FOES.bolt.speed * dt);
+    const u = o.userData;
+
+    u.prev.copy(o.position);
+    o.position.addScaledVector(u.dir, step);
 
     if (o.position.z > FOES.bolt.despawnZ || o.position.z < FOES.bolt.maxRangeZ) {
       despawn(o); bolts.splice(i, 1);
       continue;
     }
 
-    if (hitShip(o, FOES.bolt.hitRadius)) {
+    // A bolt covers three units in a bad frame, so it is tested against the
+    // line it flew rather than the point it landed on.
+    if (sweptHitShip(u.prev, o.position, FOES.bolt.hitRadius)) {
+      _hitPos.copy(o.position);
       puff(o.position, 0xff5a3c, FX.puffBolt);
       despawn(o); bolts.splice(i, 1);
-      if (damage(FOES.bolt.damage, 'bolt')) return true;
+      if (damage(FOES.bolt.damage, 'bolt', _hitPos)) return true;
     }
   }
   return false;
@@ -329,22 +686,107 @@ function updatePuffs(dt, FWD) {
 }
 
 /* ============================================================
-   INTERACTIONS
+   COLLISION
    ============================================================ */
 
 /**
- * Cheap 2D radial test inside a z slab around the ship.
+ * Where along the last segment test the closest approach happened, 0 to 1.
+ * Written by `segDistSq`, read immediately after. Module scoped so the test
+ * can return a number without allocating a result object per call, and there
+ * are thousands of these calls a second.
+ */
+let segT = 0;
+
+/**
+ * Squared distance from a point to the segment a to b.
+ * @param {THREE.Vector3} a @param {THREE.Vector3} b @param {THREE.Vector3} p
+ * @returns {number}
+ */
+function segDistSq(a, b, p) {
+  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+  const apx = p.x - a.x, apy = p.y - a.y, apz = p.z - a.z;
+  const denom = abx * abx + aby * aby + abz * abz;
+
+  let t = denom > 1e-9 ? (apx * abx + apy * aby + apz * abz) / denom : 0;
+  if (t < 0) t = 0; else if (t > 1) t = 1;
+  segT = t;
+
+  const cx = a.x + abx * t - p.x;
+  const cy = a.y + aby * t - p.y;
+  const cz = a.z + abz * t - p.z;
+  return cx * cx + cy * cy + cz * cz;
+}
+
+/**
+ * Cheap 2D radial test inside a z slab around the ship. Point sampled, so it
+ * is only correct for things that barely move. Kept for anything that wants a
+ * snapshot answer.
+ *
  * @param {THREE.Object3D} obj
  * @param {number} rad
+ * @param {number} [scale] squared radius scale, defaults to COLLISION.forgiveness
  * @returns {boolean}
  */
-export function hitShip(obj, rad) {
+export function hitShip(obj, rad, scale) {
   const z = obj.position.z;
   if (z < COLLISION.slabNear || z > COLLISION.slabFar) return false;
   const dx = obj.position.x - px;
   const dy = obj.position.y - py;
-  return (dx * dx + dy * dy) < rad * rad * COLLISION.forgiveness;
+  const s = scale === undefined ? COLLISION.forgiveness : scale;
+  return (dx * dx + dy * dy) < rad * rad * s;
 }
+
+/**
+ * Swept version of the same test.
+ *
+ * The ship is modelled as a vertical column at (px, py) spanning the collision
+ * slab in z, which is exactly what the old point test assumed, only now the
+ * moving object is a segment rather than a dot. The segment is clipped to the
+ * slab first, then the closest approach in x and y decides the hit.
+ *
+ * This is what stops a fast bolt or a fast slug from stepping straight over
+ * the player between two frames.
+ *
+ * @param {THREE.Vector3} prev where it was
+ * @param {THREE.Vector3} pos  where it is
+ * @param {number} rad
+ * @param {number} [scale] squared radius scale, defaults to COLLISION.forgiveness
+ * @returns {boolean}
+ */
+export function sweptHitShip(prev, pos, rad, scale) {
+  const dz = pos.z - prev.z;
+  let t0 = 0, t1 = 1;
+
+  if (Math.abs(dz) < 1e-6) {
+    if (prev.z < COLLISION.slabNear || prev.z > COLLISION.slabFar) return false;
+  } else {
+    let ta = (COLLISION.slabNear - prev.z) / dz;
+    let tb = (COLLISION.slabFar - prev.z) / dz;
+    if (ta > tb) { const swap = ta; ta = tb; tb = swap; }
+    t0 = ta > 0 ? ta : 0;
+    t1 = tb < 1 ? tb : 1;
+    if (t0 > t1) return false;
+  }
+
+  const ax = prev.x + (pos.x - prev.x) * t0;
+  const ay = prev.y + (pos.y - prev.y) * t0;
+  const bx = prev.x + (pos.x - prev.x) * t1;
+  const by = prev.y + (pos.y - prev.y) * t1;
+
+  const abx = bx - ax, aby = by - ay;
+  const denom = abx * abx + aby * aby;
+  let t = denom > 1e-9 ? ((px - ax) * abx + (py - ay) * aby) / denom : 0;
+  if (t < 0) t = 0; else if (t > 1) t = 1;
+
+  const cx = ax + abx * t - px;
+  const cy = ay + aby * t - py;
+  const s = scale === undefined ? COLLISION.forgiveness : scale;
+  return (cx * cx + cy * cy) < rad * rad * s;
+}
+
+/* ============================================================
+   INTERACTIONS
+   ============================================================ */
 
 /** @param {THREE.Mesh} rock */
 function mine(rock) {
@@ -358,17 +800,18 @@ function mine(rock) {
     puff(rock.position, ORE[key].col, FX.puffRockMine);
     emit('rock:mine', { ore: key, amount: got, pos: rock.position.clone() });
   } else {
-    puff(rock.position, 0x888888, 12);
+    puff(rock.position, 0x888888, FX.puffFoeHit);
     emit('hold:full', { ore: key, pos: rock.position.clone() });
   }
 }
 
 /**
- * A grabber reached the ship.
- * @param {THREE.Vector3} pos
+ * A grabber finished its wind up and took something.
+ * @param {THREE.Vector3} pos cloned, for the event
+ * @param {THREE.Vector3} hitPos scratch, for the damage event
  * @returns {boolean} true if this ended the leg
  */
-function steal(pos) {
+function steal(pos, hitPos) {
   const oreOptions = Object.keys(S.ore).filter(k => S.ore[k] > 0);
 
   if (oreOptions.length) {
@@ -388,26 +831,7 @@ function steal(pos) {
   }
 
   emit('grabber:steal', { kind: 'nothing', amount: 0, pos });
-  return damage(FOES.grabber.emptyHandedDamage, 'grab');
-}
-
-/**
- * Apply hull damage.
- * @param {number} n
- * @param {string} source
- * @returns {boolean} true if this ended the leg
- */
-export function damage(n, source) {
-  S.hull -= n;
-  emit('ship:damage', { amount: n, hull: Math.max(0, S.hull), hullMax: S.hullMax, source });
-
-  if (S.hull <= 0) {
-    S.hull = 0;
-    emit('ship:abort', {});
-    end(true);
-    return true;
-  }
-  return false;
+  return damage(FOES.grabber.emptyHandedDamage, 'grab', hitPos);
 }
 
 /** @param {boolean} crashed */

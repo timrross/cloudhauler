@@ -4,6 +4,12 @@
  * The dome is a single inward facing sphere with a procedurally banded
  * texture, so there are no image assets and no network dependency.
  * Clouds are sprites that stream past and recycle.
+ *
+ * Speed is mostly a lie told by things close to the camera. The clouds are
+ * hundreds of units out and barely move across the eye, so the sense of a heavy
+ * ship shoving through weather comes from the streaks: thin bright scratches of
+ * vapour whipping past the canopy, drawn as one LineSegments and therefore one
+ * draw call for the lot.
  */
 
 import * as THREE from 'three';
@@ -13,6 +19,15 @@ import { scene } from './setup.js';
 let giant = null;
 /** @type {THREE.Sprite[]} */
 const clouds = [];
+
+/** One geometry holding every streak, two vertices each. */
+let streaks = null;
+let streakPos = null;
+
+const reduceMotion =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false;
 
 /** Banded gas giant sky dome. */
 function makeGiant() {
@@ -63,10 +78,61 @@ function cloudTexture() {
   return tex;
 }
 
+/** The sun, seen through the cloud deck. A hard core inside a wide bloom. */
+function sunTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const rg = g.createRadialGradient(64, 64, 2, 64, 64, 63);
+  rg.addColorStop(0, 'rgba(255,250,235,0.95)');
+  rg.addColorStop(0.10, 'rgba(255,226,180,0.62)');
+  rg.addColorStop(0.36, 'rgba(240,160,63,0.20)');
+  rg.addColorStop(1, 'rgba(200,110,40,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Seed one streak, both of its vertices.
+ * @param {number} i streak index
+ * @param {boolean} spread true to scatter it anywhere in the tunnel, which is
+ *   what the first frame wants, false to send it right to the far end
+ */
+function seedStreak(i, spread) {
+  const z = spread
+    ? SKY.streakRecycleZ - Math.random() * (SKY.streakDepth + SKY.streakRecycleZ)
+    : -SKY.streakDepth - Math.random() * 30;
+  const x = (Math.random() - 0.5) * SKY.streakSpreadX;
+  const y = (Math.random() - 0.5) * SKY.streakSpreadY;
+  const len = SKY.streakLength * (0.5 + Math.random());
+  streakPos[i * 6] = x;
+  streakPos[i * 6 + 1] = y;
+  streakPos[i * 6 + 2] = z;
+  streakPos[i * 6 + 3] = x;
+  streakPos[i * 6 + 4] = y;
+  streakPos[i * 6 + 5] = z - len;
+}
+
 /** Build the sky. Call once. */
 export function buildSky() {
   giant = makeGiant();
   scene.add(giant);
+
+  const sun = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: sunTexture(),
+    color: SKY.sunColour,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false
+  }));
+  sun.scale.set(SKY.sunSize, SKY.sunSize, 1);
+  sun.position.set(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z);
+  sun.renderOrder = -2;
+  scene.add(sun);
 
   const tex = cloudTexture();
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false });
@@ -82,6 +148,23 @@ export function buildSky() {
     scene.add(s);
     clouds.push(s);
   }
+
+  if (reduceMotion) return;
+
+  streakPos = new Float32Array(SKY.streakCount * 6);
+  for (let i = 0; i < SKY.streakCount; i++) seedStreak(i, true);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+  streaks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+    color: SKY.streakColour,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false
+  }));
+  streaks.frustumCulled = false;
+  scene.add(streaks);
 }
 
 /**
@@ -102,4 +185,22 @@ export function updateSky(dt, flying) {
       cl.position.y = (Math.random() - 0.5) * SKY.cloudSpreadY;
     }
   }
+
+  if (!streaks) return;
+
+  // Streaks only belong to flight. On a menu they would read as rain on a
+  // parked ship, so they fade out instead of stopping dead.
+  const want = flying ? SKY.streakOpacity : 0;
+  const m = streaks.material;
+  m.opacity += (want - m.opacity) * Math.min(1, dt * 3);
+  streaks.visible = m.opacity > 0.01;
+  if (!streaks.visible) return;
+
+  const step = SKY.streakSpeed * dt;
+  for (let i = 0; i < SKY.streakCount; i++) {
+    streakPos[i * 6 + 2] += step;
+    streakPos[i * 6 + 5] += step;
+    if (streakPos[i * 6 + 5] > SKY.streakRecycleZ) seedStreak(i, false);
+  }
+  streaks.geometry.attributes.position.needsUpdate = true;
 }

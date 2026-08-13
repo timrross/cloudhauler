@@ -105,7 +105,8 @@ export function writeSave() {
       runs: S.runs,
       stats: S.stats,
       view: S.view,
-      muted: S.muted
+      muted: S.muted,
+      tutorialDone: S.tutorialDone
     }));
   } catch (e) {
     // Quota, private browsing, or a hostile environment. Stop trying.
@@ -153,6 +154,8 @@ export function loadGame() {
 
   S.view  = (d.view === 'chase' || d.view === 'cockpit') ? d.view : START.view;
   S.muted = d.muted === true;
+  // Anything other than a stored true means the training has not been finished.
+  S.tutorialDone = d.tutorialDone === true;
 
   return true;
 }

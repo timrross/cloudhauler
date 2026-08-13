@@ -11,12 +11,22 @@
  *
  * Touch always steers by dragging, in both views, because a finger cannot do
  * two jobs at once.
+ *
+ * Two rules run through all of it:
+ *
+ *   Last input wins.  A player who reaches for the keys gets the keys. A
+ *   player who then moves the mouse gets the mouse. Neither device may keep
+ *   a claim on the ship after the player has stopped using it.
+ *
+ *   Nothing latches.  Every mode flag is recomputed from the event that just
+ *   arrived, never accumulated, so a hybrid laptop cannot end up stuck in a
+ *   state it can only leave by reloading.
  */
 
 import * as THREE from 'three';
 import { emit } from '../bus.js';
 import { S } from '../state.js';
-import { BOUNDS, CAMERA } from '../data.js';
+import { BOUNDS, CAMERA, SHIP } from '../data.js';
 
 const DEG = Math.PI / 180;
 
@@ -29,7 +39,14 @@ export let pointerDown = false;
 /** Normalised steering aim in -1..1, or null when the pointer is not steering. */
 export let pointerAim = null;
 
-/** Is the player using touch right now. Re-evaluated on every pointer event. */
+/**
+ * Is the player driving with touch right now.
+ *
+ * Recomputed from the pointerType of every pointer event, so picking up the
+ * mouse on a hybrid machine hands control straight back to the mouse. This
+ * drives autofire, and a latched version of it meant one screen tap made the
+ * gun run for the rest of the session.
+ */
 export let touchActive = false;
 
 /** Where the mouse is, normalised to -1..1, for free look. */
@@ -37,6 +54,19 @@ const lookNorm = { x: 0, y: 0 };
 
 /** Smoothed target head angles, radians. Consumed by the camera. */
 const look = { yaw: 0, pitch: 0 };
+
+/**
+ * Raw client pixels of the last pointer position the ship was steered from.
+ * A resting mouse drifts by a pixel or two, and without a threshold that
+ * drift is enough to take the ship back off the keyboard.
+ */
+const claim = { x: 0, y: 0, valid: false };
+
+/** Keys that count as a steering command, and so revoke the pointer's claim. */
+const STEER_KEYS = {
+  w: 1, a: 1, s: 1, d: 1,
+  arrowup: 1, arrowdown: 1, arrowleft: 1, arrowright: 1
+};
 
 /**
  * Convert a pointer event to a normalised position, with a little gain so the
@@ -47,8 +77,8 @@ function normPos(e) {
   const x = (e.clientX / window.innerWidth) * 2 - 1;
   const y = -((e.clientY / window.innerHeight) * 2 - 1);
   return {
-    x: THREE.MathUtils.clamp(x * 1.35, -1, 1),
-    y: THREE.MathUtils.clamp(y * 1.6, -1, 1)
+    x: THREE.MathUtils.clamp(x * SHIP.pointerGainX, -1, 1),
+    y: THREE.MathUtils.clamp(y * SHIP.pointerGainY, -1, 1)
   };
 }
 
@@ -62,6 +92,30 @@ function updateLookTarget() {
     : lookNorm.y * L.pitchDownMax * DEG;
 }
 
+/**
+ * Has the pointer moved far enough since it last held steering to take it
+ * back off the keyboard.
+ * @param {PointerEvent} e
+ * @returns {boolean}
+ */
+function movedEnoughToClaim(e) {
+  if (pointerAim) return true;           // it already holds the claim
+  if (!claim.valid) return true;         // first movement of the session
+  const dx = e.clientX - claim.x;
+  const dy = e.clientY - claim.y;
+  return (dx * dx + dy * dy) >= SHIP.pointerClaimPx * SHIP.pointerClaimPx;
+}
+
+/**
+ * Record where the pointer was when it took or lost the steering claim.
+ * @param {number} x @param {number} y
+ */
+function markClaim(x, y) {
+  claim.x = x;
+  claim.y = y;
+  claim.valid = true;
+}
+
 /** Wire every listener. Call once at boot. */
 export function initInput() {
   window.addEventListener('keydown', e => {
@@ -69,6 +123,11 @@ export function initInput() {
     keys[k] = true;
     if (e.key === ' ') e.preventDefault();
     if (k === 'c' || k === 'v') emit('view:toggle');
+
+    // Last input wins. Reaching for a steering key drops the pointer's claim
+    // outright rather than merely outvoting it while the key is held, so
+    // letting go of the key does not snap the ship back to the mouse.
+    if (STEER_KEYS[k]) pointerAim = null;
   });
 
   window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
@@ -80,27 +139,47 @@ export function initInput() {
     touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
     pointerDown = true;
-    if (steersWithPointer(e.pointerType)) pointerAim = normPos(e);
+    if (steersWithPointer(e.pointerType)) {
+      // A deliberate press always claims, whatever the jitter threshold says.
+      pointerAim = normPos(e);
+      markClaim(e.clientX, e.clientY);
+    }
   });
 
   window.addEventListener('pointermove', e => {
-    if (e.pointerType === 'touch') touchActive = true;
+    touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
 
-    const p = normPos(e);
     if (steersWithPointer(e.pointerType)) {
-      if (pointerDown || e.pointerType === 'mouse') pointerAim = p;
+      // A mouse steers on hover, a finger only steers while it is down.
+      if (!pointerDown && e.pointerType !== 'mouse') return;
+      if (!movedEnoughToClaim(e)) return;
+      pointerAim = normPos(e);
+      markClaim(e.clientX, e.clientY);
     } else {
       // Free look. The head follows the mouse across the whole window,
       // no button and no pointer lock, so a child can never get stuck.
+      const p = normPos(e);
       lookNorm.x = p.x;
       lookNorm.y = p.y;
       updateLookTarget();
     }
   });
 
-  window.addEventListener('pointerup', () => { pointerDown = false; });
-  window.addEventListener('pointercancel', () => { pointerDown = false; });
+  window.addEventListener('pointerup', e => {
+    touchActive = e.pointerType === 'touch';
+    pointerDown = false;
+  });
+
+  window.addEventListener('pointercancel', e => {
+    touchActive = e.pointerType === 'touch';
+    pointerDown = false;
+  });
+
+  // A mouse leaving the window is no longer steering anything.
+  window.addEventListener('pointerleave', e => {
+    if (e.pointerType === 'mouse') pointerDown = false;
+  });
 
   window.addEventListener('touchmove', e => {
     if (S.mode === 'flight') e.preventDefault();
@@ -125,6 +204,7 @@ export function releaseAll() {
 /** Clear the pointer's claim on steering, and recentre the head. */
 export function clearPointerAim() {
   pointerAim = null;
+  claim.valid = false;
   lookNorm.x = 0;
   lookNorm.y = 0;
   updateLookTarget();
@@ -143,11 +223,12 @@ export function readSteering(px, py) {
   if (keys['w'] || keys['arrowup']) ay += 1;
   if (keys['s'] || keys['arrowdown']) ay -= 1;
 
-  // The pointer only overrides the keys when it is actually steering, and
-  // only when the player is not already pressing something.
+  // Keys pressed this frame already revoked the pointer's claim on keydown.
+  // This guard only covers the frame in which both arrive at once.
   if (pointerAim && ax === 0 && ay === 0) {
-    ax = THREE.MathUtils.clamp((pointerAim.x * BOUNDS.x - px) * 0.16, -1, 1);
-    ay = THREE.MathUtils.clamp((pointerAim.y * BOUNDS.y - py) * 0.16, -1, 1);
+    const g = SHIP.pointerSteerGain;
+    ax = THREE.MathUtils.clamp((pointerAim.x * BOUNDS.x - px) * g, -1, 1);
+    ay = THREE.MathUtils.clamp((pointerAim.y * BOUNDS.y - py) * g, -1, 1);
   }
   return { ax, ay };
 }
@@ -161,7 +242,13 @@ export function readLook() {
 
 const ZERO_LOOK = { yaw: 0, pitch: 0 };
 
-/** @returns {boolean} does the player want to fire this frame */
+/**
+ * Does the player want to fire this frame.
+ *
+ * On touch the gun runs by itself, because a finger is busy steering. That
+ * only holds while touch is genuinely the active device.
+ * @returns {boolean}
+ */
 export function readFire() {
   return !!keys[' '] || pointerDown || touchActive;
 }

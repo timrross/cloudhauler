@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three';
-import { CAMERA, SKY } from '../data.js';
+import { CAMERA, SKY, RENDER } from '../data.js';
 
 export let renderer = null;
 export let scene = null;
@@ -30,10 +30,21 @@ export function initScene(mount) {
     antialias: true,
     powerPreference: 'high-performance'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+  // A phone with a 3x screen has nine times the pixels of a 1x one and the
+  // same little GPU. Capping the ratio is the single biggest thing keeping a
+  // mid range handset at sixty frames.
+  const coarse = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(pointer: coarse)').matches
+    : false;
+  renderer.setPixelRatio(Math.min(
+    window.devicePixelRatio || 1,
+    coarse ? RENDER.maxPixelRatioTouch : RENDER.maxPixelRatio
+  ));
+
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.78;
+  renderer.toneMappingExposure = RENDER.exposure;
   mount.insertBefore(renderer.domElement, mount.firstChild);
 
   scene = new THREE.Scene();
@@ -59,14 +70,23 @@ export function initScene(mount) {
 
 function addLights() {
   // Warm sky above, hot gas below. Does most of the colour work.
-  scene.add(new THREE.HemisphereLight(0xffd9a0, 0x5a2f16, 1.15));
+  scene.add(new THREE.HemisphereLight(0xffd9a0, 0x5a2f16, RENDER.hemisphere));
 
-  const sun = new THREE.DirectionalLight(0xffe6bd, 1.35);
-  sun.position.set(-30, 40, 25);
-  scene.add(sun);
+  // Key light, over the pilot's left shoulder. Everything in the cabin is lit
+  // by this, so it comes from behind rather than through the canopy.
+  const key = new THREE.DirectionalLight(0xffe6bd, RENDER.key);
+  key.position.set(-30, 40, 25);
+  scene.add(key);
 
-  // Rim from the deep, separates silhouettes from the sky.
-  const rim = new THREE.DirectionalLight(0xff7a3d, 0.55);
+  // Glare off the sun the player can actually see up ahead. This is what puts
+  // a bright edge on a drifter as it closes, which is worth a lot: a silhouette
+  // with a lit rim reads as a thing coming at you.
+  const glare = new THREE.DirectionalLight(0xfff2d8, RENDER.glare);
+  glare.position.set(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z);
+  scene.add(glare);
+
+  // Bounce from the hot deep below, which separates silhouettes from the sky.
+  const rim = new THREE.DirectionalLight(0xff7a3d, RENDER.rim);
   rim.position.set(20, -10, -30);
   scene.add(rim);
 }

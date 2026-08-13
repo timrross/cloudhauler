@@ -42,6 +42,7 @@ import { ORE_KEYS, GOOD_KEYS, START } from './data.js';
  * @property {Stats} stats
  * @property {'cockpit'|'chase'} view  camera mode, a player preference, persisted
  * @property {boolean} muted           audio preference, persisted
+ * @property {boolean} tutorialDone    the loop has been taught, do not teach it again
  */
 
 /** @returns {Stats} */
@@ -69,7 +70,8 @@ export function freshState() {
     runs: 0,
     stats: freshStats(),
     view: START.view,
-    muted: false
+    muted: false,
+    tutorialDone: false
   };
 }
 

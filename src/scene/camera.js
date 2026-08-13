@@ -19,6 +19,7 @@ import { camera } from './setup.js';
 import { ship, setExteriorVisible } from './ship.js';
 import { setCockpitVisible } from './cockpit.js';
 import { S } from '../state.js';
+import { on } from '../bus.js';
 
 /** Scratch rigs, reused. Allocating in the frame loop is a sin. */
 const rigCockpit = new THREE.Camera();
@@ -34,6 +35,28 @@ let blendTarget = blend;
 
 /** Current smoothed head angles, radians. */
 let yaw = 0, pitch = 0;
+
+/**
+ * How hard the cabin is still rattling from the last hit, decaying to zero.
+ * The cockpit stations read `headYaw` and the hit shake must not move them, so
+ * this is applied to the camera only.
+ */
+let kick = 0;
+
+/** Decoration that moves is switched off for players who asked for that. */
+const reduceMotion =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false;
+
+on('ship:damage', () => { if (!reduceMotion) kick = CAMERA.cockpit.damageKick; });
+
+/**
+ * Where the pilot's head is pointing, in radians, positive to the left.
+ * The cockpit uses this to work out which station is being looked at.
+ * @returns {number}
+ */
+export function headYaw() { return yaw; }
 
 /**
  * Switch view. Safe to call at any time, including mid flight.
@@ -53,8 +76,8 @@ export function toggleView() {
 /** @returns {number} 0 chase, 1 cockpit, fractional while blending */
 export function viewBlend() { return blend; }
 
-/** Recentre the head. Used when a leg starts. */
-export function resetLook() { yaw = 0; pitch = 0; }
+/** Recentre the head and settle the cabin. Used when a leg starts. */
+export function resetLook() { yaw = 0; pitch = 0; kick = 0; }
 
 /**
  * The direction the pilot is looking, in world space. The harvest gun fires
@@ -101,10 +124,24 @@ export function updateFlightCamera(dt, t, px, py, vx, vy, look) {
   eyeWorld.x += -vx * ck.swayX + Math.sin(t * ck.shakeRate) * ck.shakeAmp;
   eyeWorld.y += -vy * ck.swayY + Math.cos(t * ck.shakeRate * 1.3) * ck.shakeAmp;
 
+  // A hit throws the whole cabin about for a moment. Decays fast, so it never
+  // turns into a camera that is permanently hard to aim.
+  if (kick > 0) {
+    kick = Math.max(0, kick - dt * CAMERA.cockpit.damageKick / CAMERA.cockpit.damageKickSettle);
+    const r = t * CAMERA.cockpit.damageKickRate;
+    eyeWorld.x += Math.sin(r) * kick;
+    eyeWorld.y += Math.cos(r * 1.7) * kick;
+  }
+
   rigCockpit.position.copy(eyeWorld);
   // YXZ is the standard first person order: yaw about world up, then pitch,
   // then a little roll so the horizon leans with the ship.
-  rigCockpit.rotation.set(pitch, yaw, ship.rotation.z * ck.leanScale, 'YXZ');
+  rigCockpit.rotation.set(
+    pitch + (kick > 0 ? Math.sin(t * CAMERA.cockpit.damageKickRate * 0.8) * kick : 0),
+    yaw,
+    ship.rotation.z * ck.leanScale,
+    'YXZ'
+  );
 
   /* ---------- chase rig ---------- */
   const ch = CAMERA.chase;

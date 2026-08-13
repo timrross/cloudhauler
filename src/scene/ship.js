@@ -11,8 +11,10 @@
  */
 
 import * as THREE from 'three';
-import { SHIP } from '../data.js';
+import { SHIP, COCKPIT } from '../data.js';
 import { scene, matte } from './setup.js';
+import { S } from '../state.js';
+import { on } from '../bus.js';
 
 /** Anchor. Stays at the origin. @type {THREE.Group} */
 export let shipGroup = null;
@@ -29,20 +31,66 @@ export const exteriorOnly = [];
 /** Muzzle anchor, so effects can find the gun barrel tip. @type {THREE.Object3D} */
 export let muzzle = null;
 
+/**
+ * Skin materials that scorch as the hull goes down, paired with the colour they
+ * started at. The cockpit does the same job on the inside, and this is what a
+ * player flying in chase view sees instead.
+ * @type {Array<{mat:THREE.MeshStandardMaterial, base:number}>}
+ */
+const skin = [];
+
+/**
+ * Register a material as part of the visible skin.
+ * @param {THREE.MeshStandardMaterial} mat
+ * @param {number} base the colour it is painted
+ * @returns {THREE.MeshStandardMaterial} mat
+ */
+function scorchable(mat, base) {
+  skin.push({ mat, base });
+  return mat;
+}
+
+/**
+ * Push the current hull through the paintwork. Idempotent, and derived only
+ * from `S.hull`, so a repair anywhere cleans the ship up on its own.
+ */
+function applyHullWear() {
+  const frac = S.hullMax > 0 ? Math.max(0, Math.min(1, S.hull / S.hullMax)) : 0;
+  const soot = (1 - frac) * COCKPIT.damage.scorchMax;
+  for (let i = 0; i < skin.length; i++) {
+    skin[i].mat.color.setHex(skin[i].base).multiplyScalar(1 - soot);
+  }
+}
+
+on('ship:damage', applyHullWear);
+on('ship:heal', applyHullWear);
+on('ship:patch', applyHullWear);
+on('leg:start', applyHullWear);
+// Boot fires after the logbook has been read, so a ship that was put away
+// battered comes back out of the shed battered.
+on('boot', applyHullWear);
+
 export function buildShip() {
   shipGroup = new THREE.Group();
   ship = new THREE.Group();
 
+  // Shared skin materials. One brass, one canvas, one steel, all of which take
+  // soot as the hull goes down.
+  const canvasMat = scorchable(matte(0x8c6a3a), 0x8c6a3a);
+  const brassMat = scorchable(matte(0xc9a227), 0xc9a227);
+  const steelMat = scorchable(matte(0x39434a), 0x39434a);
+
   // Gas envelope.
-  const env = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 12), matte(0x8c6a3a));
+  const env = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 12), canvasMat);
   env.scale.set(1, 0.78, 2.5);
   env.position.y = 0.95;
   ship.add(env);
   exteriorOnly.push(env);
 
   // Brass banding.
+  const bandGeo = new THREE.TorusGeometry(1.42, 0.07, 8, 20);
   for (let b = -1; b <= 1; b++) {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.07, 8, 20), matte(0xc9a227));
+    const band = new THREE.Mesh(bandGeo, brassMat);
     band.rotation.y = Math.PI / 2;
     band.position.set(0, 0.95, b * 1.5);
     band.scale.set(0.8, 0.8, 1);
@@ -51,7 +99,7 @@ export function buildShip() {
   }
 
   // Gondola. Hidden in first person, where the cockpit shell stands in for it.
-  const gon = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.7, 3.1), matte(0x39434a));
+  const gon = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.7, 3.1), steelMat);
   gon.position.y = -0.35;
   ship.add(gon);
   exteriorOnly.push(gon);
@@ -59,7 +107,7 @@ export function buildShip() {
   // Harvest gun on the nose. Hidden in first person, where it sits directly
   // down the pilot's eyeline and reads as a disc blocking the middle of the
   // screen rather than as a gun.
-  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.18, 1.5, 10), matte(0xc9a227));
+  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.18, 1.5, 10), brassMat);
   gun.rotation.x = Math.PI / 2;
   gun.position.set(0, -0.35, -2.1);
   ship.add(gun);
@@ -70,19 +118,20 @@ export function buildShip() {
   ship.add(muzzle);
 
   // Tail fins.
-  const finV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.9), matte(0xc4342b));
+  const finMat = scorchable(matte(0xc4342b), 0xc4342b);
+  const finV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.9), finMat);
   finV.position.set(0, 1.1, 3.2);
   ship.add(finV);
   exteriorOnly.push(finV);
 
-  const finH = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 0.9), matte(0xc4342b));
+  const finH = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 0.9), finMat);
   finH.position.set(0, 0.95, 3.2);
   ship.add(finH);
   exteriorOnly.push(finH);
 
   // Engine pods with spinning props.
   const podGeo = new THREE.CylinderGeometry(0.26, 0.3, 1.1, 10);
-  const podMat = matte(0x22282c);
+  const podMat = scorchable(matte(0x22282c), 0x22282c);
   const bladeMat = matte(0xb0b6ba);
   for (let s = -1; s <= 1; s += 2) {
     const pod = new THREE.Mesh(podGeo, podMat);

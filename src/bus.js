@@ -78,27 +78,51 @@ const EMPTY = Object.freeze({});
  *
  * Waves
  *   wave:warn           { wave }                         klaxon, a beat before they arrive
- *   wave:start          { wave, total }
+ *   wave:start          { wave, total, last, boss }
  *   wave:clear          { wave, last }
  *
  * Player
- *   gun:fire            { x, y, z, level }
- *   ship:damage         { amount, hull, hullMax, source } source: rock | bolt | ram | grab
+ *   gun:fire            { x, y, z, level, jammed }
+ *
+ *   ship:damage         { amount, hull, hullMax, frac, source, severity, system, pos }
+ *                       The one event the visible battle damage is built on,
+ *                       so this shape is a contract. Fields:
+ *                         amount    hull points taken
+ *                         hull      hull after the hit, never below zero
+ *                         hullMax
+ *                         frac      hull / hullMax after the hit, 0 to 1
+ *                         source    rock | bolt | ram | grab
+ *                         severity  graze | hit | heavy
+ *                         system    engine | gun | null, knocked out by this hit
+ *                         pos       THREE.Vector3 in world space, or null
+ *
+ *   ship:system         { system, down, seconds }
+ *                       system: engine | gun. down true when it breaks, false
+ *                       when the crew get it back. Engine trouble halves
+ *                       steering, a jammed gun fires slowly. Always temporary,
+ *                       never both at once, never carried off the leg.
+ *
  *   ship:heal           { amount }
  *   ship:abort          { }                              hull hit zero
  *
  * Ore
  *   rock:mine           { ore, amount, pos }
- *   rock:crash          { ore, pos }                     flew into a chunk
+ *   rock:near           { ore, pos }                     first chunk of the leg
+ *                                                        lined up with the ship
+ *   rock:crash          { ore, pos, damaged }            flew into a chunk.
+ *                       damaged is false when it only clanged off, because a
+ *                       strike inside the grace window costs nothing.
  *   hold:full           { ore, pos }
  *
  * Hostiles
- *   foe:spawn           { kind }
- *   foe:hit             { kind, pos, hp }
+ *   foe:spawn           { kind }                         kind: stinger | grabber | hauler
+ *   foe:hit             { kind, pos, hp, blocked }       blocked: hit a hauler's
+ *                                                        armour, no damage done
  *   foe:die             { kind, pos }
  *   foe:escape          { kind }
- *   bolt:fire           { pos }
- *   grabber:latch       { pos }                          wind up begins, shootable
+ *   bolt:fire           { kind, pos }
+ *   grabber:latch       { pos, seconds }                 on the hull, shootable,
+ *                                                        seconds until it steals
  *   grabber:steal       { kind, amount, pos }            wind up completed
  *   grabber:shakeoff    { pos }                          shot off before it took anything
  *
@@ -110,15 +134,23 @@ const EMPTY = Object.freeze({});
  *   ui:buy              { what, cost }
  *   deliver             { good, qty, pay, station }
  *   toast               { msg, tone }                    tone: info | good | bad
+ *
+ * Flight school
+ *   tutorial:add        { lesson }                       another module teaching
+ *                       something of its own. See ui/tutorial.js for the shape.
+ *   tutorial:step       { id, where }                    an instruction went up
+ *   tutorial:reward     { id }                           the player did the thing
+ *   tutorial:done       { }                              training finished or skipped
  */
 export const EVENTS = Object.freeze([
   'boot', 'mode',
   'leg:start', 'leg:end', 'dock:approach', 'dock:moor',
   'wave:warn', 'wave:start', 'wave:clear',
-  'gun:fire', 'ship:damage', 'ship:heal', 'ship:abort',
-  'rock:mine', 'rock:crash', 'hold:full',
+  'gun:fire', 'ship:damage', 'ship:system', 'ship:heal', 'ship:abort',
+  'rock:mine', 'rock:near', 'rock:crash', 'hold:full',
   'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'bolt:fire',
   'grabber:latch', 'grabber:steal', 'grabber:shakeoff',
   'ui:click', 'ui:deny', 'ui:craft', 'ui:job', 'ui:buy',
-  'deliver', 'toast'
+  'deliver', 'toast',
+  'tutorial:add', 'tutorial:step', 'tutorial:reward', 'tutorial:done'
 ]);

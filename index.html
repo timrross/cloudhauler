@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>CLOUD HAULER — Ordo Deep Freight</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -50,57 +50,90 @@
     <div class="hero">
       <div class="eyebrow">ORDO DEEP FREIGHT — CONTRACT PILOT</div>
       <h1 class="display">CLOUD<br>HAULER</h1>
-      <p>You live aboard a little diesel airship in the endless amber clouds of a gas giant. Haul ore out of the sky, build cargo in your workshop, and run it to the floating docks before the drifters take it off you.</p>
+      <p>One little diesel airship, a gas giant full of amber cloud, and drifters who want your cargo.</p>
     </div>
-    <div class="card plate">
-      <h2>FLIGHT CONTROLS</h2>
-      <div class="keys">
-        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to steer<br>
-        <kbd>SPACE</kbd> or hold the mouse to fire the harvest gun<br>
-        <kbd>C</kbd> to swap between the cockpit and the chase view<br>
-        On a phone: drag to steer, and the gun fires by itself
+
+    <ol class="loop" role="list" aria-label="The run">
+      <li><span class="loopnum">1</span><span class="loopname">MINE</span><span class="loopwhat">Shoot rocks out of the sky</span></li>
+      <li><span class="loopnum">2</span><span class="loopname">MAKE</span><span class="loopwhat">Bash ore into cargo</span></li>
+      <li><span class="loopnum">3</span><span class="loopname">HAUL</span><span class="loopwhat">Fight the run to the dock</span></li>
+      <li><span class="loopnum">4</span><span class="loopname">PAID</span><span class="loopwhat">Buy a bigger ship</span></li>
+    </ol>
+
+    <div class="card plate" id="t_controls">
+      <h2>CONTROLS</h2>
+      <div class="sub" id="t_ctrlsub">Give them a press. They light up.</div>
+
+      <div class="keymap">
+        <div class="keygroup">
+          <div class="keyrow"><span class="cap" data-key="w">W</span></div>
+          <div class="keyrow"><span class="cap" data-key="a">A</span><span class="cap" data-key="s">S</span><span class="cap" data-key="d">D</span></div>
+          <div class="keylab">fly the ship</div>
+        </div>
+        <div class="keygroup">
+          <div class="keyrow"><span class="cap wide" data-key="space">SPACE</span></div>
+          <div class="keylab">fire the harvest gun</div>
+        </div>
+        <div class="keygroup">
+          <div class="keyrow"><span class="cap" data-key="c">C</span></div>
+          <div class="keylab">swap the view</div>
+        </div>
+        <div class="keygroup">
+          <div class="keyrow"><span class="cap mouse" data-key="mouse" aria-label="mouse"></span></div>
+          <div class="keylab">look around, and fire</div>
+        </div>
       </div>
-      <button class="btn" id="t_start" type="button">BOARD THE SHIP</button>
+
+      <div class="touchmap">
+        <div class="keylab">Drag anywhere to steer. The gun fires by itself. Tap VIEW to swap the camera.</div>
+      </div>
     </div>
+
+    <button class="btn big" id="t_start" type="button">BOARD THE SHIP</button>
+    <p class="smallprint">Your first run comes with training. You can skip it any time.</p>
   </div>
 </div>
 
 <!-- DOCK -->
 <div id="s_dock" class="screen">
   <div class="wrap">
-    <div class="hero" style="padding:14px 0 4px">
+    <div class="hero deckhero">
       <div class="eyebrow">MOORED AT HOME BUOY</div>
-      <h1 class="display" style="font-size:clamp(26px,7vw,40px)">THE DECK</h1>
+      <h1 class="display">THE DECK</h1>
       <div class="big" id="d_scrip">0 scrip</div>
       <div class="note" id="d_resume"></div>
       <div class="note" id="d_savenote">Progress will not be saved in this window.</div>
     </div>
 
-    <div class="card plate">
-      <h2>HOLD</h2>
-      <div id="d_hold"></div>
+    <div class="card plate" id="card_jobs">
+      <h2>JOB BOARD</h2>
+      <div class="sub">One contract at a time. It names the cargo and the dock.</div>
+      <div id="d_jobs"></div>
     </div>
 
-    <div class="card plate">
+    <div class="card plate" id="card_craft">
       <h2>WORKSHOP</h2>
       <div class="sub">Bash raw ore into something worth paying for.</div>
       <div id="d_craft"></div>
     </div>
 
-    <div class="card plate">
-      <h2>JOB BOARD</h2>
-      <div class="sub">Take a run. You can craft the goods before you cast off, or mine on the way and craft mid flight.</div>
-      <div id="d_jobs"></div>
+    <div class="card plate" id="card_hold">
+      <h2>HOLD</h2>
+      <div id="d_hold"></div>
     </div>
 
-    <div class="card plate">
+    <div class="card plate" id="card_eng">
       <h2>ENGINEERING</h2>
+      <div class="sub">Scrip buys hull, hold and a faster gun.</div>
       <div id="d_upgrades"></div>
     </div>
 
-    <button class="btn" id="d_castoff" type="button">CAST OFF</button>
+    <button class="btn big" id="d_castoff" type="button">CAST OFF</button>
 
-    <button class="quiet" id="d_wipe" type="button">START A NEW LOGBOOK</button>
+    <div class="quietrow">
+      <button class="quiet" id="d_replay" type="button">SHOW THE TRAINING AGAIN</button>
+      <button class="quiet" id="d_wipe" type="button">START A NEW LOGBOOK</button>
+    </div>
   </div>
 </div>
 
@@ -109,13 +142,24 @@
   <div class="wrap">
     <div class="hero">
       <div class="eyebrow" id="a_eyebrow">MOORING LINES ACROSS</div>
-      <h1 class="display" style="font-size:clamp(28px,7vw,44px)" id="a_title">ARRIVED</h1>
+      <h1 class="display" id="a_title">ARRIVED</h1>
     </div>
     <div class="card plate">
       <h2>DOCK LEDGER</h2>
       <div id="a_ledger"></div>
     </div>
-    <button class="btn" id="a_back" type="button">BACK TO THE DECK</button>
+    <button class="btn big" id="a_back" type="button">BACK TO THE DECK</button>
+  </div>
+</div>
+
+<!-- FLIGHT SCHOOL. One instruction at a time, over the top of live play. -->
+<div id="tut">
+  <div id="tut_ring" aria-hidden="true"></div>
+  <div id="tut_card" class="plate">
+    <div id="tut_eyebrow">FLIGHT SCHOOL</div>
+    <div id="tut_text" role="status" aria-live="polite"></div>
+    <div id="tut_keys" aria-hidden="true"></div>
+    <button id="tut_skip" class="quiet" type="button">SKIP</button>
   </div>
 </div>
 

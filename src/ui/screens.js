@@ -5,14 +5,21 @@
  */
 
 import { FX } from '../data.js';
-import { on } from '../bus.js';
+import { on, emit } from '../bus.js';
+import { S } from '../state.js';
 
 export const $ = id => document.getElementById(id);
 
 const SCREENS = ['s_title', 's_dock', 's_arrival'];
 
+/** Last mode announced on the bus, so the event only fires on a real change. */
+let announced = null;
+
 /**
  * Show one screen, or none at all during flight.
+ *
+ * Every mode transition funnels through here, so this is also where the
+ * documented `mode` event is emitted. `S.mode` is already set by the caller.
  * @param {string|null} id
  */
 export function show(id) {
@@ -25,6 +32,12 @@ export function show(id) {
   if (id) {
     const el = $(id);
     if (el) el.scrollTop = 0;
+  }
+
+  if (S.mode !== announced) {
+    const from = announced;
+    announced = S.mode;
+    emit('mode', { from, to: S.mode });
   }
 }
 

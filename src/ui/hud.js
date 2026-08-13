@@ -1,21 +1,60 @@
 /**
- * The flight HUD: wave bar, hull and hold dials, ore manifest.
+ * The flight HUD: wave bar, hull and hold dials, ore manifest, damage report.
  *
  * Reads state, writes DOM. Called once per frame during flight, so it must
  * stay cheap: it only touches nodes whose value actually changed.
  */
 
-import { ORE_KEYS } from '../data.js';
+import { ORE_KEYS, FOES } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { $ } from './screens.js';
 
 /** Last written values, so we can skip no-op DOM writes. */
 const last = {
-  hull: -1, hold: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1, legfill: -1, calm: null
+  hull: -1, hold: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1, legfill: -1,
+  calm: null, damage: null
 };
 
 /**
- * @param {{t:number,len:number,wave:number,maxWaves:number,active:boolean,alive:number,total:number,countdown:number,gap:number}|null} leg
+ * The damage line, built lazily and styled inline.
+ *
+ * It lives inside the manifest plate so it inherits the riveted look without
+ * needing a rule in the stylesheet, which another module owns.
+ * @type {HTMLElement|null}
+ */
+let damageEl = null;
+
+/**
+ * What is currently wrong with the ship, in the world's voice.
+ * @param {{engineDown:number, gunDown:number}} leg
+ * @returns {string}
+ */
+function damageLine(leg) {
+  if (leg.engineDown > 0) return 'ENGINE COUGHING ' + Math.ceil(leg.engineDown) + 's';
+  if (leg.gunDown > 0) return 'GUN JAMMED ' + Math.ceil(leg.gunDown) + 's';
+  return '';
+}
+
+/** @returns {HTMLElement|null} */
+function damageNode() {
+  if (damageEl) return damageEl;
+  const host = $('cargo');
+  if (!host) return null;
+
+  damageEl = document.createElement('div');
+  damageEl.id = 'damagerow';
+  // Inline, because the stylesheet is not this module's to edit.
+  damageEl.style.cssText =
+    'margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.12);' +
+    'color:#ffb03a;font-size:11px;letter-spacing:0.08em;display:none';
+  host.appendChild(damageEl);
+  return damageEl;
+}
+
+/**
+ * @param {{t:number,len:number,wave:number,maxWaves:number,active:boolean,
+ *          alive:number,total:number,countdown:number,gap:number,
+ *          engineDown:number,gunDown:number,boss:Object|null}|null} leg
  */
 export function syncHUD(leg) {
   /* ---------- gauges ---------- */
@@ -48,11 +87,32 @@ export function syncHUD(leg) {
 
   if (!leg) return;
 
+  /* ---------- what is broken ---------- */
+  // One line, one fault at a time, counting itself down so the player can see
+  // that it is temporary rather than wondering what they have ruined.
+  const dmg = damageLine(leg);
+  if (dmg !== last.damage) {
+    last.damage = dmg;
+    const el = damageNode();
+    if (el) {
+      el.textContent = dmg;
+      el.style.display = dmg ? 'block' : 'none';
+    }
+  }
+
   /* ---------- wave bar ---------- */
   let lab, val, fill, calm;
-  if (leg.active) {
+  if (leg.boss) {
+    // A hauler takes the bar over entirely. There is only one thing to do and
+    // the bar should say so.
     calm = false;
-    lab = 'WAVE ' + leg.wave + ' — HOSTILES';
+    const u = leg.boss.userData;
+    lab = 'HAULER, HIT THE GLOW';
+    val = u.hp + ' / ' + FOES.hauler.weakHits;
+    fill = (u.hp / FOES.hauler.weakHits) * 100;
+  } else if (leg.active) {
+    calm = false;
+    lab = 'WAVE ' + leg.wave + ', HOSTILES';
     val = leg.alive + ' LEFT';
     fill = leg.total > 0 ? (leg.alive / leg.total) * 100 : 0;
   } else if (leg.wave >= leg.maxWaves) {
@@ -95,4 +155,5 @@ export function resetHUD() {
   last.wavefill = -1;
   last.legfill = -1;
   last.calm = null;
+  last.damage = null;
 }

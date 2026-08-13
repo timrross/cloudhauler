@@ -9,12 +9,14 @@ import { MAX_DELTA, ORE, GOOD_NAME } from './data.js';
 import { S } from './state.js';
 import { on, emit } from './bus.js';
 import { loadGame, saveGame, writeSave, saveAvailable, clearSave } from './save.js';
-import { rollJobs } from './economy.js';
+import { rollJobs, resetFlightWork, sanitiseState } from './economy.js';
+import { initAudio } from './audio.js';
 
 import { initScene, renderer, scene, camera } from './scene/setup.js';
 import { buildSky, updateSky } from './scene/sky.js';
 import { buildShip, spinProps, idleFloat } from './scene/ship.js';
 import { buildCockpit, updateCockpit } from './scene/cockpit.js';
+import { buildStation, updateStation } from './scene/station.js';
 import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
 import { initInput, releaseAll, clearPointerAim } from './flight/input.js';
@@ -25,6 +27,7 @@ import { $, show, setHud, toast, hitFlash } from './ui/screens.js';
 import { syncHUD, resetHUD } from './ui/hud.js';
 import { renderDock, setCastOffHandler } from './ui/dock.js';
 import { renderArrival } from './ui/arrival.js';
+import { Tutorial } from './ui/tutorial.js';
 
 /** Frame timing. THREE.Clock is deprecated, so we keep our own. */
 let lastFrame = 0;
@@ -39,17 +42,23 @@ function boot() {
   buildSky();
   buildShip();
   buildCockpit();
+  buildStation();
   initInput();
   setView(S.view);
+  // A pure subscriber. It listens to the bus and owns its own mute control.
+  initAudio();
 
   wireBus();
   wireScreens();
+  // Listening before the first mode change, so it can teach from the deck on.
+  Tutorial.init();
 
   lastFrame = performance.now();
   renderer.setAnimationLoop(tick);
 
   // A recovered logbook drops the player straight onto the deck.
   const recovered = loadGame();
+  sanitiseState();
   if (recovered) {
     setView(S.view);
     if (!S.jobs.length && !S.mission) rollJobs();
@@ -68,7 +77,7 @@ function boot() {
 
   // Development hook. Handy for poking at the scene from the console, and
   // harmless in the shipped build.
-  window.CH = { S, scene, camera, bus: { on, emit } };
+  window.CH = { S, scene, camera, bus: { on, emit }, tutorial: Tutorial };
 
   emit('boot', {});
 }
@@ -96,6 +105,7 @@ function castOff() {
   if (!S.mission) { toast('TAKE A JOB FIRST', 'bad'); return; }
   resetFlight();
   resetHUD();
+  resetFlightWork();
   startLeg();
   S.mode = 'flight';
   show(null);
@@ -133,6 +143,8 @@ function tick() {
 
   updateSky(dt, flying);
   spinProps(dt);
+  // The dock reads the leg clock itself, so it needs no help from the modes.
+  updateStation(t);
 
   if (flying) {
     stepFlight(dt, t);
@@ -163,9 +175,9 @@ function wireBus() {
 
   /* Player facing feedback. Gameplay emits facts, the UI decides the words. */
 
-  on('wave:start', p => toast('WAVE ' + p.wave + ' INBOUND', 'bad'));
+  on('wave:start', p => toast(p.boss ? 'HAULER INBOUND' : 'WAVE ' + p.wave + ' INBOUND', 'bad'));
 
-  on('wave:clear', p => toast(p.last ? 'SKIES CLEAR — RUN IT IN' : 'WAVE CLEAR', 'good'));
+  on('wave:clear', p => toast(p.last ? 'SKIES CLEAR, RUN IT IN' : 'WAVE CLEAR', 'good'));
 
   on('rock:mine', p => toast('+' + p.amount + ' ' + ORE[p.ore].name.toUpperCase(), 'good'));
 
@@ -173,10 +185,44 @@ function wireBus() {
 
   on('ship:damage', () => hitFlash());
 
+  // Chunks are the one hazard the game also asks the player to fly at, so the
+  // first one that lines up with the ship gets said out loud, once a leg.
+  on('rock:near', () => toast('CHUNKS BITE, SHOOT THEM', 'bad'));
+
+  on('rock:crash', p => { if (p.damaged) toast('CHUNK STRIKE', 'bad'); });
+
+  on('ship:system', p => {
+    if (p.system === 'engine') toast(p.down ? 'ENGINE HIT, SHE IS HEAVY' : 'ENGINE BACK', p.down ? 'bad' : 'good');
+    else toast(p.down ? 'GUN JAMMED, KEEP FIRING' : 'GUN CLEAR', p.down ? 'bad' : 'good');
+  });
+
+  on('grabber:latch', () => toast('DRIFTER ON THE HULL, SHOOT IT OFF', 'bad'));
+
+  on('grabber:shakeoff', () => toast('SHOOK IT OFF', 'good'));
+
+  on('foe:die', p => { if (p.kind === 'hauler') toast('HAULER DOWN, GRAB THE CARGO', 'good'); });
+
   on('grabber:steal', p => {
     if (p.kind === 'ore') toast('DRIFTER TOOK ' + p.amount + ' ' + ORE[p.ore].name.toUpperCase(), 'bad');
     else if (p.kind === 'good') toast('DRIFTER TOOK A ' + GOOD_NAME[p.good].toUpperCase(), 'bad');
     else toast('DRIFTER FOUND NOTHING', 'bad');
+  });
+
+  /* The cockpit workbench and maintenance bay. Silent on the deck, because the
+     deck redraws itself and a toast over it would be noise. */
+
+  on('ui:craft', p => { if (S.mode === 'flight') toast('CRATED A ' + p.name.toUpperCase(), 'good'); });
+
+  on('ship:patch', p => toast('PATCHED, ' + p.left + ' PLATES LEFT', 'good'));
+
+  on('ui:deny', p => {
+    if (S.mode !== 'flight') return;
+    if (p.reason === 'ore') {
+      const what = p.ore && ORE[p.ore] ? ORE[p.ore].name.toUpperCase() : 'ORE';
+      toast(p.need > 0 ? 'NEED ' + p.need + ' MORE ' + what : 'NEED MORE ' + what, 'bad');
+    } else if (p.reason === 'full') toast('HULL IS SOUND', 'bad');
+    else if (p.reason === 'spent') toast('NO PLATES LEFT', 'bad');
+    else if (p.reason === 'recipe') toast('THE BENCH CANNOT BUILD THAT', 'bad');
   });
 
   /* Persistence at every safe point. */
