@@ -27,7 +27,7 @@ import { COCKPIT, CAMERA, LEG, ORE, ORE_KEYS, RECIPES } from '../data.js';
 import { ship } from './ship.js';
 import { S, oreTotal } from '../state.js';
 import { on, emit } from '../bus.js';
-import { headYaw } from './camera.js';
+import { headYaw, setLookLock } from './camera.js';
 import { touchActive } from '../flight/input.js';
 import * as economy from '../economy.js';
 
@@ -1581,12 +1581,22 @@ function stepDamageFx(dt) {
  * @param {number} vx lateral velocity, for the yoke
  */
 export function updateCockpit(t, leg, vx) {
-  if (!cockpit || !cockpit.visible) return;
+  if (!cockpit) return;
 
   // The caller has no delta to give us, so derive one. Clamped for the same
   // reason the main loop clamps: a backgrounded tab must not teleport anything.
   const dt = lastT < 0 ? 0 : Math.min(0.05, Math.max(0, t - lastT));
   lastT = t;
+
+  // The stations are the mid flight economy, and they must keep working when
+  // the cabin itself is not being drawn. Bailing out on `cockpit.visible` here
+  // meant a player who chose the chase camera on the deck could never craft or
+  // patch for the whole leg, and was told to look left or right in a view with
+  // no head to turn.
+  if (!cockpit.visible) {
+    updateStations(dt, t, leg);
+    return;
+  }
 
   const sweep = COCKPIT.needleSweep * DEG;
   const blink = 0.5 + 0.5 * Math.sin(t * 12);
@@ -1640,18 +1650,58 @@ export function updateCockpit(t, leg, vx) {
  * Focus, lighting and read outs for the three stations.
  * @param {number} dt @param {number} t @param {{t:number}|null} leg
  */
+/**
+ * Which station the pilot is at: 0 the controls, 1 the workbench, 2 the
+ * repair bay. Index into `stations`.
+ */
+let selected = 0;
+
+/**
+ * Turn to a station, swinging the chair round to face it.
+ * @param {number} i index into stations
+ */
+export function selectStation(i) {
+  const n = (i | 0);
+  if (n === selected) return;
+  if (n < 0 || n >= stations.length) return;
+  selected = n;
+
+  // The camera only swings in first person. In chase view there is no head to
+  // turn, so the station simply becomes the active one and its board lights.
+  const st = stations[selected];
+  setLookLock(selected === 0 || S.view !== 'cockpit' ? null : st.yaw);
+  if (st) st.flash = 1;
+  emit('station:select', { id: st ? st.id : 'pilot', index: selected });
+}
+
+/**
+ * Press the key for a station you are already at and you turn back to the
+ * controls. One key, two directions, which is one less thing to explain.
+ * @param {number} i
+ */
+export function toggleStation(i) {
+  selectStation(selected === i ? 0 : i);
+}
+
+/** @returns {boolean} is the pilot away from the flight controls */
+export function stationActive() { return selected !== 0; }
+
+/** @returns {string} id of the station in use */
+export function activeStation() {
+  const st = stations[selected];
+  return st ? st.id : 'pilot';
+}
+
 function updateStations(dt, t, leg) {
   const flying = !!leg && S.mode === 'flight';
-  const yaw = S.view === 'cockpit' ? headYaw() : 0;
 
-  let focus = null;
-  for (let i = 0; i < stations.length; i++) {
-    const st = stations[i];
-    if (Math.abs(yaw - st.yaw) <= st.half) { focus = st; break; }
-  }
-  // Never leave the pilot without a station, or the console dims mid dogfight.
-  if (!focus) focus = stations[0];
-  focused = flying ? focus : stations[0];
+  // Which station the pilot is at is now a DECISION, not a consequence of
+  // where the mouse happens to be resting. That matters three ways: turning
+  // to the bench is deliberate, the boards cannot flicker as the head drifts
+  // past a boundary, and it works identically in chase view and on touch,
+  // neither of which can turn a head at all.
+  if (!flying && selected !== 0) selectStation(0);
+  focused = stations[selected] || stations[0];
 
   const pulse = 0.5 + 0.5 * Math.sin(t * 4.5);
 
@@ -1744,7 +1794,12 @@ function updateStations(dt, t, leg) {
  */
 function act(force) {
   if (S.mode !== 'flight') return;
-  const id = force || (focused ? focused.id : 'pilot');
+
+  // Read the SELECTION, not the drawn focus. `focused` is set in the frame
+  // loop, so a keypress in a frame that has not run yet, or in a view where
+  // the cabin is not drawn at all, would otherwise act on a stale station.
+  const st0 = stations[selected];
+  const id = force || (st0 ? st0.id : 'pilot');
 
   if (id === 'craft') {
     const st = stations[1];
@@ -1757,20 +1812,36 @@ function act(force) {
     return;
   }
 
-  // Facing forward. Say where the work is rather than doing nothing at all.
-  emit('toast', { msg: 'LOOK LEFT OR RIGHT TO WORK', tone: 'info' });
+  // At the controls. Name the keys rather than doing nothing at all.
+  emit('toast', { msg: 'Q FOR THE BENCH, E FOR REPAIRS', tone: 'info' });
 }
 
 function wire() {
-  // Our own listener, because flight/input.js is another module's and this key
-  // is not a flight control. E is the one action key in the cabin.
+  // Our own listener, because flight/input.js is another module's and these
+  // are not flight controls.
+  //
+  //   Q  turn to the workbench, press again to turn back
+  //   E  turn to the repair bay, press again to turn back
+  //   SPACE  do the work, while you are at a station
+  //
+  // Space is the gun at the pilot station and the tool at the other two. You
+  // cannot shoot while you are turned round working a bench, which is the
+  // whole tension of leaving the controls mid leg.
   window.addEventListener('keydown', e => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    const k = e.key.toLowerCase();
-    if (k !== 'e' && k !== 'enter') return;
     if (S.mode !== 'flight') return;
-    e.preventDefault();
-    act();
+    const k = e.key.toLowerCase();
+
+    if (k === 'q') { e.preventDefault(); toggleStation(1); return; }
+    if (k === 'e') { e.preventDefault(); toggleStation(2); return; }
+    if (k === 'escape') { e.preventDefault(); selectStation(0); return; }
+
+    // Enter still works for anyone who reaches for it, and space is the
+    // natural "use it" key once the gun is out of the way.
+    if ((k === ' ' || k === 'enter') && selected !== 0) {
+      e.preventDefault();
+      act();
+    }
   });
 
   // A hit throws sparks off the panel wherever it landed on the hull.
@@ -1800,6 +1871,9 @@ function wire() {
  * cockpit and only exist while the cockpit does.
  */
 function buildTouchBar() {
+  // On touch the two buttons are the switch AND the tool: the first tap turns
+  // the chair, the second does the work. Same two step as the keyboard, with
+  // no key to know about.
   if (typeof document === 'undefined') return;
 
   const bar = document.createElement('div');
@@ -1820,7 +1894,13 @@ function buildTouchBar() {
       'background:linear-gradient(180deg,#e2bc48,#c9a227 55%,#8a6f1c);' +
       'box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 3px 0 #4a3a10';
     // Stop the press reaching the window listeners that steer and fire.
-    b.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); act(id); });
+    b.addEventListener('pointerdown', e => {
+      e.stopPropagation(); e.preventDefault();
+      // First tap turns the chair to that station, second does the work.
+      const want = id === 'craft' ? 1 : 2;
+      if (selected !== want) selectStation(want);
+      else act(id);
+    });
     b.addEventListener('click', e => { e.stopPropagation(); });
     return b;
   };

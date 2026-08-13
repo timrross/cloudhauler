@@ -36,7 +36,7 @@ import {
 } from '../scene/entities.js';
 import { flyShip } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, resetLook } from '../scene/camera.js';
-import { updateCockpit } from '../scene/cockpit.js';
+import { updateCockpit, stationActive } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
 import { readSteering, readFire, readLook, readThrottle } from './input.js';
 
@@ -289,6 +289,10 @@ const _aim = new THREE.Vector3();
 
 function fire(dt) {
   fireCool -= dt;
+  // Hands off the gun while the pilot is turned round working a bench.
+  // That is the cost of leaving the controls, and it is what makes
+  // choosing the moment to craft or patch an actual decision.
+  if (stationActive()) return;
   if (!readFire() || fireCool > 0) return;
 
   let rate = Math.max(

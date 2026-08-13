@@ -763,6 +763,12 @@ export const CAMERA = {
     pitchDownMax: 62,
     /** how quickly the head catches up with the mouse, per second */
     smoothing: 12,
+    /**
+     * How fast the chair swings when the pilot switches to a station.
+     * Slower than free look on purpose: it should read as turning to face
+     * a workbench, not as the camera cutting.
+     */
+    swingSpeed: 6,
     /** the gun fires along the look direction, not along the hull */
     fireAlongLook: true
   },

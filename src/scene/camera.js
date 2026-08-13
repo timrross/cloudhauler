@@ -121,8 +121,33 @@ export function toggleView() {
 /** @returns {number} 0 chase, 1 cockpit, fractional while blending */
 export function viewBlend() { return blend; }
 
+/**
+ * A station the view has been swung to, in radians, or null when the pilot
+ * has the con. While locked the mouse does not turn the head: turning to the
+ * workbench is a deliberate act, like changing seats, not something you drift
+ * into by resting the mouse.
+ * @type {number|null}
+ */
+let lookLock = null;
+
+/**
+ * Swing the view to a fixed bearing, or hand it back to the mouse.
+ * @param {number|null} yawRadians
+ */
+export function setLookLock(yawRadians) {
+  lookLock = (typeof yawRadians === 'number') ? yawRadians : null;
+}
+
+/** @returns {boolean} is the view swung to something other than ahead */
+export function isLookLocked() { return lookLock !== null; }
+
+/** How far through the swing we are, 0 settled at the target. @returns {number} */
+export function lookSettle() {
+  return lookLock === null ? 0 : Math.abs(yaw - lookLock);
+}
+
 /** Recentre the head and settle the cabin. Used when a leg starts. */
-export function resetLook() { yaw = 0; pitch = 0; kick = 0; }
+export function resetLook() { yaw = 0; pitch = 0; kick = 0; lookLock = null; }
 
 /**
  * The direction the pilot is looking, in world space. The harvest gun fires
@@ -152,10 +177,14 @@ export function updateFlightCamera(dt, t, px, py, vx, vy, look) {
                                 : Math.max(blendTarget, blend - step);
   }
 
-  // Ease the head toward where the mouse is pointing.
-  const k = Math.min(1, dt * CAMERA.look.smoothing);
-  yaw += (look.yaw - yaw) * k;
-  pitch += (look.pitch - pitch) * k;
+  // Ease the head toward where the mouse is pointing, unless the pilot has
+  // turned to a station, in which case the swing owns the head until they
+  // turn back. The swing is slower than free look so it reads as the chair
+  // coming round rather than a cut.
+  const free = lookLock === null;
+  const k = Math.min(1, dt * (free ? CAMERA.look.smoothing : CAMERA.look.swingSpeed));
+  yaw += ((free ? look.yaw : lookLock) - yaw) * k;
+  pitch += ((free ? look.pitch : 0) - pitch) * k;
 
   // The hull must be up to date before we read its matrix.
   ship.updateMatrixWorld(true);
