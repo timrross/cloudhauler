@@ -1,0 +1,152 @@
+/**
+ * Camera rigs and the switch between them.
+ *
+ * Two flight views:
+ *   cockpit  first person, eye inside the glass capsule, free look on the mouse
+ *   chase    third person, trailing the hull
+ *
+ * Both are computed every frame into scratch rigs, then blended, so switching
+ * mid flight is a smooth move rather than a cut.
+ *
+ * The rigs are THREE.Camera instances on purpose. `Object3D.lookAt` points the
+ * object's +z axis at the target, while a camera looks down its -z axis. Using
+ * a plain Object3D as a camera rig points the view backwards.
+ */
+
+import * as THREE from 'three';
+import { CAMERA } from '../data.js';
+import { camera } from './setup.js';
+import { ship, setExteriorVisible } from './ship.js';
+import { setCockpitVisible } from './cockpit.js';
+import { S } from '../state.js';
+
+/** Scratch rigs, reused. Allocating in the frame loop is a sin. */
+const rigCockpit = new THREE.Camera();
+const rigChase = new THREE.Camera();
+const eyeLocal = new THREE.Vector3();
+const eyeWorld = new THREE.Vector3();
+const lookAt = new THREE.Vector3();
+const forward = new THREE.Vector3();
+
+/** 0 means fully chase, 1 means fully cockpit. */
+let blend = S.view === 'cockpit' ? 1 : 0;
+let blendTarget = blend;
+
+/** Current smoothed head angles, radians. */
+let yaw = 0, pitch = 0;
+
+/**
+ * Switch view. Safe to call at any time, including mid flight.
+ * @param {'cockpit'|'chase'} v
+ */
+export function setView(v) {
+  S.view = (v === 'chase') ? 'chase' : 'cockpit';
+  blendTarget = S.view === 'cockpit' ? 1 : 0;
+}
+
+/** Flip between the two views. @returns {'cockpit'|'chase'} the new view */
+export function toggleView() {
+  setView(S.view === 'cockpit' ? 'chase' : 'cockpit');
+  return S.view;
+}
+
+/** @returns {number} 0 chase, 1 cockpit, fractional while blending */
+export function viewBlend() { return blend; }
+
+/** Recentre the head. Used when a leg starts. */
+export function resetLook() { yaw = 0; pitch = 0; }
+
+/**
+ * The direction the pilot is looking, in world space. The harvest gun fires
+ * along this, so where you look is where you shoot.
+ * @returns {THREE.Vector3} shared vector, copy it if you need to keep it
+ */
+export function lookDirection() {
+  return camera.getWorldDirection(forward);
+}
+
+/**
+ * Position the camera for a frame of flight.
+ *
+ * @param {number} dt
+ * @param {number} t   elapsed seconds
+ * @param {number} px  ship x
+ * @param {number} py  ship y
+ * @param {number} vx  ship lateral velocity
+ * @param {number} vy  ship vertical velocity
+ * @param {{yaw:number, pitch:number}} look target head angles, radians
+ */
+export function updateFlightCamera(dt, t, px, py, vx, vy, look) {
+  // Ease the blend toward its target.
+  if (blend !== blendTarget) {
+    const step = dt / CAMERA.switchBlend;
+    blend = blendTarget > blend ? Math.min(blendTarget, blend + step)
+                                : Math.max(blendTarget, blend - step);
+  }
+
+  // Ease the head toward where the mouse is pointing.
+  const k = Math.min(1, dt * CAMERA.look.smoothing);
+  yaw += (look.yaw - yaw) * k;
+  pitch += (look.pitch - pitch) * k;
+
+  // The hull must be up to date before we read its matrix.
+  ship.updateMatrixWorld(true);
+
+  /* ---------- cockpit rig ---------- */
+  const ck = CAMERA.cockpit;
+  eyeLocal.set(ck.offset.x, ck.offset.y, ck.offset.z);
+  eyeWorld.copy(eyeLocal).applyMatrix4(ship.matrixWorld);
+
+  // Head sway under acceleration, and a light engine vibration.
+  eyeWorld.x += -vx * ck.swayX + Math.sin(t * ck.shakeRate) * ck.shakeAmp;
+  eyeWorld.y += -vy * ck.swayY + Math.cos(t * ck.shakeRate * 1.3) * ck.shakeAmp;
+
+  rigCockpit.position.copy(eyeWorld);
+  // YXZ is the standard first person order: yaw about world up, then pitch,
+  // then a little roll so the horizon leans with the ship.
+  rigCockpit.rotation.set(pitch, yaw, ship.rotation.z * ck.leanScale, 'YXZ');
+
+  /* ---------- chase rig ---------- */
+  const ch = CAMERA.chase;
+  rigChase.position.set(px * ch.followX, py * ch.followY + ch.height, ch.distance);
+  lookAt.set(px * ch.aimX, py * ch.aimY, ch.aimZ);
+  rigChase.lookAt(lookAt);
+
+  /* ---------- blend ---------- */
+  camera.position.lerpVectors(rigChase.position, rigCockpit.position, blend);
+  camera.quaternion.slerpQuaternions(rigChase.quaternion, rigCockpit.quaternion, blend);
+
+  const fov = ch.fov + (ck.fov - ch.fov) * blend;
+  if (Math.abs(camera.fov - fov) > 0.01) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+
+  applyVisibility();
+}
+
+/**
+ * Deck and title camera. Slow drift around the moored ship.
+ * @param {number} t elapsed seconds
+ */
+export function updateIdleCamera(t) {
+  const id = CAMERA.idle;
+  camera.position.set(Math.sin(t * id.driftRate) * id.driftAmp, id.height, id.distance);
+  camera.lookAt(0, 0, -4);
+  if (Math.abs(camera.fov - id.fov) > 0.01) {
+    camera.fov = id.fov;
+    camera.updateProjectionMatrix();
+  }
+  // Always show the whole ship while moored, whichever view is selected.
+  setExteriorVisible(true);
+  setCockpitVisible(true);
+}
+
+/**
+ * Hide the parts of the hull that would be inside the lens, but only once
+ * the blend is far enough in that the pop is invisible.
+ */
+function applyVisibility() {
+  setExteriorVisible(blend < 0.85);
+  setCockpitVisible(blend > 0.02);
+}

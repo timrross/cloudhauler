@@ -1,0 +1,19 @@
+{
+  "name": "cloudhauler",
+  "version": "0.2.0",
+  "description": "Cloud Hauler, a browser arcade game in the clouds of a gas giant.",
+  "scripts": {
+    "dev": "python3 -m http.server 8765",
+    "build": "node build.js",
+    "watch": "node build.js --watch"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.185.1"
+  },
+  "private": true
+}

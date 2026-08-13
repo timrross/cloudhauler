@@ -1,0 +1,165 @@
+/**
+ * Persistence. Spec section 3.
+ *
+ * Design rules, in priority order:
+ *  1. A child must never lose an hour of play. Save at every safe point.
+ *  2. A corrupt, hostile or outdated save must never white screen the game.
+ *     It falls back to a fresh state and says so quietly.
+ *  3. The game must be fully playable with saving unavailable. localStorage
+ *     throws in sandboxed iframes and Safari private browsing.
+ *
+ * Nothing here ever trusts the stored blob. Every field is validated and
+ * coerced on the way in.
+ */
+
+import { SAVE_KEY, SAVE_VERSION, SAVE_DEBOUNCE_MS, ORE_KEYS, GOOD_KEYS, GOOD_NAME, STATIONS, JOBS, START, GUN } from './data.js';
+import { S, freshStats } from './state.js';
+
+/**
+ * Probed once at boot. If false, every save call is a no-op and the deck
+ * shows a quiet note.
+ * @type {boolean}
+ */
+export let saveAvailable = (function probe() {
+  try {
+    const k = '__ch_probe';
+    localStorage.setItem(k, '1');
+    localStorage.removeItem(k);
+    return true;
+  } catch (e) {
+    return false;
+  }
+})();
+
+/* ---------- guards ---------- */
+
+/**
+ * Coerce to a finite number, else fall back.
+ * @param {*} v
+ * @param {number} d
+ * @returns {number}
+ */
+export function num(v, d) {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+}
+
+/**
+ * Coerce to a finite integer within a range.
+ * @param {*} v @param {number} lo @param {number} hi @param {number} d
+ * @returns {number}
+ */
+export function intIn(v, lo, hi, d) {
+  const n = Math.round(num(v, d));
+  return Math.min(hi, Math.max(lo, n));
+}
+
+/**
+ * Is this a contract we are willing to load.
+ * @param {*} j
+ * @returns {boolean}
+ */
+export function validJob(j) {
+  if (!j || typeof j !== 'object') return false;
+  if (!Object.prototype.hasOwnProperty.call(GOOD_NAME, j.good)) return false;
+  if (!Number.isFinite(j.qty) || j.qty < JOBS.qtyMin || j.qty > JOBS.qtyMax) return false;
+  if (!Number.isFinite(j.pay) || j.pay <= 0) return false;
+  if (STATIONS.indexOf(j.station) < 0) return false;
+  return true;
+}
+
+/* ---------- writing ---------- */
+
+let saveTimer = null;
+
+/**
+ * Request a save. Debounced, so calling it on every deck interaction is fine.
+ */
+export function saveGame() {
+  if (!saveAvailable) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(writeSave, SAVE_DEBOUNCE_MS);
+}
+
+/**
+ * Write immediately. Used when the tab is going away and there is no time
+ * to wait out the debounce.
+ */
+export function writeSave() {
+  if (!saveAvailable) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      v: SAVE_VERSION,
+      savedAt: Date.now(),
+      scrip: S.scrip,
+      ore: S.ore,
+      goods: S.goods,
+      hull: S.hull,
+      hullMax: S.hullMax,
+      hold: S.hold,
+      gunLevel: S.gunLevel,
+      jobs: S.jobs,
+      mission: S.mission,
+      runs: S.runs,
+      stats: S.stats,
+      view: S.view,
+      muted: S.muted
+    }));
+  } catch (e) {
+    // Quota, private browsing, or a hostile environment. Stop trying.
+    saveAvailable = false;
+  }
+}
+
+/* ---------- reading ---------- */
+
+/**
+ * Load into `S` in place. Returns true if a usable logbook was recovered.
+ * Never throws.
+ * @returns {boolean}
+ */
+export function loadGame() {
+  if (!saveAvailable) return false;
+
+  let raw;
+  try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { return false; }
+  if (!raw) return false;
+
+  let d;
+  try { d = JSON.parse(raw); } catch (e) { clearSave(); return false; }
+  if (!d || typeof d !== 'object' || d.v !== SAVE_VERSION) { clearSave(); return false; }
+
+  // Merge defensively. Never trust the blob.
+  S.scrip    = Math.max(0, Math.round(num(d.scrip, 0)));
+  S.hullMax  = Math.max(1, Math.round(num(d.hullMax, START.hullMax)));
+  S.hull     = Math.min(S.hullMax, Math.max(0, Math.round(num(d.hull, START.hull))));
+  S.hold     = Math.max(1, Math.round(num(d.hold, START.hold)));
+  S.gunLevel = intIn(d.gunLevel, 1, GUN.maxLevel, START.gunLevel);
+  S.runs     = Math.max(0, Math.round(num(d.runs, 0)));
+
+  ORE_KEYS.forEach(k => { S.ore[k] = Math.max(0, Math.round(num(d.ore && d.ore[k], 0))); });
+  GOOD_KEYS.forEach(k => { S.goods[k] = Math.max(0, Math.round(num(d.goods && d.goods[k], 0))); });
+
+  S.jobs    = Array.isArray(d.jobs) ? d.jobs.filter(validJob).slice(0, JOBS.count) : [];
+  S.mission = validJob(d.mission) ? d.mission : null;
+
+  const st = freshStats();
+  if (d.stats && typeof d.stats === 'object') {
+    Object.keys(st).forEach(k => { st[k] = Math.max(0, Math.round(num(d.stats[k], 0))); });
+  }
+  S.stats = st;
+
+  S.view  = (d.view === 'chase' || d.view === 'cockpit') ? d.view : START.view;
+  S.muted = d.muted === true;
+
+  return true;
+}
+
+/**
+ * Remove the stored logbook. Never throws.
+ */
+export function clearSave() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* nothing we can do */ }
+}

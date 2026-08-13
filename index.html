@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>CLOUD HAULER — Ordo Deep Freight</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+
+<div id="flash"></div>
+
+<div id="hud">
+  <div id="wavebox" class="plate">
+    <div class="wrow"><span class="lab" id="wavelab">CLEAR SKIES</span><span class="val" id="waveval">—</span></div>
+    <div id="wavetrack" class="calm"><div id="wavefill"></div></div>
+    <div id="legline"><div id="legfill"></div></div>
+  </div>
+
+  <button id="viewbtn" class="btn ghost mini plate" type="button">VIEW</button>
+
+  <div class="gauges">
+    <div class="gauge plate" id="hullgauge">
+      <div class="cap">HULL</div>
+      <div class="dial"><div class="needle" id="hullneedle"></div><div class="pin"></div><div class="num" id="hullnum">100</div></div>
+    </div>
+    <div class="gauge plate" id="holdgauge">
+      <div class="cap">HOLD</div>
+      <div class="dial"><div class="needle" id="holdneedle"></div><div class="pin"></div><div class="num" id="holdnum">0</div></div>
+    </div>
+  </div>
+
+  <div id="cargo" class="plate">
+    <div class="cap">MANIFEST</div>
+    <div class="orerow"><span><span class="dot" style="background:#e0603f"></span>FERRITE</span><span class="n" id="c_ferrite">0</span></div>
+    <div class="orerow"><span><span class="dot" style="background:#69a6e8"></span>COBALT</span><span class="n" id="c_cobalt">0</span></div>
+    <div class="orerow"><span><span class="dot" style="background:#7fd1a6"></span>AETHERITE</span><span class="n" id="c_aetherite">0</span></div>
+  </div>
+
+  <div id="reticle"><div class="h1"></div><div class="h2"></div><div class="v1"></div><div class="v2"></div></div>
+  <div id="toast"></div>
+</div>
+
+<!-- TITLE -->
+<div id="s_title" class="screen on">
+  <div class="wrap">
+    <div class="hero">
+      <div class="eyebrow">ORDO DEEP FREIGHT — CONTRACT PILOT</div>
+      <h1 class="display">CLOUD<br>HAULER</h1>
+      <p>You live aboard a little diesel airship in the endless amber clouds of a gas giant. Haul ore out of the sky, build cargo in your workshop, and run it to the floating docks before the drifters take it off you.</p>
+    </div>
+    <div class="card plate">
+      <h2>FLIGHT CONTROLS</h2>
+      <div class="keys">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to steer<br>
+        <kbd>SPACE</kbd> or hold the mouse to fire the harvest gun<br>
+        <kbd>C</kbd> to swap between the cockpit and the chase view<br>
+        On a phone: drag to steer, and the gun fires by itself
+      </div>
+      <button class="btn" id="t_start" type="button">BOARD THE SHIP</button>
+    </div>
+  </div>
+</div>
+
+<!-- DOCK -->
+<div id="s_dock" class="screen">
+  <div class="wrap">
+    <div class="hero" style="padding:14px 0 4px">
+      <div class="eyebrow">MOORED AT HOME BUOY</div>
+      <h1 class="display" style="font-size:clamp(26px,7vw,40px)">THE DECK</h1>
+      <div class="big" id="d_scrip">0 scrip</div>
+      <div class="note" id="d_resume"></div>
+      <div class="note" id="d_savenote">Progress will not be saved in this window.</div>
+    </div>
+
+    <div class="card plate">
+      <h2>HOLD</h2>
+      <div id="d_hold"></div>
+    </div>
+
+    <div class="card plate">
+      <h2>WORKSHOP</h2>
+      <div class="sub">Bash raw ore into something worth paying for.</div>
+      <div id="d_craft"></div>
+    </div>
+
+    <div class="card plate">
+      <h2>JOB BOARD</h2>
+      <div class="sub">Take a run. You can craft the goods before you cast off, or mine on the way and craft mid flight.</div>
+      <div id="d_jobs"></div>
+    </div>
+
+    <div class="card plate">
+      <h2>ENGINEERING</h2>
+      <div id="d_upgrades"></div>
+    </div>
+
+    <button class="btn" id="d_castoff" type="button">CAST OFF</button>
+
+    <button class="quiet" id="d_wipe" type="button">START A NEW LOGBOOK</button>
+  </div>
+</div>
+
+<!-- ARRIVAL -->
+<div id="s_arrival" class="screen">
+  <div class="wrap">
+    <div class="hero">
+      <div class="eyebrow" id="a_eyebrow">MOORING LINES ACROSS</div>
+      <h1 class="display" style="font-size:clamp(28px,7vw,44px)" id="a_title">ARRIVED</h1>
+    </div>
+    <div class="card plate">
+      <h2>DOCK LEDGER</h2>
+      <div id="a_ledger"></div>
+    </div>
+    <button class="btn" id="a_back" type="button">BACK TO THE DECK</button>
+  </div>
+</div>
+
+<!-- Dev entry. `npm run build` produces a single self contained file in dist/. -->
+<script type="importmap">
+{ "imports": { "three": "./node_modules/three/build/three.module.js" } }
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
