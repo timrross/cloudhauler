@@ -98,10 +98,19 @@ export const LEG = {
   /** hostiles in wave n = base + n */
   waveSizeBase: 2,
   /**
+   * Seconds of clear sky between the last wave clearing and the dock.
+   *
+   * Without it the frame that clears the final wave also ends the leg, so
+   * "SKIES CLEAR, RUN IT IN" is followed instantly by the ledger and anything
+   * flying away pops out of existence instead of flying away.
+   */
+  runIn: 3.5,
+  /**
    * Safety valve. Nothing may hang a leg forever, so once the clock is this
    * far past the end the run is called in regardless of what is still flying.
+   * Must stay above FOES.hauler.minWindow, or it would cut a boss fight short.
    */
-  overrun: 12
+  overrun: 18
 };
 
 /** The box the player may fly inside. */
@@ -119,6 +128,16 @@ export const SHIP = {
   /** idle bob, slow and shallow so the ship feels heavy rather than bouncy */
   bobAmp: 0.055,
   bobRate: 1.15,
+
+  /**
+   * The ship's own collision radius.
+   *
+   * Measured off the model rather than guessed: the envelope is a sphere of
+   * radius 1.5 scaled (1, 0.78, 2.5) and the prop blades reach x = 2.15, so
+   * 1.6 sits just outside the hull and just inside the props. Every hazard
+   * radius in the game is this plus the hazard's own size.
+   */
+  hitRadius: 1.6,
 
   /* ---------- pointer steering ---------- */
 
@@ -168,6 +187,12 @@ export const GUN = {
   slugRange: 320,
   /** muzzle offset from the ship centre */
   muzzle: { x: 0, y: -0.35, z: -2.6 },
+  /**
+   * How far along the aim a slug starts, so it is never spawned inside the
+   * ship's own geometry, and the extra nudge it gets down the barrel axis.
+   */
+  muzzleStandoff: 2.4,
+  muzzleStandoffZ: 0.6,
   /** slug hit radius against a rock, added to the rock radius */
   slugRockPad: 0.8,
   /** slug hit radius against a hostile */
@@ -188,7 +213,9 @@ export const ROCKS = {
   spawnMax: 1.5,
   /** geometry radius range */
   radiusMin: 0.9,
-  radiusMax: 0.9 + 0.9,
+  radiusMax: 1.8,
+  /** the three jagged silhouettes, as [spike length, body radius] */
+  jagged: [[1.55, 0.78], [1.30, 0.86], [1.75, 0.70]],
   /** ore granted when shot */
   yieldMin: 2,
   yieldMax: 4,
@@ -211,14 +238,38 @@ export const ROCKS = {
    * a single drift through a cluster from taking a third of the hull.
    */
   crashGrace: 0.7,
-  /** collision radius against the ship */
-  shipHitRadius: 1.6,
+  /**
+   * A chunk's collision radius is SHIP.hitRadius plus its own scale, computed
+   * per chunk at spawn. It used to be one flat number smaller than the ship's
+   * own envelope, so a big spiked chunk covered more than twice its own hit
+   * radius and the ship sailed through things it had visibly struck.
+   */
   /** a chunk nearer than this starts checking whether it is on a collision line */
   warnZ: -80,
-  /** how close in x and y a chunk must line up before it lights as a hazard */
-  warnRadius: 4.2,
-  /** hazard glow pulse, cycles per second */
+  /**
+   * The hazard glow radius, as a multiple of the chunk's own collision radius.
+   *
+   * This must sit only just outside the real hit radius. A wide warning disc
+   * means most lit chunks miss, and a red alarm that is wrong nine times out
+   * of ten teaches a child to ignore red alarms. At 1.15 the lit disc is 32
+   * per cent larger in area than the hit disc, so roughly three quarters of
+   * everything that glows really is on course to hit.
+   */
+  warnScale: 1.15,
+  /** hazard glow pulse, cycles per second, and its intensity floor and range */
   warnPulseRate: 6,
+  warnGlowMin: 0.55,
+  warnGlowRange: 0.75,
+  /** the puff colour when a chunk is shot with no room left in the hold */
+  fullColour: 0x888888,
+  /**
+   * Seconds before HOLD FULL is worth saying again.
+   *
+   * It is said at once the moment the hold fills, then only occasionally. Once
+   * full, every single chunk mined reports it, which without this is a toast
+   * every second or two for the rest of the leg.
+   */
+  holdFullQuiet: 6,
   /** despawn once past the player */
   despawnZ: 25
 };
@@ -240,18 +291,47 @@ export const FOES = {
     firstCoolMax: 2.8,
     /** it will only fire while further out than this z */
     fireBeyondZ: -20,
-    hitRadius: 2.2,
+    /** its own body radius. The collision radius is this plus SHIP.hitRadius */
+    hitRadius: 1.5,
+    /** how fast it rolls as it comes, radians per second */
+    spin: 0.6,
     colour: 0x4fd1c5
   },
   grabber: {
-    hp: 3,
-    closeSpeed: 1.45,
+    /**
+     * Hull plate.
+     *
+     * A grabber's whole job is to reach the ship, and at three hit points it
+     * never did: it closes straight down the barrel, so a player holding the
+     * trigger killed every one of them on approach and the latch never
+     * happened. It is armoured on the way in and soft once it opens up.
+     */
+    hp: 7,
+    /** hit points once it has latched on and opened its claws, see latchSeconds */
+    latchHp: 2,
+    closeSpeed: 2.0,
     track: 1.1,
+    /**
+     * It only starts steering for the ship once it is this close, so the first
+     * half of the dive comes in from the flank rather than down the sightline.
+     */
+    trackFromZ: -120,
+    /** how much of its steering it uses before then, so the run in is lazy */
+    trackFarScale: 0.25,
+    /** how wide it enters, and how hard it weaves on the way in */
+    entryInsetX: 6,
+    weaveAmp: 7,
+    weaveRate: 1.1,
+    /** the weave shrinks to this once it commits, or it would never connect */
+    weaveCloseScale: 0.35,
+    /** how fast it rolls as it comes, radians per second */
+    spin: 2.2,
     /** most ore it can take in one grab */
     stealMax: 4,
-    /** damage if it latches on and finds the hold empty */
+    /** damage if it latches on and finds nothing it can carry off */
     emptyHandedDamage: 8,
-    hitRadius: 2.2,
+    /** its own body radius. The collision radius is this plus SHIP.hitRadius */
+    hitRadius: 1.5,
     colour: 0x9d4fd1,
     /** grabbers only appear from this wave onward */
     fromWave: 2,
@@ -298,12 +378,35 @@ export const FOES = {
     fromRun: 2,
     /** escorts that arrive with it */
     escorts: 2,
+    /**
+     * It enters far closer than the other hostiles.
+     *
+     * At the old spawn of -300 it spent four seconds crossing fog that is
+     * fully opaque past about 200 units, so the player was told a hauler was
+     * inbound and then watched nothing at all. Fog is readable from here.
+     */
+    spawnZ: -150,
+    spreadX: 6,
+    spreadY: 4,
     /** where it parks, and how quickly it settles there */
     holdZ: -52,
-    approachRate: 0.9,
+    approachRate: 2.2,
+    /** it counts as on station, and takes over the wave bar, once inside this z */
+    onStationZ: -70,
+    /**
+     * Seconds of fight it is guaranteed. It will not be launched at all
+     * unless this much time is left, and once launched the run waits this
+     * long past the dock rather than snatching it away.
+     */
+    minWindow: 12,
     /** lateral drift, units and cycles per second, so it is never a still target */
     driftX: 9,
+    driftY: 2,
     driftRate: 0.22,
+    /** the vertical drift runs at this multiple of driftRate, so it never repeats */
+    driftRateY: 1.5,
+    /** the puff colour when a slug clangs off its armour */
+    clangColour: 0xdedede,
     /** seconds between salvos, slow because the fight runs a long time */
     fireCoolMin: 1.6,
     fireCoolMax: 2.8,
@@ -330,7 +433,8 @@ export const FOES = {
   bolt: {
     speed: 62,
     damage: 9,
-    hitRadius: 1.5,
+    /** its own radius. The collision radius is this plus SHIP.hitRadius */
+    hitRadius: 0.4,
     despawnZ: 25,
     maxRangeZ: -320
   },
@@ -339,6 +443,12 @@ export const FOES = {
   /** how a beaten or disengaging hostile clears out, units per second */
   fleeSpeed: 140,
   fleeRise: 20,
+  fleeSpin: 3,
+  /** how far past the despawn line a fleeing hostile runs before it is dropped */
+  fleeDespawnPad: 10,
+  /** the gentle wallow every hostile flies with, units and cycles per second */
+  bobAmp: 2,
+  bobRate: 3,
   /** spawn spread */
   spreadX: 24,
   spreadY: 12,
@@ -356,17 +466,18 @@ export const COLLISION = {
   /**
    * Scale on the squared radius of the hazard test.
    *
-   * This used to be 1.9, which inflated every incoming hazard by forty per
-   * cent and meant things hit the ship that had visibly missed it. That is
-   * the one direction a ten year old will not forgive, so it now sits at one:
-   * if it looked like a miss, it was a miss.
+   * This was 1.9, and every hazard radius in the game was authored under it.
+   * A hostile at hitRadius 2.2 was really colliding at 2.2 * sqrt(1.9) = 3.03,
+   * which is almost exactly SHIP.hitRadius plus a hostile's own body, so the
+   * padding was not padding at all, it was covering for radii written too
+   * small. Dropping it to 1.9 -> 1.0 alone was a blanket 27 per cent cut to
+   * every hazard in the game.
+   *
+   * So it is now honestly one, and every radius is stated as the object's own
+   * size, added to SHIP.hitRadius at the point of the test. Same feel for
+   * bolts and hostiles, and chunks finally scale with how big they look.
    */
-  forgiveness: 1.0,
-  /**
-   * Ore chunks are tighter still, because the player is flying at them on
-   * purpose and needs to be able to skim one.
-   */
-  rockForgiveness: 0.7
+  forgiveness: 1.0
 };
 
 /** Hull left after an aborted run, and the floor under it. */
@@ -515,12 +626,16 @@ export const RENDER = {
   /** tone mapping exposure */
   exposure: 0.82,
   /**
-   * Device pixel ratio ceilings. A phone with a 3x screen has nine times the
-   * pixels of a 1x one and the same little GPU, so the touch cap is the single
-   * biggest thing keeping a mid range handset at sixty frames.
+   * Drawing budget, in pixels.
+   *
+   * Capping the device pixel ratio is the single biggest thing keeping a mid
+   * range handset at sixty frames, but capping it by input type was wrong: it
+   * throttled every iPad and let a 4K desktop through untouched. The budget is
+   * on the actual framebuffer instead, so the ratio falls only on the devices
+   * that would really be pushing too many fragments, whatever they are.
    */
+  maxPixels: 2400000,
   maxPixelRatio: 2,
-  maxPixelRatioTouch: 1.6,
   /** warm sky above, hot gas below */
   hemisphere: 1.1,
   /** key light over the pilot's left shoulder */
@@ -621,7 +736,23 @@ export const CAMERA = {
   },
 
   /** seconds to blend when the player switches view */
-  switchBlend: 0.45
+  switchBlend: 0.45,
+
+  /**
+   * Field of view adapts to the window, and this is the trap it exists to
+   * avoid. The `fov` values above are VERTICAL, so the horizontal field is
+   * whatever the aspect makes it: half of it is atan(tan(fov/2) * aspect),
+   * which is 50 degrees on a 1440x900 desktop, 58 on a phone in landscape and
+   * only 19 on a phone held upright. Everything in the cabin is placed by yaw,
+   * so on a narrow window the instruments walk off the sides of the screen.
+   *
+   * So the vertical field is opened up until the horizontal one reaches
+   * `minHalfHFovDeg`, capped at `maxVFovDeg` before it turns into a fish eye.
+   * Portrait on a phone cannot be rescued this way and gets an orientation
+   * prompt instead.
+   */
+  minHalfHFovDeg: 40,
+  maxVFovDeg: 100
 };
 
 /**
@@ -722,18 +853,33 @@ export const COCKPIT = {
      * The radius is set for reading rather than for framing: at 0.72 the board
      * subtends about 23 degrees across, roughly a fifth of the screen width at
      * 16:9, which is a sign on a wall rather than a billboard against the nose.
+     *
+     * The bench radius is not free either. The outermost console panel reaches
+     * radius 0.574 at yaw 42, and the canopy is only 0.739 across at bench
+     * height, so the bench top has to thread between them: at 0.64 with a
+     * 0.30 by 0.13 top its corners run 0.594 to 0.721, which clears the panel
+     * by 20 mm and the glass by 18 mm.
      */
-    benchRadius: 0.50,
+    benchRadius: 0.64,
     boardRadius: 0.72,
     benchY: -0.25,
     boardY: 0.06,
     boardWidth: 0.30,
     boardHeight: 0.205,
-    benchWidth: 0.36,
-    benchDepth: 0.17,
+    benchWidth: 0.30,
+    benchDepth: 0.13,
+    /** bench top thickness, and the drop from its underside to the deck plate */
+    benchThickness: 0.026,
+    benchLegDrop: 0.112,
 
     /** the three recipe moulds, offset sideways along the bench */
-    slotOffsetX: 0.108,
+    slotOffsetX: 0.095,
+    mouldRadius: 0.032,
+    mouldRingRadius: 0.040,
+    /** how far the next up mould stands proud, and how it breathes */
+    mouldLift: 0.010,
+    mouldBobAmp: 0.003,
+    mouldBobRate: 3,
 
     /**
      * A board is drawn only once its station has this much of the pilot's
@@ -758,6 +904,46 @@ export const COCKPIT = {
   },
 
   /**
+   * Rates for everything in the cabin that moves or breathes, per second.
+   * Anything in here that is decoration rather than information is stilled
+   * under prefers-reduced-motion.
+   */
+  motion: {
+    /** how fast a station takes and gives up the pilot's attention */
+    focusEaseIn: 9,
+    focusEaseOut: 16,
+    /** the green flash after a successful craft or patch */
+    flashDecay: 1.6,
+    /** the arrow signs pulsing when their station has work */
+    signPulseRate: 4.5,
+    /** warning lamp blink */
+    lampBlinkRate: 12,
+    /** how far the destination projection steps back when the pilot turns away */
+    hudDimWhenAway: 0.7,
+    /** seconds between repeats of the toast that says where the work is */
+    hintCooldown: 1.6
+  },
+
+  /** the three ore lamps on the centre panel, degrees apart */
+  oreLampSpreadDeg: 5.2,
+
+  /**
+   * The on screen BUILD and PATCH controls, for players who cannot turn the
+   * pilot's head: touch, which steers by dragging, and chase view, which has
+   * no head to turn. Laid out in the injected stylesheet, not here, because
+   * clearing the gauges and the manifest needs media queries and safe area
+   * insets rather than arithmetic.
+   */
+  touchBar: {
+    /** stacks under the VIEW button on screens too short for a bottom row */
+    shortScreenMaxHeight: 420,
+    /** moves above the gauges on screens too narrow for a bottom centre gap */
+    narrowScreenMaxWidth: 620,
+    /** z order: over the HUD plates, under the tutorial coach card at 60 */
+    zIndex: 5
+  },
+
+  /**
    * Battle damage. The hull is the one number a child has to track, so it is
    * written all over the cabin rather than only on a gauge.
    *
@@ -770,9 +956,37 @@ export const COCKPIT = {
      * Four stages, so the cabin visibly worsens four times across a bad leg.
      */
     stages: [0.78, 0.55, 0.32, 0.15],
-    /** canopy crack overlay, radius inside the glass and its peak opacity */
+    /**
+     * Damage only ever gets worse inside a leg, never better. A patch that
+     * lifts the hull back across a threshold must not un-crack the glass:
+     * a bolted plate does not mend a canopy, and letting the stage fall would
+     * also have the crack web repainting itself every time a patch and a bolt
+     * traded blows around a boundary. Cracks clear on refit, at leg start.
+     */
     crackRadius: 0.755,
-    crackOpacity: 0.72,
+    crackOpacity: 0.55,
+    /**
+     * A cone around the reticle that cracks, and only cracks, are erased from.
+     *
+     * The brief says no death spiral. Without this the fourth stage of damage
+     * puts a bright fracture web straight across the aiming point, so the more
+     * hull you have lost the harder it is to avoid losing more.
+     */
+    clearConeDeg: 13,
+    /** how soft the edge of that cone is, in degrees */
+    clearConeFadeDeg: 5,
+    /**
+     * Impact sites in texture space: u is 0 hard right, 0.5 dead ahead, 1 hard
+     * left, v is 0 top of the band, 1 bottom. Fixed, so a stage is always the
+     * same picture and a refit always clears the same glass. Ordered so the
+     * first hits land wide and only the later ones creep inward.
+     */
+    crackSites: [
+      [0.15, 0.40, 190],
+      [0.86, 0.58, 175],
+      [0.30, 0.73, 150],
+      [0.71, 0.26, 165]
+    ],
     /** the warning lamp bank across the top of the console */
     lampCount: 5,
     lampSpreadDeg: 30,
@@ -786,11 +1000,24 @@ export const COCKPIT = {
     sparkLife: 0.42,
     sparkSpeed: 0.55,
     sparkSize: 0.012,
+    /** how fast a spark falls back onto the panel, units per second squared */
+    sparkGravity: 1.6,
     /** seconds between self starting sparks, from the last stage down */
     sparkIdleGap: 0.7,
-    /** smoke blowing past the canopy */
+    /**
+     * Smoke blowing past the canopy. Kept out to the sides and kept small:
+     * a puff subtending fifty degrees a metre from the eye is not atmosphere,
+     * it is a blindfold, and the same clear cone argument applies as to cracks.
+     */
     smokeCount: 9,
     smokeSpeed: 7.5,
+    /** seconds between puffs, and how far out to the side they are born */
+    smokeGapMin: 0.22,
+    smokeGapJitter: 0.16,
+    smokeSideMin: 0.34,
+    smokeSideMax: 0.72,
+    smokeLowY: -0.62,
+    smokeHighY: -0.16,
     /**
      * Smoke is spawned in cockpit space, where the eye is the origin. The nose
      * and the harvest gun sit about 1.8 ahead of it, so smoke starts there and
@@ -798,7 +1025,7 @@ export const COCKPIT = {
      */
     smokeStartZ: -1.7,
     smokeEndZ: 1.0,
-    smokeSize: 0.5,
+    smokeSize: 0.34,
     /** smoke only starts once this many stages of damage are showing */
     smokeFromStage: 2
   }
@@ -814,6 +1041,18 @@ export const COCKPIT = {
 export const DOCK = {
   /** seconds before the end of the leg that the dock is put into the world */
   approachSeconds: 10,
+  /**
+   * How far short of the berth the run in stops.
+   *
+   * A wave can hold the leg open for LEG.overrun seconds past its own clock,
+   * and a dock frozen at the berth while ore streams past it reads as a place
+   * you are not allowed to reach. So the approach parks the dock short, where
+   * it holds station visibly, and only closes the last stretch when the leg
+   * actually ends.
+   */
+  holdOff: 40,
+  /** seconds to cover that last stretch once the leg ends */
+  moorGlide: 1.3,
   /**
    * Where it comes to rest, relative to the ship at the origin.
    *
@@ -855,9 +1094,36 @@ export const DOCK = {
   hailDistance: 260,
   /** slow idle turn of the beacon, radians per second */
   beaconRate: 0.9,
-  /** gentle drift while moored, amplitude and rate */
+  /**
+   * Station keeping drift, applied in every phase. While the dock is holding
+   * short it is the only thing moving, which is what stops it reading as a
+   * painted backdrop.
+   */
   driftAmp: 0.9,
-  driftRate: 0.35
+  driftRate: 0.35,
+  driftYaw: 0.02,
+
+  /** structure sizes, so the whole dock can be redrawn from this block */
+  gantryCount: 4,
+  gantryWidth: 1.1,
+  gantryDepth: 2.4,
+  collarTube: 0.8,
+  cableRadius: 0.28,
+  mastRadius: 0.5,
+  mastHeight: 12,
+  beaconRadius: 2.2,
+  beaconHeight: 7,
+  beaconTilt: 1.309,
+  mooringRadius: 0.3,
+  /** where the mooring lines leave the dock, in its own space */
+  mooringFrom: { x: 7, y: -2.9, z: 6 },
+  /** and where they land on the ship, in world space */
+  mooringTo: { x: 0.9, y: 0.2, z: -2.2 },
+  /** name board canvas, and the type that has to fit on it */
+  boardCanvas: { w: 1024, h: 320 },
+  boardNameSize: 118,
+  boardNameMin: 48,
+  boardNameMaxWidth: 900
 };
 
 export const SKY = {
@@ -866,6 +1132,14 @@ export const SKY = {
   domeRadius: 600,
   spinRate: 0.006,
   cloudCount: 70,
+  /**
+   * Cloud sprites are full screen alpha blended quads, so on a small screen
+   * they are pure fill rate for very little picture. Thinned out where the GPU
+   * is small, which is the same place the framebuffer budget bites.
+   */
+  cloudCountSmall: 46,
+  /** framebuffer pixels below which the thinned count is used */
+  smallScreenPixels: 900000,
   cloudScaleMin: 22,
   cloudScaleMax: 77,
   cloudSpreadX: 160,
@@ -933,6 +1207,14 @@ export const MAX_DELTA = 0.05;
 export const TUTORIAL = {
   /** an instruction with nothing to press clears itself after this, seconds */
   dwellSec: 7,
+  /**
+   * An instruction the player has not answered gives up after this and goes to
+   * the back of the queue. Nothing may ever starve what is behind it: a child
+   * who only holds the fire button must still be shown how to look around.
+   */
+  expirySec: 14,
+  /** how many times an unanswered instruction comes back before it is dropped */
+  maxTries: 2,
   /** how long the well done line holds before the next instruction, seconds */
   rewardSec: 1.5,
   /** breath between one instruction clearing and the next arriving, seconds */
@@ -1005,13 +1287,29 @@ export const AUDIO = {
   tame: { hz: 6200, gainDb: -7 },
 
   /**
-   * Simultaneous one shot voices. Low priority sounds are refused at `soft`,
-   * important ones get through to `hard`. Nothing ever stacks past `hard`.
+   * Simultaneous SOURCES, counted as oscillators and buffer players actually
+   * started, not as sounds triggered. Low priority sounds are refused at
+   * `soft`, important ones get through to `hard`, and the handful that a leg
+   * is really about are never refused at all but still count against these.
    */
-  voices: { soft: 10, hard: 16 },
+  voices: { soft: 22, hard: 34, fallbackDur: 0.25 },
 
-  /** Ducking the engine bed so an important sound reads over it. */
-  duck: { attack: 0.03, release: 0.32 },
+  /**
+   * Ducking the engine bed so an important sound reads over it. Ducks merge
+   * rather than replace each other, keeping the deeper floor and the later
+   * release, because three of them land in the same frame at arrival.
+   */
+  duck: { attack: 0.03, release: 0.32, minFloor: 0.05 },
+
+  /**
+   * The mute control.
+   *
+   * Top right, under the view button, because style.css reserves that corner
+   * in writing for "any button the ship bolts on later, such as mute". The
+   * z-index clears the screens but stays below #tut at 60, so a tutorial card
+   * is never covered by it.
+   */
+  mute: { topPx: 62, rightPx: 12, zIndex: 55, flashMs: 260 },
 
   /**
    * Stereo placement of world events, taken from the x of whatever happened.
@@ -1023,53 +1321,79 @@ export const AUDIO = {
   /**
    * The diesel engine loop.
    *
-   * A diesel is not a drone, it is a train of firing impulses. The sound is
-   * built as a harmonic stack that is then amplitude modulated by a sawtooth
-   * at the firing rate, which gives the sharp attack and linear decay of a
-   * cylinder going off. Pitch tracks the throttle, and steering effort adds
-   * a little strain on top.
+   * A diesel is a train of firing impulses, so the sound is a source stack
+   * amplitude modulated by a sawtooth AT the firing rate. An inverted saw is
+   * an instant attack followed by a linear decay, which is the shape of a
+   * cylinder going off. The firing rate IS the perceived pitch, which is why
+   * `chugRatio` is 1: modulating at half the fundamental gives a drone that
+   * flaps, and that reads as an outboard motor rather than an engine.
+   *
+   * VOICED FOR SMALL SPEAKERS. A phone rolls off hard below about 500 Hz and
+   * a laptop below about 200, so a bed whose energy all sits at 30 to 90 Hz
+   * is inaudible on the hardware this game is actually played on. The weight
+   * down there is kept for headphones, but most of the gain budget goes to
+   * the grind and clatter bands between 200 Hz and 1 kHz, where the AM chops
+   * a broadband source into chuffs that a tablet can reproduce.
    */
   engine: {
+    /** Bed level. Has to stay under the limiter threshold above. */
+    gain: 0.3,
     /**
-     * Bed level. A sawtooth through a lowpass this low is almost all
-     * fundamental, so this number is close to the actual peak amplitude of
-     * the engine, and it has to stay under the limiter threshold above.
+     * Cylinder firing frequency, and therefore the pitch. A big slow diesel
+     * fires roughly 35 times a second at idle and 60 under way.
      */
-    gain: 0.28,
-    /** Cylinder firing frequency. Idle is moored, cruise is under way. */
-    hzIdle: 27,
-    hzCruise: 43,
+    hzIdle: 34,
+    hzCruise: 58,
     /** Extra hertz when the pilot is working the controls hard. */
-    hzStrain: 8,
+    hzStrain: 9,
     /** Time constant for pitch changes. A heavy engine takes a moment. */
     glide: 0.42,
     /** Time constants for the throttle opening on cast off and closing after. */
     spoolUp: 1.6,
     spoolDown: 2.2,
-    /** Bed level moored versus under way. */
-    levelIdle: 0.42,
+    /**
+     * Bed level moored versus under way. The deck is a place and a moored
+     * airship idles, but a child spends minutes in the workshop, so the idle
+     * is a distant rumble and not a running engine.
+     */
+    levelIdle: 0.2,
     levelCruise: 1,
-    /** The chug. Base gain, modulation depth, and pulses per fundamental cycle. */
-    chugBase: 0.6,
-    chugDepth: 0.34,
-    chugRatio: 0.5,
-    /** Second harmonic. This is what a phone speaker actually reproduces. */
+    /** No engine at all on the title screen. You have not boarded yet. */
+    levelTitle: 0,
+    /** The chug. Base gain, modulation depth, and firings per pitch cycle. */
+    chugBase: 0.55,
+    chugDepth: 0.42,
+    chugRatio: 1,
+    /** Sub weight. Real on headphones, absent on a phone, hence the low gain. */
     bodyMul: 2,
-    bodyGain: 0.22,
+    bodyGain: 0.16,
     bodyDetune: 9,
-    /** Mechanical clatter higher up, kept quiet and narrow. */
-    clatterMul: 5,
-    clatterGain: 0.085,
-    clatterQ: 2.4,
+    /** Mechanical clatter. At 6x the pitch this lands at 200 to 350 Hz. */
+    clatterMul: 6,
+    clatterGain: 0.22,
+    clatterQ: 1.2,
+    /**
+     * The mechanical grind, and the single most important part of the bed on
+     * a tablet. Broadband, chopped into chuffs by the AM, right in the middle
+     * of what a small speaker can actually move.
+     */
+    grindHz: 900,
+    grindQ: 0.9,
+    grindGain: 0.16,
     /** Exhaust hiss. */
     hissHz: 380,
     hissQ: 0.9,
-    hissGain: 0.07,
-    /** Body filter. Keeping the top off is what makes it heavy rather than buzzy. */
-    lowpassHz: 560,
+    hissGain: 0.06,
+    /**
+     * Body filter. Q stays under 0.71 so this is a roll off and not a
+     * resonance: a peak here would put a whistle on top of the engine.
+     */
+    lowpassHz: 1600,
     lowpassQ: 0.7,
     /** The filter opens as the engine works, which reads as effort. */
-    lowpassStrainHz: 300,
+    lowpassStrainHz: 800,
+    /** Idle sits darker still, so the deck gets a rumble and not a buzz. */
+    lowpassIdleHz: 700,
     /** Stereo lean with the steering. */
     pan: 0.22,
     panGlide: 0.18,
@@ -1093,19 +1417,57 @@ export const AUDIO = {
      */
     faultHzMul: 0.72,
     faultLevelMul: 0.6,
-    faultChugMul: 1.5
+    faultChugMul: 1.5,
+    /**
+     * The model only writes an AudioParam when the value has actually moved.
+     * Sitting on the deck the engine is a constant, and a constant should not
+     * cost eight parameter writes every sixty milliseconds for an hour.
+     */
+    epsilonHz: 0.15,
+    epsilonGain: 0.002,
+    epsilonPan: 0.01,
+    /** Smoothing time constants for the non-pitch parameters. */
+    levelGlide: 0.1,
+    chugGlide: 0.2,
+    filterGlide: 0.12,
+    panSmooth: 0.1,
+    /** setTargetAtTime is within 5 percent after about three time constants. */
+    glideTauDivisor: 3
   },
 
   /* ---------- one shots ---------- */
 
   sfx: {
-    /** Player gun. A low thump with a bit of mechanism on top, never a laser. */
+    /**
+     * Player gun. A low thump with a bit of mechanism on top, never a laser.
+     *
+     * This is by far the most repeated sound in the game. Touch players hold
+     * the trigger for the whole leg, which is over three hundred shots a leg
+     * and tens of thousands a session, so it is also the one most likely to
+     * drive a parent out of the room. Three things keep it survivable: it is
+     * quieter than it wants to be, every shot is detuned a little so it is
+     * not a metronome, and sustained fire thins and drops back.
+     */
     gun: {
-      bodyHz: 200, bodyDrop: 62, bodyDur: 0.11, bodyGain: 0.26,
+      bodyHz: 200, bodyDrop: 62, bodyDur: 0.11, bodyGain: 0.185,
       /** A tuned gun is tighter and brighter, so paying for it is audible. */
       levelHz: 20, levelDur: -0.012,
-      clickHz: 1400, clickDrop: 700, clickQ: 1.2, clickDur: 0.045, clickGain: 0.12,
-      cooldown: 0.055
+      clickHz: 1400, clickDrop: 700, clickQ: 1.2, clickDur: 0.045, clickGain: 0.085,
+      /** Cents of random detune per shot. Enough to break the metronome. */
+      jitterCents: 55,
+      /** And a little level variation, for the same reason. */
+      jitterGain: 0.12,
+      /** Shots this close together count as sustained fire. */
+      runGap: 0.5,
+      /** Sustained fire settles to this fraction of full level, over this many shots. */
+      runFloor: 0.62,
+      runShots: 5,
+      /** Once sustained, the mechanism click only lands on every nth shot. */
+      runClickEvery: 2,
+      /** A floor under the repeat rate. Well under the fastest fire rate. */
+      cooldown: 0.05,
+      /** Envelope floor and attack, and a ceiling on an untrusted gun level. */
+      minDur: 0.04, attack: 0.002, levelCap: 8
     },
 
     /** Hostile shot. Thin and high so incoming never sounds like outgoing. */
@@ -1137,7 +1499,12 @@ export const AUDIO = {
     },
 
     /** Hostile got past. Quiet, receding, no drama. */
-    foeEscape: { hz: 1400, drop: 300, dur: 0.5, gain: 0.05, cooldown: 0.3 },
+    foeEscape: {
+      hz: 1400, drop: 300, dur: 0.5, gain: 0.05, cooldown: 0.3,
+      /** Something that big leaving has to sound like something leaving. */
+      haulerHz: 500, haulerDrop: 90, haulerDur: 1.3, haulerGain: 0.13,
+      haulerToneHz: 120, haulerToneDrop: 48, haulerToneDur: 1.1, haulerToneGain: 0.1
+    },
 
     /**
      * Ore shatter. Pitch is the ore's own note, so a child learns the three
@@ -1145,11 +1512,24 @@ export const AUDIO = {
      * aetherite is bright and rings on.
      */
     ore: {
-      ferrite:   { hz: 190, ring: 0.16, noiseHz: 900,  noiseQ: 1.1, tone: 0.55 },
-      cobalt:    { hz: 285, ring: 0.24, noiseHz: 1500, noiseQ: 1.4, tone: 0.75 },
-      aetherite: { hz: 430, ring: 0.42, noiseHz: 2300, noiseQ: 1.8, tone: 0.95 },
+      /**
+       * Keyed by ore id, and deliberately in its own object so the lookup can
+       * be an own-property check. A bare `ORE[key] || fallback` on an object
+       * literal is a prototype chain lookup: 'constructor', 'toString' and
+       * '__proto__' all return something truthy, the fallback never fires and
+       * every derived number comes out NaN.
+       */
+      byType: {
+        ferrite:   { hz: 190, ring: 0.16, noiseHz: 900,  noiseQ: 1.1, tone: 0.55 },
+        cobalt:    { hz: 285, ring: 0.24, noiseHz: 1500, noiseQ: 1.4, tone: 0.75 },
+        aetherite: { hz: 430, ring: 0.42, noiseHz: 2300, noiseQ: 1.8, tone: 0.95 }
+      },
       /** Fallback for an ore type that did not exist when this was written. */
       fallback:  { hz: 260, ring: 0.22, noiseHz: 1400, noiseQ: 1.3, tone: 0.7 },
+      /** Where the crack sweeps to, as a fraction of where it started. */
+      crackSweep: 0.45,
+      /** Each partial rings shorter than the one below it, by this much. */
+      partialDecay: 0.22,
       /** Inharmonic ratios. These are what make it a shard and not a note. */
       partials: [1, 1.58, 2.41],
       partialGains: [1, 0.5, 0.28],
@@ -1172,20 +1552,29 @@ export const AUDIO = {
 
     /** Taking hull damage. A common thud, plus a layer that names the cause. */
     damage: {
-      thudHz: 90, thudDrop: 38, thudDur: 0.3, thudGain: 0.3,
+      thudHz: 90, thudDrop: 38, thudDur: 0.3, thudGain: 0.3, thudAttack: 0.002,
       bedHz: 500, bedDur: 0.2, bedGain: 0.12,
       /** Louder for a bigger hit, but only within these bounds. */
       refAmount: 10, gainMin: 0.7, gainMax: 1.25,
       duck: 0.3, duckHold: 0.1,
       cooldown: 0.05,
       rock:  { hz: 700, q: 0.8, dur: 0.28, gain: 0.16 },
+      /**
+       * A chunk that hit inside the grace window does no damage, so it gets a
+       * bare clang off the plating: something happened, it just cost nothing.
+       */
+      gracedDurMul: 0.5, gracedGainMul: 0.4,
       bolt:  { hz: 620, drop: 180, dur: 0.12, gain: 0.1, bpHz: 900, bpQ: 4 },
       ram:   { hz: 340, ratio: 2.76, index: 4, dur: 0.7, gain: 0.12 },
       grab:  { hz: 160, drop: 120, dur: 0.09, gain: 0.12, lowpassHz: 800 }
     },
 
     /** Hull is getting low. Fires once per leg, on the way down only. */
-    hullAlarm: { at: 0.25, hz: 720, dur: 0.16, gap: 0.2, reps: 3, gain: 0.09 },
+    hullAlarm: {
+      at: 0.25, hz: 720, dur: 0.16, gap: 0.2, reps: 3, gain: 0.09,
+      /** Held back so it lands after the hit, not on top of it. */
+      delay: 0.35, lowpassHz: 2200
+    },
 
     /** Repairs. Warm, and quiet enough to be a nice surprise. */
     heal: { notes: [440, 554, 659], dur: 0.18, gap: 0.09, gain: 0.07 },
@@ -1197,7 +1586,8 @@ export const AUDIO = {
     abort: {
       groanHz: 200, groanDrop: 42, groanDur: 1.2, groanLowpassHz: 500, groanGain: 0.2,
       boomHz: 400, boomDur: 0.9, boomGain: 0.22,
-      bellHz: 180, bellDur: 1.6, bellDelay: 0.9, bellGain: 0.1,
+      bellHz: 180, bellRatio: 1.41, bellIndex: 2, bellDur: 1.6, bellDelay: 0.9,
+      bellGain: 0.1, groanLowpassQ: 1,
       duck: 0.6, duckHold: 1
     },
 
@@ -1212,16 +1602,23 @@ export const AUDIO = {
       blast: 0.34, gap: 0.07,
       /** Each blast droops at the end, like real air running out. */
       droop: 0.97,
-      lowpassHz: 1250, lowpassQ: 3,
+      /**
+       * A roll off, not a resonance. Q must stay at or under 0.71: at Q 3 a
+       * lowpass puts a +9.5 dB peak AT the cutoff, and 1250 Hz is exactly the
+       * third harmonic of the high blast, so the "hard lowpass" was in fact
+       * amplifying the single most piercing partial in the sound.
+       */
+      lowpassHz: 950, lowpassQ: 0.7,
       gain: 0.2, subGain: 0.4,
       duck: 0.45,
-      cooldown: 2,
-      /** How long a warn keeps the klaxon from firing again on wave:start. */
-      warnWindow: 3
+      cooldown: 2
     },
 
     /** Wave landing, when the klaxon already sounded the warning. */
-    waveStart: { hz: 55, dur: 0.7, gain: 0.16, noiseHz: 200, noiseDur: 0.8, noiseGain: 0.1 },
+    waveStart: {
+      hz: 55, dur: 0.7, gain: 0.16, attack: 0.02,
+      noiseHz: 200, noiseDur: 0.8, noiseGain: 0.1, noiseAttack: 0.03
+    },
 
     /** Wave cleared. Rising bells, longer and fuller for the last one. */
     waveClear: {
@@ -1230,21 +1627,41 @@ export const AUDIO = {
     },
 
     /** Cast off. A ship's horn: low, warm, and nothing like the klaxon. */
-    legStart: { hz: 98, fifthMul: 1.5, fifthGain: 0.45, dur: 0.7, lowpassHz: 600, gain: 0.22 },
+    legStart: {
+      hz: 98, fifthMul: 1.5, fifthGain: 0.45, dur: 0.7, attack: 0.05,
+      lowpassHz: 600, lowpassQ: 1, gain: 0.22,
+      duck: 0.3
+    },
 
     /** The dock is in sight. A bell heard across open sky. */
-    dockApproach: { hz: 392, ratio: 1.41, index: 2, dur: 2.2, lowpassHz: 2000, gain: 0.08 },
+    dockApproach: {
+      hz: 392, ratio: 1.41, index: 2, dur: 2.2, lowpassHz: 2000, gain: 0.08,
+      cooldown: 2
+    },
 
     /**
      * Moored. The payoff sound of the whole loop, so it gets a real bell:
      * an FM pair on an inharmonic ratio, struck twice, over a low body.
      */
     dockMoor: {
-      hz: 587, ratio: 1.41, index: 6, indexDecay: 0.35, dur: 2.6, gain: 0.2,
-      strike2Delay: 0.42, strike2Index: 4, strike2Gain: 0.14,
+      /**
+       * Index 3.5 rather than 6. A modulation index that high is clangorous
+       * on its own, and this bell has to sit next to the delivery bells.
+       */
+      hz: 587, ratio: 1.41, index: 3.5, indexDecay: 0.35, dur: 2.6, gain: 0.2,
+      strike2Delay: 0.42, strike2Index: 2.5, strike2Gain: 0.14,
       bodyHz: 147, bodyDur: 2, bodyGain: 0.08,
       clankHz: 1800, clankQ: 2, clankDur: 0.12, clankDelay: 0.05, clankGain: 0.1,
+      bodyAttack: 0.01,
       duck: 0.4, duckHold: 0.5,
+      /**
+       * `deliver`, `leg:end` and `dock:moor` all land in the same frame at
+       * arrival. Getting paid comes first and the mooring bell follows it,
+       * because two sets of FM bells in one instant is a chord nobody chose.
+       */
+      afterDeliverDelay: 0.55,
+      /** Do not ring the same bell twice, whatever fires. */
+      cooldown: 2,
       /** If nothing moored us, leg:end rings it anyway after this long. */
       fallbackWindow: 4
     },
@@ -1264,7 +1681,7 @@ export const AUDIO = {
     deny:   { hz: 150, dur: 0.08, gap: 0.1, lowpassHz: 700, gain: 0.12, cooldown: 0.2 },
     craft:  {
       clankHz: 1200, clankQ: 1.5, clankDur: 0.1, clankGain: 0.12,
-      steamHz: 2600, steamDrop: 900, steamDur: 0.5, steamGain: 0.07,
+      steamHz: 2600, steamDrop: 900, steamQ: 0.8, steamDur: 0.5, steamGain: 0.07, steamAttack: 0.03,
       pipHz: 440, pipRise: 660, pipDur: 0.2, pipDelay: 0.1, pipGain: 0.08
     },
     job:    {
@@ -1273,28 +1690,45 @@ export const AUDIO = {
       pipHz: 660, pipRatio: 1.41, pipIndex: 2, pipDur: 0.5, pipDelay: 0.08, pipGain: 0.1
     },
     buy:    {
-      pips: [400, 500, 620], pipDur: 0.05, pipGap: 0.05, pipGain: 0.07,
+      pips: [400, 500, 620], pipDur: 0.05, pipGap: 0.05, pipGain: 0.07, pipLowpassHz: 2600,
       bellHz: 880, bellRatio: 3.5, bellIndex: 3, bellDur: 0.5, bellDelay: 0.16, bellGain: 0.12
     },
     /** Swapping the camera. A physical clunk, because it is a real lever. */
-    view:   { hz: 220, drop: 140, dur: 0.08, gain: 0.1, bedHz: 1400, bedDur: 0.05, bedGain: 0.06 },
+    view:   { hz: 220, drop: 140, dur: 0.08, gain: 0.1, bedHz: 1400, bedDur: 0.05, bedGain: 0.06, cooldown: 0.12 },
 
     /* ---------- the grabber ---------- */
 
     /** Wind up. A rising servo whir that says "shoot me, quickly". */
     latch: {
       clankHz: 900, clankQ: 1.5, clankDur: 0.09, clankGain: 0.13,
-      hz: 110, rise: 300, windup: 0.9, lowpassHz: 1400, lowpassQ: 2,
-      tremoloHz: 24, tremoloDepth: 0.5, gain: 0.15,
+      /** Q at or under 0.71 again. A peak here turns the whir into a whistle. */
+      hz: 110, rise: 300, windup: 0.9, lowpassHz: 1400, lowpassQ: 0.7,
+      /**
+       * Triangle, not square. A square tremolo has strong odd harmonics whose
+       * sidebands land either side of the whir and make it a buzzsaw, which
+       * is a lot to put on a child for a second at a time.
+       */
+      tremoloHz: 22, tremoloType: 'triangle', tremoloDepth: 0.45, gain: 0.15,
       /** Hard stop, in case nothing ever tells us the wind up finished. */
       maxHold: 4
     },
 
     /** It got something. Nasty, downward, unmistakably a loss. */
     steal: {
-      slurpHz: 420, slurpDrop: 90, slurpDur: 0.35, slurpLowpassHz: 900, slurpGain: 0.16,
+      slurpHz: 420, slurpDrop: 90, slurpDur: 0.35, slurpLowpassHz: 900,
+      slurpLowpassQ: 1, slurpGain: 0.16,
       clunkHz: 140, clunkDrop: 60, clunkDur: 0.25, clunkGain: 0.2,
-      duck: 0.35, duckHold: 0.2
+      duck: 0.35, duckHold: 0.2,
+      /**
+       * A grab that found an empty hold. The screen says "drifter found
+       * nothing", so the sound must not say a loss: a hollow clank on an
+       * empty hold, and the damage event carries the ouch.
+       */
+      empty: {
+        clankHz: 620, clankQ: 1.6, clankDur: 0.14, clankGain: 0.13,
+        hollowHz: 220, hollowDrop: 165, hollowDur: 0.22, hollowGain: 0.1,
+        lowpassHz: 1200
+      }
     },
 
     /** Shot off in time. Bright, rising, a save. */
@@ -1310,10 +1744,13 @@ export const AUDIO = {
     hauler: {
       spawnHz: 70, spawnDrop: 46, spawnDur: 1.4, spawnLowpassHz: 500, spawnGain: 0.22,
       /** An octave under the horn, for the weight a phone speaker cannot do. */
-      spawnSubMul: 0.5, spawnSubGain: 0.5,
+      spawnSubMul: 0.5, spawnSubGain: 0.5, spawnCooldown: 4, dieCooldown: 2,
+      /** A hauler shell is fat, so it gets a roll off of its own. */
+      shellLowpassHz: 1100, shellLowpassQ: 1,
       /** Armour. A dead clang that says plainly that nothing happened. */
       blockHz: 260, blockQ: 2.5, blockDur: 0.12, blockGain: 0.14,
       blockPipHz: 300, blockPipDrop: 220, blockPipDur: 0.09, blockPipGain: 0.09,
+      blockPipLowpassHz: 700,
       /** The drive pod. A real hit, and it rings. */
       weakHz: 520, weakRatio: 1.41, weakIndex: 4, weakDur: 0.5, weakGain: 0.15,
       /** Going down. Long, low and worth the trouble. */
@@ -1330,17 +1767,18 @@ export const AUDIO = {
     system: {
       downHz: 420, downDrop: 90, downDur: 0.7, downLowpassHz: 900, downGain: 0.16,
       grindHz: 300, grindQ: 1.2, grindDur: 0.6, grindGain: 0.12,
-      upHz: 330, upRise: 660, upDur: 0.28, upGain: 0.1
+      upHz: 330, upRise: 660, upDur: 0.28, upGain: 0.1,
+      duck: 0.3, duckHold: 0.25
     },
 
     /** Repairs made in flight. Steam, a spanner, and the hull coming back. */
     patch: {
-      hissHz: 1800, hissDrop: 500, hissDur: 0.45, hissGain: 0.09,
+      hissHz: 1800, hissDrop: 500, hissQ: 0.8, hissDur: 0.45, hissGain: 0.09, hissAttack: 0.03,
       clankHz: 800, clankQ: 1.5, clankDur: 0.09, clankGain: 0.1
     },
 
     /** Ore lined up to hit us. Said once a leg, so it teaches and then stops. */
-    rockNear: { hz: 640, dur: 0.1, gap: 0.13, reps: 2, gain: 0.1 },
+    rockNear: { hz: 640, dur: 0.1, gap: 0.13, reps: 2, gain: 0.1, lowpassHz: 2400, cooldown: 3 },
 
     /** Sold on the deck. Coin, and no ceremony. */
     sell: {
@@ -1351,8 +1789,11 @@ export const AUDIO = {
     /** Tutorial beats. Warm, small, and easy to stop noticing. */
     tutorial: {
       stepHz: 587, stepRatio: 1.41, stepIndex: 2, stepDur: 0.6, stepGain: 0.09,
-      rewardNotes: [659, 880], rewardDur: 0.7, rewardGap: 0.1, rewardGain: 0.11,
-      doneNotes: [523, 659, 784, 1046], doneDur: 1.1, doneGap: 0.12, doneGain: 0.12
+      stepCooldown: 0.4,
+      rewardNotes: [659, 880], rewardRatio: 3.5, rewardIndex: 3,
+      rewardDur: 0.7, rewardGap: 0.1, rewardGain: 0.11,
+      doneNotes: [523, 659, 784, 1046], doneRatio: 1.41, doneIndex: 3,
+      doneDur: 1.1, doneGap: 0.12, doneGain: 0.12
     }
   }
 };

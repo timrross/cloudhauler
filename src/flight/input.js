@@ -124,9 +124,15 @@ export function initInput() {
     if (e.key === ' ') e.preventDefault();
     if (k === 'c' || k === 'v') emit('view:toggle');
 
-    // Last input wins. Reaching for a steering key drops the pointer's claim
-    // outright rather than merely outvoting it while the key is held, so
-    // letting go of the key does not snap the ship back to the mouse.
+    // Last input wins, and a keyboard is not touch. Without this a hybrid
+    // player who taps the screen once and then plays entirely on the keys
+    // keeps autofiring until they happen to move the mouse, which is the same
+    // latch bug in a different coat.
+    touchActive = false;
+
+    // Reaching for a steering key drops the pointer's claim outright rather
+    // than merely outvoting it while the key is held, so letting go of the key
+    // does not snap the ship back to the mouse.
     if (STEER_KEYS[k]) pointerAim = null;
   });
 
@@ -176,9 +182,9 @@ export function initInput() {
     pointerDown = false;
   });
 
-  // A mouse leaving the window is no longer steering anything.
+  // A pointer leaving the window is no longer driving anything.
   window.addEventListener('pointerleave', e => {
-    if (e.pointerType === 'mouse') pointerDown = false;
+    if (e.pointerType === 'mouse') { pointerDown = false; touchActive = false; }
   });
 
   window.addEventListener('touchmove', e => {
@@ -199,6 +205,8 @@ function steersWithPointer(type) {
 export function releaseAll() {
   Object.keys(keys).forEach(k => { keys[k] = false; });
   pointerDown = false;
+  // Autofire is a held input like any other. It re-arms on the next touch.
+  touchActive = false;
 }
 
 /** Clear the pointer's claim on steering, and recentre the head. */
@@ -230,8 +238,15 @@ export function readSteering(px, py) {
     ax = THREE.MathUtils.clamp((pointerAim.x * BOUNDS.x - px) * g, -1, 1);
     ay = THREE.MathUtils.clamp((pointerAim.y * BOUNDS.y - py) * g, -1, 1);
   }
-  return { ax, ay };
+
+  // Written into a module scratch rather than returned fresh. This is read
+  // once per frame for the whole of a leg.
+  _steer.ax = ax;
+  _steer.ay = ay;
+  return _steer;
 }
+
+const _steer = { ax: 0, ay: 0 };
 
 /** @returns {{yaw:number, pitch:number}} target head angles this frame */
 export function readLook() {

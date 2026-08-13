@@ -123,7 +123,12 @@ const EMPTY = Object.freeze({});
  *   bolt:fire           { kind, pos }
  *   grabber:latch       { pos, seconds }                 on the hull, shootable,
  *                                                        seconds until it steals
- *   grabber:steal       { kind, amount, pos }            wind up completed
+ *   grabber:steal       { kind, amount, pos }            wind up completed.
+ *                       kind: ore | good | nothing. Ore first, then the
+ *                       cheapest crate that is NOT reserved by the accepted
+ *                       contract, and if there is nothing it may carry off it
+ *                       takes it out on the hull instead. A grabber can never
+ *                       cost a player the contract they are flying.
  *   grabber:shakeoff    { pos }                          shot off before it took anything
  *
  * Economy and UI
@@ -146,11 +151,11 @@ export const EVENTS = Object.freeze([
   'boot', 'mode',
   'leg:start', 'leg:end', 'dock:approach', 'dock:moor',
   'wave:warn', 'wave:start', 'wave:clear',
-  'gun:fire', 'ship:damage', 'ship:system', 'ship:heal', 'ship:abort',
+  'gun:fire', 'ship:damage', 'ship:system', 'ship:heal', 'ship:patch', 'ship:abort',
   'rock:mine', 'rock:near', 'rock:crash', 'hold:full',
   'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'bolt:fire',
   'grabber:latch', 'grabber:steal', 'grabber:shakeoff',
-  'ui:click', 'ui:deny', 'ui:craft', 'ui:job', 'ui:buy',
+  'ui:click', 'ui:deny', 'ui:craft', 'ui:job', 'ui:buy', 'view:toggle',
   'deliver', 'toast',
   'tutorial:add', 'tutorial:step', 'tutorial:reward', 'tutorial:done'
 ]);

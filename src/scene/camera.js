@@ -43,13 +43,58 @@ let yaw = 0, pitch = 0;
  */
 let kick = 0;
 
-/** Decoration that moves is switched off for players who asked for that. */
-const reduceMotion =
-  typeof window !== 'undefined' && window.matchMedia
-    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    : false;
+/**
+ * Decoration that moves is switched off for players who asked for that.
+ * Watched rather than sampled once, because a player can change the setting
+ * without reloading and a game that ignores that is ignoring the request.
+ */
+let reduceMotion = false;
+if (typeof window !== 'undefined' && window.matchMedia) {
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reduceMotion = mq.matches;
+  const listen = mq.addEventListener ? mq.addEventListener.bind(mq) : mq.addListener.bind(mq);
+  listen('change', e => { reduceMotion = e.matches; if (reduceMotion) kick = 0; });
+}
 
 on('ship:damage', () => { if (!reduceMotion) kick = CAMERA.cockpit.damageKick; });
+
+const DEG = Math.PI / 180;
+
+/**
+ * The vertical field of view to actually use, given the window.
+ *
+ * `fov` in three.js is vertical, so on a narrow window the horizontal field
+ * collapses and everything placed by yaw walks off the sides. This opens the
+ * vertical field until the horizontal one reaches CAMERA.minHalfHFovDeg, and
+ * stops at CAMERA.maxVFovDeg before the picture turns into a fish eye.
+ *
+ * Widening only ever pulls things toward the centre, so nothing framed against
+ * the base field can be pushed out of shot by it.
+ *
+ * @param {number} baseFov vertical degrees the shot was designed at
+ * @returns {number} vertical degrees to set
+ */
+export function adaptFov(baseFov) {
+  const aspect = camera.aspect || 1;
+  const halfH = Math.atan(Math.tan(baseFov * 0.5 * DEG) * aspect);
+  const wantH = CAMERA.minHalfHFovDeg * DEG;
+  if (halfH >= wantH) return baseFov;
+  const halfV = Math.atan(Math.tan(wantH) / aspect);
+  return Math.min(CAMERA.maxVFovDeg, halfV * 2 / DEG);
+}
+
+/**
+ * Set the camera's field of view, adapted to the window, without touching the
+ * projection matrix unless it actually moved.
+ * @param {number} baseFov
+ */
+function applyFov(baseFov) {
+  const fov = adaptFov(baseFov);
+  if (Math.abs(camera.fov - fov) > 0.01) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+}
 
 /**
  * Where the pilot's head is pointing, in radians, positive to the left.
@@ -153,11 +198,7 @@ export function updateFlightCamera(dt, t, px, py, vx, vy, look) {
   camera.position.lerpVectors(rigChase.position, rigCockpit.position, blend);
   camera.quaternion.slerpQuaternions(rigChase.quaternion, rigCockpit.quaternion, blend);
 
-  const fov = ch.fov + (ck.fov - ch.fov) * blend;
-  if (Math.abs(camera.fov - fov) > 0.01) {
-    camera.fov = fov;
-    camera.updateProjectionMatrix();
-  }
+  applyFov(ch.fov + (ck.fov - ch.fov) * blend);
 
   applyVisibility();
 }
@@ -170,10 +211,7 @@ export function updateIdleCamera(t) {
   const id = CAMERA.idle;
   camera.position.set(Math.sin(t * id.driftRate) * id.driftAmp, id.height, id.distance);
   camera.lookAt(0, 0, -4);
-  if (Math.abs(camera.fov - id.fov) > 0.01) {
-    camera.fov = id.fov;
-    camera.updateProjectionMatrix();
-  }
+  applyFov(id.fov);
   // Always show the whole ship while moored, whichever view is selected.
   setExteriorVisible(true);
   setCockpitVisible(true);

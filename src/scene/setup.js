@@ -31,17 +31,7 @@ export function initScene(mount) {
     powerPreference: 'high-performance'
   });
 
-  // A phone with a 3x screen has nine times the pixels of a 1x one and the
-  // same little GPU. Capping the ratio is the single biggest thing keeping a
-  // mid range handset at sixty frames.
-  const coarse = typeof window !== 'undefined' && window.matchMedia
-    ? window.matchMedia('(pointer: coarse)').matches
-    : false;
-  renderer.setPixelRatio(Math.min(
-    window.devicePixelRatio || 1,
-    coarse ? RENDER.maxPixelRatioTouch : RENDER.maxPixelRatio
-  ));
-
+  applyPixelRatio();
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = RENDER.exposure;
@@ -91,10 +81,30 @@ function addLights() {
   scene.add(rim);
 }
 
+/**
+ * Choose a device pixel ratio that keeps the framebuffer inside the drawing
+ * budget. Recomputed on resize, because a laptop dragged from a built in
+ * screen to an external one changes both the size and the ratio, and a
+ * renderer that sampled it once at boot ends up drawing at the wrong scale.
+ */
+function applyPixelRatio() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const dpr = window.devicePixelRatio || 1;
+  const budget = Math.sqrt(RENDER.maxPixels / Math.max(1, w * h));
+  renderer.setPixelRatio(Math.min(dpr, RENDER.maxPixelRatio, Math.max(1, budget)));
+}
+
+/** @returns {number} framebuffer pixels the renderer is currently drawing */
+export function framebufferPixels() {
+  const r = renderer ? renderer.getPixelRatio() : 1;
+  return window.innerWidth * window.innerHeight * r * r;
+}
+
 function onResize() {
   if (!camera || !renderer) return;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  applyPixelRatio();
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 

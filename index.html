@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>CLOUD HAULER — Ordo Deep Freight</title>
+<title>CLOUD HAULER, Ordo Deep Freight</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -15,14 +15,14 @@
 
 <div id="hud">
   <div id="wavebox" class="plate">
-    <div class="wrow"><span class="lab" id="wavelab">CLEAR SKIES</span><span class="val" id="waveval">—</span></div>
+    <div class="wrow"><span class="lab" id="wavelab">CLEAR SKIES</span><span class="val" id="waveval">···</span></div>
     <div id="wavetrack" class="calm"><div id="wavefill"></div></div>
     <div id="legline"><div id="legfill"></div></div>
   </div>
 
   <button id="viewbtn" class="btn ghost mini plate" type="button">VIEW</button>
 
-  <div class="gauges">
+  <div class="gauges" id="gauges">
     <div class="gauge plate" id="hullgauge">
       <div class="cap">HULL</div>
       <div class="dial"><div class="needle" id="hullneedle"></div><div class="pin"></div><div class="num" id="hullnum">100</div></div>
@@ -48,7 +48,7 @@
 <div id="s_title" class="screen on">
   <div class="wrap">
     <div class="hero">
-      <div class="eyebrow">ORDO DEEP FREIGHT — CONTRACT PILOT</div>
+      <div class="eyebrow">ORDO DEEP FREIGHT, CONTRACT PILOT</div>
       <h1 class="display">CLOUD<br>HAULER</h1>
       <p>One little diesel airship, a gas giant full of amber cloud, and drifters who want your cargo.</p>
     </div>
@@ -79,13 +79,21 @@
           <div class="keylab">swap the view</div>
         </div>
         <div class="keygroup">
+          <div class="keyrow"><span class="cap" data-key="e">E</span></div>
+          <div class="keylab">work a station</div>
+        </div>
+        <div class="keygroup">
+          <div class="keyrow"><span class="cap" data-key="m">M</span></div>
+          <div class="keylab">mute the sound</div>
+        </div>
+        <div class="keygroup">
           <div class="keyrow"><span class="cap mouse" data-key="mouse" aria-label="mouse"></span></div>
           <div class="keylab">look around, and fire</div>
         </div>
       </div>
 
       <div class="touchmap">
-        <div class="keylab">Drag anywhere to steer. The gun fires by itself. Tap VIEW to swap the camera.</div>
+        <div class="keylab">Drag anywhere to steer. The gun fires by itself. Tap VIEW to swap the camera, and BUILD or PATCH to work a station.</div>
       </div>
     </div>
 

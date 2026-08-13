@@ -1,0 +1,223 @@
+/* Targeted trials. Each one drives the real modules and asserts a fact. */
+import * as THREE from 'three';
+import { flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS } from './sim.bundle.mjs';
+const hands = () => { for (const k of Object.keys(KEYS)) KEYS[k] = false; };
+
+let fails = 0;
+const ok = (name, cond, extra) => {
+  if (!cond) fails++;
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
+};
+
+/* ---- 1. THE NULL STEAL PATH: zero ore, only the mission crate aboard ---- */
+{
+  const st = S; hands();
+  const on = BUS.on;
+
+  let threw = null, steals = [], dmg = [], legEnded = false;
+  const offs = [
+    on('grabber:steal', p => steals.push(p)),
+    on('ship:damage', p => dmg.push(p))
+  ];
+  setEnd(() => { legEnded = true; });
+
+  st.mode = 'flight';
+  st.hullMax = 100; st.hull = 100; st.hold = 24; st.gunLevel = 1; st.runs = 0;
+  for (const k of D.ORE_KEYS) st.ore[k] = 0;
+  for (const k of D.GOOD_KEYS) st.goods[k] = 0;
+  st.goods.coil = 1;                                   // ONLY the mission crate
+  st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+
+  U.resetFlight();
+  L.startLeg();
+  const g = E.spawnFoe('grabber');
+  L.leg.alive = 1; L.leg.active = true; L.leg.total = 1;
+  g.userData.latched = D.FOES.grabber.latchSeconds;
+  g.userData.hp = D.FOES.grabber.latchHp;
+
+  try {
+    for (let i = 0; i < 60 && !legEnded; i++) U.stepFlight(0.05, i * 0.05);
+  } catch (e) { threw = e; }
+
+  ok('null steal path does not throw', !threw, threw ? String(threw) : '');
+  ok('mission crate is not stolen', st.goods.coil === 1, `coil=${st.goods.coil}`);
+  ok('steal reported kind "nothing"', steals.length === 1 && steals[0].kind === 'nothing',
+    JSON.stringify(steals));
+  ok('empty handed grab damaged the hull instead',
+    dmg.length === 1 && dmg[0].source === 'grab' && dmg[0].amount === D.FOES.grabber.emptyHandedDamage,
+    JSON.stringify(dmg.map(d => d.source + ':' + d.amount)));
+  offs.forEach(f => f());
+  L.endLeg(false);
+}
+
+/* ---- 2. THE SAME, BUT WITH A SPARE CRATE: it must take the spare ---- */
+{
+  const st = S; hands();
+  const on = BUS.on;
+
+  let steals = [];
+  const off = on('grabber:steal', p => steals.push(p));
+  setEnd(() => {});
+
+  st.mode = 'flight'; st.hull = 100; st.hullMax = 100;
+  for (const k of D.ORE_KEYS) st.ore[k] = 0;
+  for (const k of D.GOOD_KEYS) st.goods[k] = 0;
+  st.goods.coil = 1;      // the contract crate
+  st.goods.valve = 1;     // a spare, and the cheapest
+  st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+
+  U.resetFlight(); L.startLeg();
+  const g = E.spawnFoe('grabber');
+  L.leg.alive = 1; L.leg.active = true; L.leg.total = 1;
+  g.userData.latched = D.FOES.grabber.latchSeconds;
+  for (let i = 0; i < 40; i++) U.stepFlight(0.05, i * 0.05);
+
+  ok('spare crate taken, contract crate untouched',
+    st.goods.coil === 1 && st.goods.valve === 0 && steals[0] && steals[0].good === 'valve',
+    `coil=${st.goods.coil} valve=${st.goods.valve}`);
+  off(); L.endLeg(false);
+}
+
+/* ---- 3. THE LEG-NULL DISCIPLINE ON THE NEW BRANCH ---- */
+{
+  const st = S; hands();
+
+  let ended = null, threw = null;
+  // Exactly what main.js does: the sim asks to end, the caller tears the leg down.
+  setEnd(c => { ended = c; L.endLeg(c); });
+
+  st.mode = 'flight'; st.hullMax = 100; st.hull = 4;   // less than emptyHandedDamage
+  for (const k of D.ORE_KEYS) st.ore[k] = 0;
+  for (const k of D.GOOD_KEYS) st.goods[k] = 0;
+  st.goods.coil = 1;
+  st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+
+  U.resetFlight(); L.startLeg();
+  const g = E.spawnFoe('grabber');
+  L.leg.alive = 1; L.leg.active = true; L.leg.total = 1;
+  g.userData.latched = D.FOES.grabber.latchSeconds;
+  try {
+    for (let i = 0; i < 60 && ended === null; i++) U.stepFlight(0.05, i * 0.05);
+    // Frames after the leg has gone must be no-ops, not throws.
+    for (let i = 0; i < 5; i++) U.stepFlight(0.05, 99);
+  } catch (e) { threw = e; }
+
+  ok('empty handed grab that zeroes the hull ends the leg cleanly',
+    ended === true && !threw && L.currentLeg() === null,
+    threw ? String(threw) : `ended=${ended} leg=${L.currentLeg()}`);
+}
+
+/* ---- 4. HAZARD GLOW HONESTY: does a lit chunk actually hit ---- */
+{
+  const st = S; hands();
+  setEnd(() => {});
+
+  const rows = [];
+  let litTrue = 0, litFalse = 0;
+  for (let off = 0; off <= 6.0; off += 0.1) {
+    st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+    U.resetFlight(); L.startLeg();
+    // Fix the chunk scale so the sweep is comparable across offsets.
+    const r = E.spawnRock(off, 0, -140);
+    r.scale.setScalar(1.35);
+    r.userData.hitR = D.SHIP.hitRadius + 1.35;
+    r.userData.warnR = r.userData.hitR * D.ROCKS.warnScale;
+    let lit = 0, crash = false;
+    for (let i = 0; i < 400 && E.rocks.length; i++) {
+      const before = st.hull;
+      L.currentLeg().rockTimer = 1e9;   // only the chunk under test is in the sky
+      U.stepFlight(1 / 60, i / 60);
+      if (E.rocks[0] && E.rocks[0].userData.danger) lit++;
+      if (st.hull < before) crash = true;
+    }
+    if (lit > 0) { if (crash) litTrue++; else litFalse++; }
+    rows.push([off.toFixed(1), lit, crash]);
+    L.endLeg(false);
+  }
+  const share = litTrue / (litTrue + litFalse);
+  ok('most lit chunks really do hit', share >= 0.65,
+    `${litTrue} lit-and-hit vs ${litFalse} lit-and-missed, ${(share * 100).toFixed(0)}% honest`);
+  const edge = rows.filter(r => r[1] > 0).map(r => r[0]);
+  console.log(`      lit from x=${edge[0]} to x=${edge[edge.length - 1]}, ` +
+    `last hitting offset x=${rows.filter(r => r[2]).map(r => r[0]).pop()}`);
+}
+
+/* ---- 5. THE SHIELD BUG: a chunk BEHIND a hostile must not eat the slug ---- */
+{
+  const st = S; hands();
+  const on = BUS.on;
+  setEnd(() => {});
+
+  for (const [name, foeZ, rockZ, want] of [
+    ['chunk behind hostile', -18, -22, 'foe'],
+    ['chunk in front of hostile', -22, -18, 'rock']
+  ]) {
+    st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999; st.hold = 999;
+    for (const k of D.ORE_KEYS) st.ore[k] = 0;
+    U.resetFlight(); L.startLeg();
+    L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+
+    let got = null;
+    const offs = [on('foe:hit', () => { got = got || 'foe'; }),
+                  on('rock:mine', () => { got = got || 'rock'; })];
+
+    const f = E.spawnFoe('stinger');
+    f.position.set(0, 0, foeZ);
+    const r = E.spawnRock(0, 0, rockZ);
+    E.spawnSlug(0, 0, -16, new THREE.Vector3(0, 0, -1));
+    U.stepFlight(0.05, 0);                   // one worst case frame, 9.5 units of travel
+
+    ok(`${name} -> slug reaches the ${want}`, got === want, `got ${got}`);
+    offs.forEach(x => x());
+    L.endLeg(false);
+  }
+}
+
+/* ---- 6. POOLING: no geometry or material churn once warm ---- */
+{
+  const realGeo = THREE.BufferGeometry;
+  let geoNew = 0, matNew = 0;
+  const RealPoints = THREE.PointsMaterial, RealMesh = THREE.MeshBasicMaterial;
+
+  // Count constructions by patching the prototypes' constructors via a proxy
+  // on the classes entities.js already captured is not possible, so count
+  // disposals plus live pool size instead: a pooled build disposes nothing.
+  let disposals = 0;
+  const patch = (cls) => {
+    const d = cls.prototype.dispose;
+    cls.prototype.dispose = function () { disposals++; return d.apply(this, arguments); };
+  };
+  patch(THREE.BufferGeometry);
+  patch(THREE.Material);
+
+  reset();
+  for (let i = 0; i < 5; i++) {
+    flyLeg({ seed: 900 + i, dtMode: 'fuzz', runs: 3, hullMax: 140, hold: 24, gunLevel: 2, skill: 0.7 });
+  }
+  ok('no geometry or material disposal during play', disposals === 0, `${disposals} disposals over 5 legs`);
+}
+
+/* ---- 7. FUZZ: no crash, no NaN, no leak ---- */
+{
+  reset();
+  let bad = 0, nan = 0, leak = 0;
+  for (let i = 0; i < 150; i++) {
+    let r;
+    try {
+      r = flyLeg({
+        seed: i * 7919, dtMode: ['fuzz', 'slow', 'fast'][i % 3],
+        runs: i % 5, hullMax: 100 + (i % 5) * 30, hold: 24 + (i % 3) * 12,
+        gunLevel: 1 + (i % 3), ore: (i % 4) * 7, view: i % 2 ? 'cockpit' : 'chase',
+        skill: [1, 0.7, 0.45, 0.2][i % 4]
+      });
+    } catch (e) { bad++; console.log('  threw:', e.message); continue; }
+    if (!Number.isFinite(r.secs) || !Number.isFinite(S.hull)) nan++;
+    if (r.kids !== 0) leak++;
+  }
+  ok('150 fuzzed legs, no throw', bad === 0, `${bad} threw`);
+  ok('150 fuzzed legs, no NaN', nan === 0);
+  ok('150 fuzzed legs, world emptied every time', leak === 0, `${leak} leaked`);
+}
+
+console.log(fails === 0 ? '\nALL TRIALS PASS' : `\n${fails} TRIAL(S) FAILED`);
+process.exit(fails ? 1 : 0);

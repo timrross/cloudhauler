@@ -187,29 +187,55 @@ function onGesture() {
    VOICE BUDGET AND REPEAT GATES
    ============================================================ */
 
-/** Priorities. High priority sounds get a bigger share of the voice budget. */
+/**
+ * Priorities.
+ *  LOW     dropped as soon as the mix is busy
+ *  HIGH    gets the bigger share of the budget
+ *  ALWAYS  never refused, but still counted, so it pushes the small stuff out
+ *
+ * ALWAYS is for the handful of sounds a leg is actually about: the klaxon, the
+ * docking bell, getting paid, the run being aborted. Silence at those moments
+ * would be a worse bug than a busy mix.
+ */
 const PRI_LOW = 0;
 const PRI_HIGH = 1;
+const PRI_ALWAYS = 2;
 
-/** Audio clock time at which each currently sounding voice finishes. */
+/** Audio clock time at which each currently sounding source finishes. */
 const voiceEnds = [];
 
 /**
- * Claim a voice slot, or refuse. Refusing is the point: during a wave it is
- * better to drop the fourteenth simultaneous sound than to let the mix turn
- * into mud and the limiter squash everything.
+ * Claim `cost` source slots, or refuse.
+ *
+ * The cost is the number of oscillators and buffer sources the sound will
+ * actually start, not the number of times this is called. Booking one slot for
+ * a sound that starts five sources means the cap is a polite fiction: ten
+ * concurrent ore shatters is fifty oscillators while a soft cap of ten
+ * believes it is at capacity.
+ *
  * @param {number} priority
  * @param {number} dur seconds this voice will sound for
+ * @param {number} [cost] sources started, default 1
  * @returns {boolean}
  */
-function budget(priority, dur) {
+function budget(priority, dur, cost) {
   const t = now();
   for (let i = voiceEnds.length - 1; i >= 0; i--) {
     if (voiceEnds[i] <= t) voiceEnds.splice(i, 1);
   }
-  const cap = priority >= PRI_HIGH ? AUDIO.voices.hard : AUDIO.voices.soft;
-  if (voiceEnds.length >= cap) return false;
-  voiceEnds.push(t + dur);
+
+  const n = (cost > 0) ? cost : 1;
+  // A NaN expiry would never satisfy `<= t` and would sit in the array for the
+  // rest of the session, permanently eating a slot. Nothing computes a
+  // duration here today, but one future caller that does must not be able to
+  // poison the mix forever.
+  const until = t + (dur > 0 ? dur : AUDIO.voices.fallbackDur);
+
+  if (priority < PRI_ALWAYS) {
+    const cap = priority >= PRI_HIGH ? AUDIO.voices.hard : AUDIO.voices.soft;
+    if (voiceEnds.length + n > cap) return false;
+  }
+  for (let i = 0; i < n; i++) voiceEnds.push(until);
   return true;
 }
 
@@ -258,10 +284,21 @@ function outlet(node, pan) {
     p.pan.value = pan < -1 ? -1 : (pan > 1 ? 1 : pan);
     node.connect(p);
     p.connect(sfxBus);
-  } else {
-    node.connect(sfxBus);
+    return p;
   }
-  return node;
+  node.connect(sfxBus);
+  return null;
+}
+
+/**
+ * Tear a finished voice out of the graph. Variadic and null tolerant, so a
+ * caller can hand it every node it made without checking which ones exist.
+ * @param {...(AudioNode|null)} nodes
+ */
+function release(...nodes) {
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i]) { try { nodes[i].disconnect(); } catch (e) { /* already gone */ } }
+  }
 }
 
 /**
@@ -317,21 +354,25 @@ function tone(o) {
     envelope(g, t0, o.gain, o.attack, o.dur);
 
     let tail = osc;
+    let filt = null;
     if (o.filter) {
-      const f = ctx.createBiquadFilter();
-      f.type = o.filter;
-      f.frequency.setValueAtTime(safeHz(o.fhz), t0);
-      if (o.fto) f.frequency.exponentialRampToValueAtTime(safeHz(o.fto), t0 + o.dur);
-      if (o.q) f.Q.value = o.q;
-      tail.connect(f);
-      tail = f;
+      filt = ctx.createBiquadFilter();
+      filt.type = o.filter;
+      filt.frequency.setValueAtTime(safeHz(o.fhz), t0);
+      if (o.fto) filt.frequency.exponentialRampToValueAtTime(safeHz(o.fto), t0 + o.dur);
+      if (o.q) filt.Q.value = o.q;
+      tail.connect(filt);
+      tail = filt;
     }
     tail.connect(g);
-    outlet(g, o.pan);
+    const pan = outlet(g, o.pan);
 
     osc.start(t0);
     osc.stop(t0 + o.dur + 0.05);
-    osc.onended = () => { try { g.disconnect(); } catch (e) { /* already gone */ } };
+    // The whole chain, not just the gain. A filter or a panner left connected
+    // is a node the graph keeps walking every render quantum until the source
+    // upstream is finally collected.
+    osc.onended = () => release(osc, filt, g, pan);
   } catch (e) { /* a voice that will not build is a voice we do without */ }
 }
 
@@ -371,11 +412,11 @@ function noise(o) {
 
     src.connect(f);
     f.connect(g);
-    outlet(g, o.pan);
+    const pan = outlet(g, o.pan);
 
     src.start(t0, off);
     src.stop(t0 + o.dur + 0.05);
-    src.onended = () => { try { g.disconnect(); } catch (e) { /* already gone */ } };
+    src.onended = () => release(src, f, g, pan);
   } catch (e) { /* silence is an acceptable failure mode */ }
 }
 
@@ -424,21 +465,20 @@ function bell(o) {
     envelope(g, t0, o.gain, 0.004, o.dur);
 
     let tail = carrier;
+    let filt = null;
     if (o.lowpassHz) {
-      const f = ctx.createBiquadFilter();
-      f.type = 'lowpass';
-      f.frequency.value = safeHz(o.lowpassHz);
-      tail.connect(f);
-      tail = f;
+      filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = safeHz(o.lowpassHz);
+      tail.connect(filt);
+      tail = filt;
     }
     tail.connect(g);
-    outlet(g, o.pan);
+    const pan = outlet(g, o.pan);
 
     carrier.start(t0); mod.start(t0);
     carrier.stop(t0 + o.dur + 0.05); mod.stop(t0 + o.dur + 0.05);
-    carrier.onended = () => {
-      try { g.disconnect(); modDepth.disconnect(); } catch (e) { /* already gone */ }
-    };
+    carrier.onended = () => release(carrier, mod, modDepth, filt, g, pan);
   } catch (e) { /* no bell today */ }
 }
 
@@ -449,19 +489,36 @@ function bell(o) {
  */
 function duck(depth, hold) {
   if (!live() || !engineDuck) return;
+  const D = AUDIO.duck;
+  const t = now();
+  const wantFloor = Math.max(D.minFloor, 1 - depth);
+  const wantUntil = t + D.attack + hold;
+
+  // Arrival fires deliver, leg:end and dock:moor in one frame, and the old
+  // code let whichever landed last cancel the others outright. Merge instead:
+  // a duck already running keeps the deeper floor and the later release, so a
+  // small sound can never cut short a big one's hold on the bed.
+  const running = t < duckUntil;
+  const floor = running ? Math.min(duckFloor, wantFloor) : wantFloor;
+  const until = running ? Math.max(duckUntil, wantUntil) : wantUntil;
+  if (running && floor === duckFloor && until === duckUntil) return;
+  duckFloor = floor;
+  duckUntil = until;
+
   try {
-    const t = now();
-    const D = AUDIO.duck;
-    const floor = Math.max(0.05, 1 - depth);
     const p = engineDuck.gain;
     const current = p.value;
     p.cancelScheduledValues(t);
     p.setValueAtTime(current, t);
     p.linearRampToValueAtTime(floor, t + D.attack);
-    p.setValueAtTime(floor, t + D.attack + hold);
-    p.linearRampToValueAtTime(1, t + D.attack + hold + D.release);
+    p.setValueAtTime(floor, until);
+    p.linearRampToValueAtTime(1, until + D.release);
   } catch (e) { /* the bed stays where it is */ }
 }
+
+/** How deep the bed is currently ducked, and until when on the audio clock. */
+let duckFloor = 1;
+let duckUntil = 0;
 
 /**
  * Stereo position for a world event.
@@ -480,7 +537,7 @@ function panOf(pos) {
    ============================================================ */
 
 let engFund = null, engBody = null, engClatter = null, engClatterBand = null;
-let engHiss = null, engChugLfo = null, engChugDepth = null;
+let engHiss = null, engGrind = null, engChugLfo = null, engChugDepth = null;
 let engChug = null, engLow = null, engLevel = null, engPan = null;
 
 /** True while the drive is knocked out, so the bed misfires. */
@@ -560,18 +617,12 @@ function buildEngine() {
   gClatter.gain.value = E.clatterGain;
   engClatter.connect(engClatterBand); engClatterBand.connect(gClatter); gClatter.connect(engChug);
 
-  // Exhaust hiss.
+  // The mechanical grind, and the exhaust hiss. The grind carries the engine
+  // on a tablet: it is broadband, it sits at 900 Hz where a small speaker
+  // actually works, and the chug chops it into chuffs.
   if (noiseBuf) {
-    engHiss = ctx.createBufferSource();
-    engHiss.buffer = noiseBuf;
-    engHiss.loop = true;
-    const bpHiss = ctx.createBiquadFilter();
-    bpHiss.type = 'bandpass';
-    bpHiss.frequency.value = safeHz(E.hissHz);
-    bpHiss.Q.value = E.hissQ;
-    const gHiss = ctx.createGain();
-    gHiss.gain.value = E.hissGain;
-    engHiss.connect(bpHiss); bpHiss.connect(gHiss); gHiss.connect(engChug);
+    engGrind = noiseLoop(E.grindHz, E.grindQ, E.grindGain);
+    engHiss = noiseLoop(E.hissHz, E.hissQ, E.hissGain);
   }
 
   // The chug itself.
@@ -587,7 +638,29 @@ function buildEngine() {
   engBody.start(t);
   engClatter.start(t);
   engChugLfo.start(t);
-  if (engHiss) engHiss.start(t, Math.random() * Math.max(0.01, noiseBuf.duration - 0.05));
+  const jitter = () => Math.random() * Math.max(0.01, noiseBuf.duration - 0.05);
+  if (engGrind) engGrind.start(t, jitter());
+  if (engHiss) engHiss.start(t, jitter());
+}
+
+/**
+ * A looping band of noise feeding the chug. Two of these make up the audible
+ * body of the engine on a small speaker.
+ * @param {number} hz @param {number} q @param {number} gain
+ * @returns {AudioBufferSourceNode}
+ */
+function noiseLoop(hz, q, gain) {
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = safeHz(hz);
+  bp.Q.value = q;
+  const g = ctx.createGain();
+  g.gain.value = gain;
+  src.connect(bp); bp.connect(g); g.connect(engChug);
+  return src;
 }
 
 /**
@@ -624,13 +697,23 @@ function pointerSteers(type) {
   return S.view !== 'cockpit';
 }
 
-/** @returns {{ax:number, ay:number}} keyboard steering, each -1..1 */
+/**
+ * Keyboard steering, each -1..1, written into a reused object.
+ *
+ * The ticker runs sixteen times a second for the whole session, including on
+ * the title screen, so a fresh object here is tens of thousands of allocations
+ * an hour for a value that is read once and thrown away.
+ * @type {{ax:number, ay:number}}
+ */
+const axes = { ax: 0, ay: 0 };
 function keyAxes() {
   let ax = 0, ay = 0;
   for (const k in STEER_KEYS) {
     if (keyState[k]) { ax += STEER_KEYS[k][0]; ay += STEER_KEYS[k][1]; }
   }
-  return { ax: ax < -1 ? -1 : (ax > 1 ? 1 : ax), ay: ay < -1 ? -1 : (ay > 1 ? 1 : ay) };
+  axes.ax = ax < -1 ? -1 : (ax > 1 ? 1 : ax);
+  axes.ay = ay < -1 ? -1 : (ay > 1 ? 1 : ay);
+  return axes;
 }
 
 function startTicker() {
@@ -652,6 +735,8 @@ function tickEngine() {
   const t = now();
 
   const flying = S.mode === 'flight';
+  // Nothing runs on the title screen. You have not boarded the ship yet.
+  const boarded = S.mode !== 'title';
 
   // Throttle: moored on the deck, open under way.
   const wanted = flying ? 1 : 0;
@@ -677,30 +762,54 @@ function tickEngine() {
   const fault = engineFault && flying;
   const hz = (E.hzIdle + throttle * (E.hzCruise - E.hzIdle) + strain * throttle * E.hzStrain) *
     (fault ? E.faultHzMul : 1);
-  const glide = E.glide / 3; // setTargetAtTime reaches 95 percent in about 3 tau
+  const glide = E.glide / E.glideTauDivisor;
 
   try {
-    engFund.frequency.setTargetAtTime(safeHz(hz), t, glide);
-    engBody.frequency.setTargetAtTime(safeHz(hz * E.bodyMul), t, glide);
-    engClatter.frequency.setTargetAtTime(safeHz(hz * E.clatterMul), t, glide);
-    engClatterBand.frequency.setTargetAtTime(safeHz(hz * E.clatterMul), t, glide);
-    engChugLfo.frequency.setTargetAtTime(safeHz(hz * E.chugRatio), t, glide);
+    setSmooth(engFund.frequency, 'fund', safeHz(hz), t, glide, E.epsilonHz);
+    setSmooth(engBody.frequency, 'body', safeHz(hz * E.bodyMul), t, glide, E.epsilonHz);
+    setSmooth(engClatter.frequency, 'clat', safeHz(hz * E.clatterMul), t, glide, E.epsilonHz);
+    setSmooth(engClatterBand.frequency, 'clatB', safeHz(hz * E.clatterMul), t, glide, E.epsilonHz);
+    setSmooth(engChugLfo.frequency, 'chugHz', safeHz(hz * E.chugRatio), t, glide, E.epsilonHz);
 
-    // The filter opens as the engine works, which is what effort sounds like.
-    engLow.frequency.setTargetAtTime(safeHz(E.lowpassHz + strain * throttle * E.lowpassStrainHz), t, 0.12);
+    // The filter opens as the engine works, and sits darker at idle so the
+    // deck gets a rumble underneath rather than a buzz on top.
+    const cut = (E.lowpassIdleHz + throttle * (E.lowpassHz - E.lowpassIdleHz)) +
+      strain * throttle * E.lowpassStrainHz;
+    setSmooth(engLow.frequency, 'cut', safeHz(cut), t, E.filterGlide, E.epsilonHz);
 
-    const level = (E.levelIdle + throttle * (E.levelCruise - E.levelIdle)) * E.gain *
-      (fault ? E.faultLevelMul : 1);
-    engLevel.gain.setTargetAtTime(level, t, 0.1);
+    const level = boarded
+      ? (E.levelIdle + throttle * (E.levelCruise - E.levelIdle)) * E.gain *
+        (fault ? E.faultLevelMul : 1)
+      : E.levelTitle;
+    setSmooth(engLevel.gain, 'level', level, t, E.levelGlide, E.epsilonGain);
 
     // A broken drive chugs much harder. You can hear that it is broken.
-    engChugDepth.gain.setTargetAtTime(-E.chugDepth * (fault ? E.faultChugMul : 1), t, 0.2);
+    setSmooth(engChugDepth.gain, 'chug', -E.chugDepth * (fault ? E.faultChugMul : 1),
+      t, E.chugGlide, E.epsilonGain);
 
-    if (engPan) engPan.pan.setTargetAtTime(lean * E.pan, t, 0.1);
+    if (engPan) setSmooth(engPan.pan, 'pan', lean * E.pan, t, E.panSmooth, E.epsilonPan);
   } catch (e) {
     // A context that has gone away mid-tick. Stop trying to drive it.
     stopTicker();
   }
+}
+
+/**
+ * Write an AudioParam only when the value has actually moved.
+ *
+ * Sitting on the deck every one of these targets is a constant, and the old
+ * model wrote eight of them every sixty milliseconds from page load until the
+ * tab closed. A moored ship is not doing anything and should not cost anything.
+ *
+ * @param {AudioParam} param @param {string} key @param {number} value
+ * @param {number} t @param {number} tau @param {number} epsilon
+ */
+const lastWrite = Object.create(null);
+function setSmooth(param, key, value, t, tau, epsilon) {
+  const prev = lastWrite[key];
+  if (prev !== undefined && Math.abs(prev - value) < epsilon) return;
+  lastWrite[key] = value;
+  param.setTargetAtTime(value, t, tau);
 }
 
 function stopTicker() {
@@ -714,16 +823,43 @@ function stopTicker() {
 const SFX = AUDIO.sfx;
 
 /** Player gun. A mechanical thump, never a laser. */
+let gunRun = 0;
+
 function sGun(level) {
   const C = SFX.gun;
   if (!gate('gun', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.bodyDur)) return;
-  const n = Math.max(0, (level || 1) - 1);
+
+  // Sustained fire. On touch the trigger is held for the entire leg, which is
+  // three hundred shots a leg and tens of thousands a session, so a run of
+  // shots thins out and drops back rather than hammering at full level.
+  gunRun = since('gunrun') < C.runGap ? gunRun + 1 : 0;
+  lastAt['gunrun'] = now();
+  const sustain = 1 - (1 - C.runFloor) * Math.min(1, gunRun / C.runShots);
+  const click = gunRun < C.runShots || (gunRun % C.runClickEvery) === 0;
+
+  if (!budget(PRI_LOW, C.bodyDur, click ? 2 : 1)) return;
+
+  // `level` is untrusted: an object would make this NaN, and a NaN duration
+  // handed to the budget would sit in the voice array forever.
+  const lvl = Number(level);
+  const n = Number.isFinite(lvl) ? Math.max(0, Math.min(C.levelCap, lvl - 1)) : 0;
+
+  // Never twice the same. A perfectly repeated thump is a metronome, and a
+  // metronome is what makes a sound unbearable rather than merely frequent.
+  const detune = (Math.random() * 2 - 1) * C.jitterCents;
+  const vary = 1 + (Math.random() * 2 - 1) * C.jitterGain;
+
   tone({
-    type: 'triangle', hz: C.bodyHz + n * C.levelHz, to: C.bodyDrop,
-    dur: Math.max(0.04, C.bodyDur + n * C.levelDur), gain: C.bodyGain, attack: 0.002
+    type: 'triangle', hz: C.bodyHz + n * C.levelHz, to: C.bodyDrop, detune,
+    dur: Math.max(C.minDur, C.bodyDur + n * C.levelDur),
+    gain: C.bodyGain * sustain * vary, attack: C.attack
   });
-  noise({ fhz: C.clickHz, fto: C.clickDrop, q: C.clickQ, dur: C.clickDur, gain: C.clickGain });
+  if (click) {
+    noise({
+      fhz: C.clickHz, fto: C.clickDrop, q: C.clickQ, dur: C.clickDur,
+      gain: C.clickGain * sustain * vary
+    });
+  }
 }
 
 /** Hostile shot. Thin and high, so you can tell it from your own gun. */
@@ -734,15 +870,15 @@ function sBolt(kind, pos) {
     // A hauler fires shells, not darts. Lower, fatter, and slower to leave.
     const H = SFX.hauler;
     if (!gate('shell', C.cooldown)) return;
-    if (!budget(PRI_LOW, H.shellDur)) return;
+    if (!budget(PRI_LOW, H.shellDur, 1)) return;
     tone({
       type: 'sawtooth', hz: H.shellHz, to: H.shellDrop, dur: H.shellDur, gain: H.shellGain,
-      filter: 'lowpass', fhz: 1100, q: 1.5, pan
+      filter: 'lowpass', fhz: H.shellLowpassHz, q: H.shellLowpassQ, pan
     });
     return;
   }
   if (!gate('bolt', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.dur)) return;
+  if (!budget(PRI_LOW, C.dur, 1)) return;
   tone({
     type: 'square', hz: C.hz, to: C.drop, dur: C.dur, gain: C.gain,
     filter: 'bandpass', fhz: C.bpHz, q: C.bpQ, pan
@@ -763,24 +899,24 @@ function sFoeHit(p) {
     const H = SFX.hauler;
     if (p.blocked) {
       if (!gate('block', SFX.foeHit.cooldown)) return;
-      if (!budget(PRI_LOW, H.blockDur)) return;
+      if (!budget(PRI_LOW, H.blockDur, 2)) return;
       noise({ fhz: H.blockHz, q: H.blockQ, dur: H.blockDur, gain: H.blockGain, pan });
       tone({
         type: 'square', hz: H.blockPipHz, to: H.blockPipDrop,
-        dur: H.blockPipDur, gain: H.blockPipGain, filter: 'lowpass', fhz: 700, pan
+        dur: H.blockPipDur, gain: H.blockPipGain, filter: 'lowpass', fhz: H.blockPipLowpassHz, pan
       });
       return;
     }
     // The drive pod. This one counts, so it rings.
     if (!gate('weak', SFX.foeHit.cooldown)) return;
-    if (!budget(PRI_HIGH, H.weakDur)) return;
+    if (!budget(PRI_HIGH, H.weakDur, 2)) return;
     bell({ hz: H.weakHz, ratio: H.weakRatio, index: H.weakIndex, dur: H.weakDur, gain: H.weakGain, pan });
     return;
   }
 
   const C = SFX.foeHit;
   if (!gate('foehit', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.tickDur)) return;
+  if (!budget(PRI_LOW, C.tickDur, 2)) return;
   noise({ fhz: C.tickHz, q: C.tickQ, dur: C.tickDur, gain: C.tickGain, pan });
   tone({ type: 'square', hz: C.pipHz, to: C.pipDrop, dur: C.pipDur, gain: C.pipGain, pan });
 }
@@ -790,7 +926,7 @@ function sFoeDie(kind, pos) {
   if (kind === 'hauler') { sHaulerDie(pos); return; }
   const C = SFX.foeDie;
   if (!gate('foedie', C.cooldown)) return;
-  if (!budget(PRI_HIGH, C.boomDur)) return;
+  if (!budget(PRI_HIGH, C.boomDur, 3)) return;
   const scale = kind === 'grabber' ? C.grabberScale : 1;
   const pan = panOf(pos);
   tone({
@@ -806,13 +942,16 @@ function sFoeDie(kind, pos) {
 /** How many hostiles have screeched in quick succession. */
 let spawnStreak = 0;
 
+/** Did a wave:warn arrive for the wave that is about to land. */
+let warned = false;
+
 /** Hostile arriving. A cluster climbs in pitch so a wave reads as a swarm. */
 function sFoeSpawn(kind) {
   if (kind === 'hauler') { sHaulerSpawn(); return; }
   const C = SFX.foeSpawn;
   if (since('foespawn') > C.streakResetAfter) spawnStreak = 0;
   if (!gate('foespawn', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.dur)) return;
+  if (!budget(PRI_LOW, C.dur, 1)) return;
   const mul = Math.pow(C.streakStep, Math.min(spawnStreak, C.streakMax));
   spawnStreak++;
   tone({
@@ -823,10 +962,20 @@ function sFoeSpawn(kind) {
 }
 
 /** Hostile got past. Deliberately unremarkable. */
-function sFoeEscape() {
+function sFoeEscape(kind) {
   const C = SFX.foeEscape;
   if (!gate('foeescape', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.dur)) return;
+  if (kind === 'hauler') {
+    // Something that big leaving has to sound like something leaving.
+    if (!budget(PRI_HIGH, C.haulerDur, 2)) return;
+    noise({ filter: 'lowpass', fhz: C.haulerHz, fto: C.haulerDrop, dur: C.haulerDur, gain: C.haulerGain });
+    tone({
+      type: 'sine', hz: C.haulerToneHz, to: C.haulerToneDrop,
+      dur: C.haulerToneDur, gain: C.haulerToneGain
+    });
+    return;
+  }
+  if (!budget(PRI_LOW, C.dur, 1)) return;
   noise({ filter: 'lowpass', fhz: C.hz, fto: C.drop, dur: C.dur, gain: C.gain });
 }
 
@@ -838,20 +987,38 @@ function sFoeEscape() {
  * @param {*} pos
  * @param {boolean} pip play the "got it" flourish
  */
+function oreVoice(oreKey) {
+  const C = SFX.ore;
+  // An own-property check, not `C[key] || fallback`. On a plain object literal
+  // that lookup walks the prototype chain, so 'constructor', 'toString',
+  // 'valueOf' and '__proto__' all return something truthy, the fallback never
+  // fires, and every number derived from it comes out NaN. The `hz` guard is
+  // belt and braces for a future entry that is missing a field.
+  const has = typeof oreKey === 'string' &&
+    Object.prototype.hasOwnProperty.call(C.byType, oreKey);
+  const O = has ? C.byType[oreKey] : null;
+  return (O && typeof O.hz === 'number' && isFinite(O.hz)) ? O : C.fallback;
+}
+
+/** Sources a shatter starts, so the voice budget can be told the truth. */
+function shatterCost(pip) {
+  return 1 + SFX.ore.partials.length + (pip ? 1 : 0);
+}
+
 function sShatter(oreKey, scale, pos, pip) {
   const C = SFX.ore;
-  const O = C[oreKey] || C.fallback;
+  const O = oreVoice(oreKey);
   const pan = panOf(pos);
 
   noise({
-    fhz: O.noiseHz, fto: O.noiseHz * 0.45, q: O.noiseQ,
+    fhz: O.noiseHz, fto: O.noiseHz * C.crackSweep, q: O.noiseQ,
     dur: C.crackDur, gain: C.crackGain * scale, pan
   });
 
   for (let i = 0; i < C.partials.length; i++) {
     tone({
       type: 'triangle', hz: O.hz * C.partials[i],
-      dur: O.ring * (1 - i * 0.22), gain: C.toneGain * C.partialGains[i] * O.tone * scale,
+      dur: O.ring * (1 - i * C.partialDecay), gain: C.toneGain * C.partialGains[i] * O.tone * scale,
       attack: 0.002, pan
     });
   }
@@ -867,7 +1034,9 @@ function sShatter(oreKey, scale, pos, pip) {
 /** Ore mined. */
 function sMine(oreKey, pos) {
   if (!gate('mine', SFX.ore.cooldown)) return;
-  if (!budget(PRI_LOW, SFX.ore.ferrite.ring)) return;
+  // The ore's own ring, not ferrite's. Aetherite rings for 0.42s and was
+  // being booked against the budget as if it lasted 0.16.
+  if (!budget(PRI_LOW, oreVoice(oreKey).ring, shatterCost(true))) return;
   sShatter(oreKey, 1, pos, true);
 }
 
@@ -881,13 +1050,14 @@ function sMine(oreKey, pos) {
  * @param {boolean} damaged
  */
 function sRockCrash(oreKey, pos, damaged) {
-  if (!budget(PRI_LOW, SFX.ore.crackDur)) return;
+  const graced = damaged === false;
+  if (!budget(PRI_LOW, oreVoice(oreKey).ring, shatterCost(false) + (graced ? 1 : 0))) return;
   sShatter(oreKey, SFX.ore.crashScale, pos, false);
-  if (damaged === false) {
+  if (graced) {
     const C = SFX.damage;
     tone({
-      type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur * 0.5,
-      gain: C.thudGain * 0.4, attack: 0.002, pan: panOf(pos)
+      type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur * C.gracedDurMul,
+      gain: C.thudGain * C.gracedGainMul, attack: C.thudAttack, pan: panOf(pos)
     });
   }
 }
@@ -896,7 +1066,7 @@ function sRockCrash(oreKey, pos, damaged) {
 function sHoldFull(oreKey, pos) {
   const C = SFX.holdFull;
   if (!gate('holdfull', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.dur * 2 + C.gap)) return;
+  if (!budget(PRI_LOW, C.dur * 2 + C.gap, shatterCost(false) + 2)) return;
   sShatter(oreKey, C.shatterScale, pos, false);
   tone({ type: 'square', hz: C.hz, dur: C.dur, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz, delay: 0.04 });
   tone({ type: 'square', hz: C.drop, dur: C.dur + 0.04, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz, delay: 0.04 + C.gap });
@@ -913,7 +1083,8 @@ let hullWarned = false;
 function sDamage(p) {
   const C = SFX.damage;
   if (!gate('damage', C.cooldown)) return;
-  if (!budget(PRI_HIGH, C.thudDur)) return;
+  // Two common layers, plus up to two more for the layer that names the cause.
+  if (!budget(PRI_HIGH, C.thudDur, 4)) return;
 
   const amount = (p && typeof p.amount === 'number' && isFinite(p.amount)) ? p.amount : C.refAmount;
   let g = amount / C.refAmount;
@@ -953,7 +1124,10 @@ function sDamage(p) {
   if (!hullWarned && hull !== null && hullMax !== null && hull / hullMax <= A.at && hull > 0) {
     hullWarned = true;
     for (let i = 0; i < A.reps; i++) {
-      tone({ type: 'square', hz: A.hz, dur: A.dur, gain: A.gain, delay: 0.35 + i * (A.dur + A.gap), filter: 'lowpass', fhz: 2200 });
+      tone({
+        type: 'square', hz: A.hz, dur: A.dur, gain: A.gain,
+        delay: A.delay + i * (A.dur + A.gap), filter: 'lowpass', fhz: A.lowpassHz
+      });
     }
   }
 }
@@ -961,7 +1135,7 @@ function sDamage(p) {
 /** Repairs. Warm and quiet, a nice surprise rather than an announcement. */
 function sHeal() {
   const C = SFX.heal;
-  if (!budget(PRI_LOW, C.dur * C.notes.length)) return;
+  if (!budget(PRI_LOW, C.dur * C.notes.length, C.notes.length)) return;
   for (let i = 0; i < C.notes.length; i++) {
     tone({ type: 'sine', hz: C.notes[i], dur: C.dur, gain: C.gain, delay: i * C.gap });
   }
@@ -971,12 +1145,16 @@ function sHeal() {
 function sAbort() {
   const C = SFX.abort;
   stopLatch();
+  budget(PRI_ALWAYS, C.groanDur, 4);
   tone({
     type: 'sawtooth', hz: C.groanHz, to: C.groanDrop, dur: C.groanDur, gain: C.groanGain,
-    filter: 'lowpass', fhz: C.groanLowpassHz, q: 1
+    filter: 'lowpass', fhz: C.groanLowpassHz, q: C.groanLowpassQ
   });
   noise({ filter: 'lowpass', fhz: C.boomHz, dur: C.boomDur, gain: C.boomGain });
-  bell({ hz: C.bellHz, ratio: 1.41, index: 2, dur: C.bellDur, gain: C.bellGain, delay: C.bellDelay });
+  bell({
+    hz: C.bellHz, ratio: C.bellRatio, index: C.bellIndex,
+    dur: C.bellDur, gain: C.bellGain, delay: C.bellDelay
+  });
   duck(C.duck, C.duckHold);
 }
 
@@ -988,6 +1166,7 @@ function sKlaxon() {
   const C = SFX.klaxon;
   if (!gate('klaxon', C.cooldown)) return;
   const step = C.blast + C.gap;
+  budget(PRI_ALWAYS, C.pattern.length * step, C.pattern.length * 2);
   for (let i = 0; i < C.pattern.length; i++) {
     const hz = C.pattern[i] ? C.hzHigh : C.hzLow;
     const at = i * step;
@@ -1003,16 +1182,14 @@ function sKlaxon() {
     });
   }
   duck(C.duck, C.pattern.length * step);
-  // The hostiles arriving under the klaxon would just be mush.
-  lastAt['foespawn'] = now() + C.pattern.length * step * 0.6;
 }
 
 /** The wave landing, when the klaxon already did the warning. */
 function sWaveStart() {
   const C = SFX.waveStart;
-  if (!budget(PRI_HIGH, C.noiseDur)) return;
-  tone({ type: 'sine', hz: C.hz, dur: C.dur, gain: C.gain, attack: 0.02 });
-  noise({ filter: 'lowpass', fhz: C.noiseHz, dur: C.noiseDur, gain: C.noiseGain, attack: 0.03 });
+  if (!budget(PRI_HIGH, C.noiseDur, 2)) return;
+  tone({ type: 'sine', hz: C.hz, dur: C.dur, gain: C.gain, attack: C.attack });
+  noise({ filter: 'lowpass', fhz: C.noiseHz, dur: C.noiseDur, gain: C.noiseGain, attack: C.noiseAttack });
 }
 
 /** Wave cleared. Rising bells, longer and fuller for the last one. */
@@ -1020,6 +1197,7 @@ function sWaveClear(last) {
   const C = SFX.waveClear;
   const notes = last ? C.notes.concat([C.lastNote]) : C.notes;
   const dur = last ? C.lastDur : C.dur;
+  if (!budget(PRI_HIGH, dur, notes.length * 2)) return;
   for (let i = 0; i < notes.length; i++) {
     bell({ hz: notes[i], ratio: C.ratio, index: C.index, dur, gain: C.gain, delay: i * C.gap });
   }
@@ -1028,41 +1206,61 @@ function sWaveClear(last) {
 /** Cast off. A ship's horn: low, warm, and nothing like the klaxon. */
 function sLegStart() {
   const C = SFX.legStart;
+  budget(PRI_ALWAYS, C.dur, 2);
   tone({
-    type: 'sawtooth', hz: C.hz, dur: C.dur, gain: C.gain, attack: 0.05,
-    filter: 'lowpass', fhz: C.lowpassHz, q: 1
+    type: 'sawtooth', hz: C.hz, dur: C.dur, gain: C.gain, attack: C.attack,
+    filter: 'lowpass', fhz: C.lowpassHz, q: C.lowpassQ
   });
   tone({
     type: 'sawtooth', hz: C.hz * C.fifthMul, dur: C.dur, gain: C.gain * C.fifthGain,
-    attack: 0.05, filter: 'lowpass', fhz: C.lowpassHz, q: 1
+    attack: C.attack, filter: 'lowpass', fhz: C.lowpassHz, q: C.lowpassQ
   });
-  duck(0.3, C.dur);
+  duck(C.duck, C.dur);
 }
 
 /** The dock is in sight. A bell heard across a lot of open sky. */
 function sDockApproach() {
   const C = SFX.dockApproach;
-  if (!gate('dockapproach', 2)) return;
+  if (!gate('dockapproach', C.cooldown)) return;
+  if (!budget(PRI_HIGH, C.dur, 2)) return;
   bell({ hz: C.hz, ratio: C.ratio, index: C.index, dur: C.dur, gain: C.gain, lowpassHz: C.lowpassHz });
 }
 
 /** Moored. The payoff sound of the whole loop. */
 function sDockBell() {
   const C = SFX.dockMoor;
-  if (!gate('dockmoor', 2)) return;
-  bell({ hz: C.hz, ratio: C.ratio, index: C.index, indexDecay: C.indexDecay, dur: C.dur, gain: C.gain });
+  if (!gate('dockmoor', C.cooldown)) return;
+  budget(PRI_ALWAYS, C.dur, 6);
+
+  // Getting paid and mooring both land in the same frame at arrival, and two
+  // sets of FM bells struck together is a chord nobody chose. Let the payment
+  // finish, then ring. If there was no payment this is imperceptible.
+  const lead = since('deliver') < C.afterDeliverDelay ? C.afterDeliverDelay : 0;
+
+  bell({
+    hz: C.hz, ratio: C.ratio, index: C.index, indexDecay: C.indexDecay,
+    dur: C.dur, gain: C.gain, delay: lead
+  });
   bell({
     hz: C.hz, ratio: C.ratio, index: C.strike2Index, indexDecay: C.indexDecay,
-    dur: C.dur, gain: C.strike2Gain, delay: C.strike2Delay
+    dur: C.dur, gain: C.strike2Gain, delay: lead + C.strike2Delay
   });
-  tone({ type: 'sine', hz: C.bodyHz, dur: C.bodyDur, gain: C.bodyGain, attack: 0.01 });
-  noise({ fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain, delay: C.clankDelay });
-  duck(C.duck, C.duckHold);
+  tone({
+    type: 'sine', hz: C.bodyHz, dur: C.bodyDur, gain: C.bodyGain,
+    attack: C.bodyAttack, delay: lead
+  });
+  noise({
+    fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain,
+    delay: lead + C.clankDelay
+  });
+  duck(C.duck, lead + C.duckHold);
 }
 
 /** Paid. Bells, a shimmer of coin, and the stamp of the ledger. */
 function sDeliver() {
   const C = SFX.deliver;
+  lastAt['deliver'] = now();
+  budget(PRI_ALWAYS, C.durs[C.durs.length - 1], C.notes.length * 2 + 2);
   for (let i = 0; i < C.notes.length; i++) {
     bell({
       hz: C.notes[i], ratio: C.ratio, index: C.index,
@@ -1090,6 +1288,7 @@ function sLatch(pos) {
   stopLatch();
   if (!live()) return;
   const pan = panOf(pos);
+  if (!budget(PRI_HIGH, C.windup, 3)) return;
   noise({ fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain, pan });
 
   try {
@@ -1106,7 +1305,7 @@ function sLatch(pos) {
 
     // Tremolo, which is what turns a rising tone into a piece of machinery.
     const trem = ctx.createOscillator();
-    trem.type = 'square';
+    trem.type = C.tremoloType;
     trem.frequency.value = C.tremoloHz;
     const tremDepth = ctx.createGain();
     // A fraction of the voice's own level, never more, or the modulation
@@ -1120,10 +1319,10 @@ function sLatch(pos) {
     tremDepth.connect(g.gain);
 
     osc.connect(lp); lp.connect(g);
-    outlet(g, pan);
+    const panner = outlet(g, pan);
 
     osc.start(t0); trem.start(t0);
-    latchVoice = { osc, trem, g };
+    latchVoice = { osc, trem, g, lp, panner, tremDepth };
 
     // Nothing may run forever. If no event resolves the latch, this does.
     latchTimer = setTimeout(stopLatch, (C.windup + C.maxHold) * 1000);
@@ -1145,18 +1344,34 @@ function stopLatch() {
     v.g.gain.exponentialRampToValueAtTime(TINY, t + 0.05);
     v.osc.stop(t + 0.08);
     v.trem.stop(t + 0.08);
-    v.osc.onended = () => { try { v.g.disconnect(); } catch (e) { /* gone */ } };
+    v.osc.onended = () => release(v.osc, v.lp, v.tremDepth, v.g, v.panner);
   } catch (e) { /* it was already stopping */ }
 }
 
 /** The grabber got something. Downward, unmistakably a loss. */
-function sSteal(pos) {
+function sSteal(kind, pos) {
   const C = SFX.steal;
   stopLatch();
   const pan = panOf(pos);
+
+  // A grab that found nothing is not a loss. The screen says "drifter found
+  // nothing" at this exact moment, and playing the full descending loss sound
+  // over that tells a child they lost something when they did not.
+  if (kind === 'nothing') {
+    const E = C.empty;
+    if (!budget(PRI_HIGH, E.hollowDur, 2)) return;
+    noise({ fhz: E.clankHz, q: E.clankQ, dur: E.clankDur, gain: E.clankGain, pan });
+    tone({
+      type: 'square', hz: E.hollowHz, to: E.hollowDrop, dur: E.hollowDur,
+      gain: E.hollowGain, filter: 'lowpass', fhz: E.lowpassHz, pan
+    });
+    return;
+  }
+
+  if (!budget(PRI_HIGH, C.slurpDur, 2)) return;
   tone({
     type: 'sawtooth', hz: C.slurpHz, to: C.slurpDrop, dur: C.slurpDur, gain: C.slurpGain,
-    filter: 'lowpass', fhz: C.slurpLowpassHz, q: 1, pan
+    filter: 'lowpass', fhz: C.slurpLowpassHz, q: C.slurpLowpassQ, pan
   });
   tone({ type: 'sine', hz: C.clunkHz, to: C.clunkDrop, dur: C.clunkDur, gain: C.clunkGain, pan });
   duck(C.duck, C.duckHold);
@@ -1166,6 +1381,7 @@ function sSteal(pos) {
 function sShakeoff(pos) {
   const C = SFX.shakeoff;
   stopLatch();
+  budget(PRI_HIGH, C.clangDur, 3);
   const pan = panOf(pos);
   bell({ hz: C.clangHz, ratio: C.clangRatio, index: C.clangIndex, dur: C.clangDur, gain: C.clangGain, pan });
   tone({
@@ -1179,7 +1395,8 @@ function sShakeoff(pos) {
 /** The hauler coming out of the cloud. A foghorn, an octave below anything else. */
 function sHaulerSpawn() {
   const C = SFX.hauler;
-  if (!gate('haulerspawn', 4)) return;
+  if (!gate('haulerspawn', C.spawnCooldown)) return;
+  budget(PRI_ALWAYS, C.spawnDur, 2);
   tone({
     type: 'sawtooth', hz: C.spawnHz, to: C.spawnDrop, dur: C.spawnDur, gain: C.spawnGain,
     attack: 0.08, filter: 'lowpass', fhz: C.spawnLowpassHz, q: 1.2
@@ -1195,7 +1412,8 @@ function sHaulerSpawn() {
 /** The hauler going down. Long, low, and worth the trouble it took. */
 function sHaulerDie(pos) {
   const C = SFX.hauler;
-  if (!gate('haulerdie', 2)) return;
+  if (!gate('haulerdie', C.dieCooldown)) return;
+  budget(PRI_ALWAYS, C.dieDur, 3);
   const pan = panOf(pos);
   noise({ filter: 'lowpass', fhz: C.dieHz, fto: C.dieDrop, dur: C.dieDur, gain: C.dieGain, pan });
   tone({
@@ -1216,13 +1434,14 @@ function sHaulerDie(pos) {
 function sSystem(p) {
   const C = SFX.system;
   const down = !!(p && p.down);
+  if (!budget(PRI_HIGH, down ? C.downDur : C.upDur, down ? 2 : 1)) return;
   if (down) {
     tone({
       type: 'sawtooth', hz: C.downHz, to: C.downDrop, dur: C.downDur, gain: C.downGain,
       filter: 'lowpass', fhz: C.downLowpassHz, q: 2
     });
     noise({ fhz: C.grindHz, q: C.grindQ, dur: C.grindDur, gain: C.grindGain });
-    duck(0.3, 0.25);
+    duck(C.duck, C.duckHold);
     if (p && p.system === 'engine') engineFault = true;
   } else {
     tone({ type: 'sine', hz: C.upHz, to: C.upRise, glide: C.upDur, dur: C.upDur, gain: C.upGain });
@@ -1233,19 +1452,21 @@ function sSystem(p) {
 /** Repairs made in flight. Steam, a spanner, and the hull coming back. */
 function sPatch() {
   const C = SFX.patch;
+  if (!budget(PRI_HIGH, C.hissDur, 2)) return;
   noise({ fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain });
-  noise({ fhz: C.hissHz, fto: C.hissDrop, q: 0.8, dur: C.hissDur, gain: C.hissGain, attack: 0.03 });
+  noise({ fhz: C.hissHz, fto: C.hissDrop, q: C.hissQ, dur: C.hissDur, gain: C.hissGain, attack: C.hissAttack });
   sHeal();
 }
 
 /** Ore lined up to hit us. Said once a leg, so it teaches and then shuts up. */
 function sRockNear() {
   const C = SFX.rockNear;
-  if (!gate('rocknear', 3)) return;
+  if (!gate('rocknear', C.cooldown)) return;
+  if (!budget(PRI_HIGH, C.dur * C.reps + C.gap, C.reps)) return;
   for (let i = 0; i < C.reps; i++) {
     tone({
       type: 'square', hz: C.hz, dur: C.dur, gain: C.gain,
-      delay: i * (C.dur + C.gap), filter: 'lowpass', fhz: 2400
+      delay: i * (C.dur + C.gap), filter: 'lowpass', fhz: C.lowpassHz
     });
   }
 }
@@ -1254,6 +1475,7 @@ function sRockNear() {
 
 function sSell() {
   const C = SFX.sell;
+  if (!budget(PRI_HIGH, C.dur, C.notes.length * 2 + 1)) return;
   for (let i = 0; i < C.notes.length; i++) {
     bell({ hz: C.notes[i], ratio: C.ratio, index: C.index, dur: C.dur, gain: C.gain, delay: i * C.gap });
   }
@@ -1263,29 +1485,39 @@ function sSell() {
 /** A tutorial card appeared. Small enough to stop noticing. */
 function sTutorialStep() {
   const C = SFX.tutorial;
-  if (!gate('tutstep', 0.4)) return;
+  if (!gate('tutstep', C.stepCooldown)) return;
+  if (!budget(PRI_HIGH, C.stepDur, 2)) return;
   bell({ hz: C.stepHz, ratio: C.stepRatio, index: C.stepIndex, dur: C.stepDur, gain: C.stepGain });
 }
 
 /** A lesson paid out. */
 function sTutorialReward() {
   const C = SFX.tutorial;
+  if (!budget(PRI_HIGH, C.rewardDur, C.rewardNotes.length * 2)) return;
   for (let i = 0; i < C.rewardNotes.length; i++) {
-    bell({ hz: C.rewardNotes[i], ratio: 3.5, index: 3, dur: C.rewardDur, gain: C.rewardGain, delay: i * C.rewardGap });
+    bell({
+      hz: C.rewardNotes[i], ratio: C.rewardRatio, index: C.rewardIndex,
+      dur: C.rewardDur, gain: C.rewardGain, delay: i * C.rewardGap
+    });
   }
 }
 
 /** Training over. The only fanfare in the game. */
 function sTutorialDone() {
   const C = SFX.tutorial;
+  budget(PRI_ALWAYS, C.doneDur, C.doneNotes.length * 2);
   for (let i = 0; i < C.doneNotes.length; i++) {
-    bell({ hz: C.doneNotes[i], ratio: 1.41, index: 3, dur: C.doneDur, gain: C.doneGain, delay: i * C.doneGap });
+    bell({
+      hz: C.doneNotes[i], ratio: C.doneRatio, index: C.doneIndex,
+      dur: C.doneDur, gain: C.doneGain, delay: i * C.doneGap
+    });
   }
 }
 
 function sClick() {
   const C = SFX.click;
   if (!gate('click', C.cooldown)) return;
+  if (!budget(PRI_LOW, C.dur, 2)) return;
   noise({ fhz: C.tickHz, q: C.tickQ, dur: C.tickDur, gain: C.tickGain });
   tone({ type: 'sine', hz: C.hz, dur: C.dur, gain: C.gain });
 }
@@ -1293,19 +1525,22 @@ function sClick() {
 function sDeny() {
   const C = SFX.deny;
   if (!gate('deny', C.cooldown)) return;
+  if (!budget(PRI_HIGH, C.dur * 2 + C.gap, 2)) return;
   tone({ type: 'square', hz: C.hz, dur: C.dur, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz });
   tone({ type: 'square', hz: C.hz, dur: C.dur, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz, delay: C.gap });
 }
 
 function sCraft() {
   const C = SFX.craft;
+  if (!budget(PRI_HIGH, C.steamDur, 3)) return;
   noise({ fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain });
-  noise({ fhz: C.steamHz, fto: C.steamDrop, q: 0.8, dur: C.steamDur, gain: C.steamGain, attack: 0.03 });
+  noise({ fhz: C.steamHz, fto: C.steamDrop, q: C.steamQ, dur: C.steamDur, gain: C.steamGain, attack: C.steamAttack });
   tone({ type: 'sine', hz: C.pipHz, to: C.pipRise, glide: C.pipDur, dur: C.pipDur, gain: C.pipGain, delay: C.pipDelay });
 }
 
 function sJob() {
   const C = SFX.job;
+  if (!budget(PRI_HIGH, C.pipDur, 4)) return;
   tone({ type: 'sine', hz: C.thunkHz, to: C.thunkDrop, dur: C.thunkDur, gain: C.thunkGain });
   noise({ filter: 'lowpass', fhz: C.bedHz, dur: C.bedDur, gain: C.bedGain });
   bell({ hz: C.pipHz, ratio: C.pipRatio, index: C.pipIndex, dur: C.pipDur, gain: C.pipGain, delay: C.pipDelay });
@@ -1313,15 +1548,20 @@ function sJob() {
 
 function sBuy() {
   const C = SFX.buy;
+  if (!budget(PRI_HIGH, C.bellDur, C.pips.length + 2)) return;
   for (let i = 0; i < C.pips.length; i++) {
-    tone({ type: 'square', hz: C.pips[i], dur: C.pipDur, gain: C.pipGain, delay: i * C.pipGap, filter: 'lowpass', fhz: 2600 });
+    tone({
+      type: 'square', hz: C.pips[i], dur: C.pipDur, gain: C.pipGain,
+      delay: i * C.pipGap, filter: 'lowpass', fhz: C.pipLowpassHz
+    });
   }
   bell({ hz: C.bellHz, ratio: C.bellRatio, index: C.bellIndex, dur: C.bellDur, gain: C.bellGain, delay: C.bellDelay });
 }
 
 function sView() {
   const C = SFX.view;
-  if (!gate('view', 0.12)) return;
+  if (!gate('view', C.cooldown)) return;
+  if (!budget(PRI_LOW, C.dur, 2)) return;
   tone({ type: 'sine', hz: C.hz, to: C.drop, dur: C.dur, gain: C.gain });
   noise({ filter: 'lowpass', fhz: C.bedHz, dur: C.bedDur, gain: C.bedGain });
 }
@@ -1333,15 +1573,27 @@ function sView() {
 let muteBtn = null;
 
 /**
- * Apply the current `S.muted` to the graph and the button.
- * @param {boolean} [persist] write the preference to the logbook
+ * Make the button and the graph agree with `S.muted`.
+ *
+ * This function MUST NOT create an AudioContext. It is called from initAudio()
+ * on the synchronous boot path, before the logbook has been read, and it used
+ * to reach `ensure()` down the unmute branch. That built the whole graph and
+ * started five oscillators at page load, with the master gain evaluated while
+ * `S.muted` was still the default false. On a browser that permits autoplay
+ * (an installed PWA, or any site with enough media engagement) a child who had
+ * chosen SOUND OFF got a quarter of a second of engine on every launch, and
+ * everyone else got "The AudioContext was not allowed to start" in the console.
+ *
+ * Starting audio is the gesture listeners' job and nobody else's.
  */
-function applyMute(persist) {
+function applyMute() {
   if (muteBtn) {
     muteBtn.setAttribute('aria-pressed', S.muted ? 'true' : 'false');
-    muteBtn.setAttribute('aria-label', S.muted ? 'Sound is off. Turn it on.' : 'Sound is on. Turn it off.');
     muteBtn.title = S.muted ? 'Sound off. Press M to turn it on.' : 'Sound on. Press M to turn it off.';
     muteBtn.classList.toggle('off', S.muted);
+    // The visible words are the accessible name, so no aria-label: an
+    // aria-label would override them and voice control could no longer
+    // activate the button by the name a user can actually read on it.
     const label = muteBtn.querySelector('.ch-mute-label');
     if (label) label.textContent = S.muted ? 'SOUND OFF' : 'SOUND ON';
     const cross = muteBtn.querySelector('.ch-mute-cross');
@@ -1369,19 +1621,39 @@ function applyMute(persist) {
         try { const pr = ctx.suspend(); if (pr && pr.catch) pr.catch(NOOP); } catch (e) { /* fine */ }
       }
     }, AUDIO.muteFade * 1000 + 60);
-  } else {
-    // Unmuting is itself a gesture, so this is the moment audio may start.
-    onGesture();
   }
-
-  if (persist) saveGame();
 }
 
-/** Flip the sound on or off. @returns {boolean} the new muted value */
+/**
+ * Flip the sound on or off.
+ *
+ * Unlike applyMute this MAY start audio, because a toggle is by definition a
+ * user gesture: the player either clicked the button or pressed M.
+ * @returns {boolean} the new muted value
+ */
 export function toggleMute() {
   S.muted = !S.muted;
-  applyMute(true);
+  applyMute();
+  if (!S.muted) onGesture();
+  flashButton();
+  saveGame();
   return S.muted;
+}
+
+/**
+ * Draw the eye to the button for a moment.
+ *
+ * M is one key press away from a child mashing the keyboard on the title
+ * screen, and the preference persists to the logbook, so a silent mute is a
+ * plausible permanent "the game has no sound and I do not know why". The
+ * button cannot shout, but it can move.
+ */
+function flashButton() {
+  if (!muteBtn) return;
+  muteBtn.classList.remove('flash');
+  // Reading a layout property restarts the animation rather than doing nothing.
+  void muteBtn.offsetWidth;
+  muteBtn.classList.add('flash');
 }
 
 /**
@@ -1395,29 +1667,40 @@ export function toggleMute() {
 function buildMuteButton() {
   if (typeof document === 'undefined' || muteBtn) return;
 
+  const M = AUDIO.mute;
   const style = document.createElement('style');
   style.id = 'ch-audio-style';
   style.textContent = [
     '#ch-mute{',
-    // Above every screen, and clear of a notch in landscape.
-    'position:fixed;z-index:9999;',
-    'top:calc(10px + env(safe-area-inset-top,0px));',
-    'left:calc(12px + env(safe-area-inset-left,0px));',
+    // Top right, because style.css says in writing that the corner is shared
+    // with "any button the ship bolts on later, such as mute". #viewbtn is
+    // already parked there and belongs to someone else, so this stacks
+    // directly under it and the two read as one right hand button column.
+    'position:fixed;',
+    'z-index:' + M.zIndex + ';',
+    'top:calc(' + M.topPx + 'px + env(safe-area-inset-top,0px));',
+    'right:calc(' + M.rightPx + 'px + env(safe-area-inset-right,0px));',
     'display:flex;align-items:center;gap:7px;',
-    // Tall enough for a child's finger, per the rest of the deck's controls.
-    'min-height:40px;padding:8px 11px;cursor:pointer;',
+    // Matches the touch target the rest of the HUD uses.
+    'min-height:44px;padding:8px 12px;cursor:pointer;',
+    // The repo's own tokens, not copies of their values.
     'font-family:"Share Tech Mono",ui-monospace,"Courier New",monospace;',
     'font-size:11px;letter-spacing:.12em;line-height:1;',
-    'color:#e9e2d2;background:linear-gradient(180deg,#39434a,#232a2e);',
+    'color:var(--ink);background:linear-gradient(180deg,#39434a,#232a2e);',
     'border:2px solid #0b0d0e;border-radius:3px;',
     'box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 3px 0 #0e1113;',
     '}',
     '#ch-mute:hover{background:linear-gradient(180deg,#44505a,#2a3237)}',
     '#ch-mute:active{transform:translateY(2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 1px 0 #0e1113}',
-    '#ch-mute:focus-visible{outline:3px solid #7fd1a6;outline-offset:2px}',
-    '#ch-mute.off{color:#8f887a}',
-    '#ch-mute.off svg{opacity:.6}',
-    '#ch-mute svg{display:block;flex:none}'
+    '#ch-mute:focus-visible{outline:3px solid var(--glass);outline-offset:2px}',
+    // Off is not merely dim, it is warning coloured. A child who muted the
+    // game by mashing M on the title screen has to be able to spot the reason.
+    '#ch-mute.off{color:var(--hot);border-color:var(--hot)}',
+    '#ch-mute svg{display:block;flex:none}',
+    '#ch-mute.flash{animation:chmuteflash ' + M.flashMs + 'ms ease-out 2}',
+    '@keyframes chmuteflash{',
+    '50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 3px 0 #0e1113,0 0 0 4px var(--glass)}',
+    '}'
   ].join('');
   document.head.appendChild(style);
 
@@ -1468,7 +1751,7 @@ export function initAudio() {
 
   try {
     buildMuteButton();
-    applyMute(false);
+    applyMute();
     wireGestures();
     wireBus();
   } catch (e) {
@@ -1480,7 +1763,11 @@ export function initAudio() {
 
 function wireGestures() {
   const opts = { capture: true, passive: true };
-  window.addEventListener('pointerdown', e => { ptrDown = true; onGesture(); }, opts);
+  window.addEventListener('pointerdown', () => {
+    ptrDown = true;
+    ptrLastX = ptrLastY = null;
+    onGesture();
+  }, opts);
   window.addEventListener('touchstart', onGesture, opts);
 
   window.addEventListener('keydown', e => {
@@ -1503,8 +1790,14 @@ function wireGestures() {
     ptrDown = false;
   });
 
-  window.addEventListener('pointerup', () => { ptrDown = false; }, { passive: true });
-  window.addEventListener('pointercancel', () => { ptrDown = false; }, { passive: true });
+  // Forget where the pointer was whenever contact is made or broken. Without
+  // this, lifting a finger at one edge and putting it down at the other counts
+  // the whole screen as steering travel in a single tick, which is over ten
+  // times full deflection and an audible engine surge every time a child
+  // repositions their thumb.
+  const liftPointer = () => { ptrDown = false; ptrLastX = ptrLastY = null; };
+  window.addEventListener('pointerup', liftPointer, { passive: true });
+  window.addEventListener('pointercancel', liftPointer, { passive: true });
 
   window.addEventListener('pointermove', e => {
     const x = e.clientX / Math.max(1, window.innerWidth) * 2 - 1;
@@ -1547,13 +1840,16 @@ function wireBus() {
 
   // The logbook is read after this module boots, so the saved mute preference
   // arrives late. `boot` fires once the state is settled, which is the moment
-  // to make the button agree with it.
-  on('boot', () => applyMute(false));
+  // to make the button agree with it. There is no context yet at this point
+  // and this must not create one.
+  on('boot', () => applyMute());
 
   on('leg:start', () => {
     hullWarned = false;
     spawnStreak = 0;
     engineFault = false;
+    warned = false;
+    gunRun = 0;
     stopLatch();
     sLegStart();
   });
@@ -1576,12 +1872,18 @@ function wireBus() {
   on('dock:moor', () => sDockBell());
 
   /* Waves */
-  on('wave:warn', () => sKlaxon());
+  // The klaxon belongs to the warning. Whether a warning happened is a fact,
+  // not a stopwatch reading: the old code compared the time since the last
+  // klaxon against a constant here that had to stay above LEG.waveWarnAt in a
+  // completely unrelated part of data.js. Nudge the warning later and every
+  // wave got two klaxons three seconds apart.
+  on('wave:warn', () => { warned = true; sKlaxon(); });
 
   on('wave:start', () => {
-    // A warning is optional. If none came, this is where the klaxon belongs.
-    if (since('klaxon') > SFX.klaxon.warnWindow) sKlaxon();
-    else sWaveStart();
+    const hadWarning = warned;
+    warned = false;
+    if (hadWarning) sWaveStart();
+    else sKlaxon();
   });
 
   on('wave:clear', p => sWaveClear(!!(p && p.last)));
@@ -1604,11 +1906,11 @@ function wireBus() {
   on('foe:spawn', p => sFoeSpawn(p && p.kind));
   on('foe:hit', p => sFoeHit(p));
   on('foe:die', p => sFoeDie(p && p.kind, p && p.pos));
-  on('foe:escape', () => sFoeEscape());
+  on('foe:escape', p => sFoeEscape(p && p.kind));
   on('bolt:fire', p => sBolt(p && p.kind, p && p.pos));
 
   on('grabber:latch', p => sLatch(p && p.pos));
-  on('grabber:steal', p => sSteal(p && p.pos));
+  on('grabber:steal', p => sSteal(p && p.kind, p && p.pos));
   on('grabber:shakeoff', p => sShakeoff(p && p.pos));
 
   /* Economy and deck */

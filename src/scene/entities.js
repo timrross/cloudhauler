@@ -5,13 +5,15 @@
  * All of them live in the `world` group and are tracked in the arrays exported
  * here. `clearWorld()` empties every list, which is how a leg is torn down.
  *
- * Geometry and materials are shared wherever the look allows. Draw calls and
- * allocations are the budget on a mid range phone, and a leg spawns hundreds
- * of these, so nothing here builds geometry per spawn.
+ * Geometry and materials are shared wherever the look allows, and the three
+ * things a leg spawns in bulk, slugs, bolts and particle bursts, are pooled
+ * and recycled. Draw calls and allocations are the budget on a mid range
+ * phone, so after the first few seconds of a leg nothing in this file
+ * allocates at all.
  */
 
 import * as THREE from 'three';
-import { ORE, ORE_KEYS, ROCKS, FOES, FX } from '../data.js';
+import { ORE, ORE_KEYS, ROCKS, FOES, FX, SHIP } from '../data.js';
 import { world, matte } from './setup.js';
 
 /** @type {THREE.Mesh[]} */ export const rocks = [];
@@ -74,11 +76,7 @@ function jaggedGeo(spike, body) {
 }
 
 // Three silhouettes so a field of chunks does not read as one repeated prop.
-const rockGeos = [
-  jaggedGeo(1.55, 0.78),
-  jaggedGeo(1.30, 0.86),
-  jaggedGeo(1.75, 0.70)
-];
+const rockGeos = ROCKS.jagged.map(j => jaggedGeo(j[0], j[1]));
 
 /** Normal chunk, one per ore type. */
 const rockMats = {};
@@ -104,7 +102,8 @@ ORE_KEYS.forEach(k => {
  * @param {number} t elapsed seconds
  */
 export function pulseRockDanger(t) {
-  const g = 0.55 + 0.75 * (0.5 + 0.5 * Math.sin(t * ROCKS.warnPulseRate));
+  const g = ROCKS.warnGlowMin +
+    ROCKS.warnGlowRange * (0.5 + 0.5 * Math.sin(t * ROCKS.warnPulseRate));
   for (let i = 0; i < ORE_KEYS.length; i++) {
     rockDangerMats[ORE_KEYS[i]].emissiveIntensity = g;
   }
@@ -210,11 +209,20 @@ export function spawnRock(x, y, z) {
   }
 
   m.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+
+  // Both radii scale with the chunk, because a chunk is drawn anywhere from
+  // 0.9 to 1.8 across and one flat number cannot be honest about both ends.
+  // hitR is what actually collides, warnR is the disc that lights it up, and
+  // warnR is deliberately only a little larger so the glow rarely lies.
+  const hitR = SHIP.hitRadius + r;
+
   m.userData = {
     kind: 'rock',
     ore: key,
     hp: 1,
     r: r + 0.5,
+    hitR,
+    warnR: hitR * ROCKS.warnScale,
     yield: ROCKS.yieldMin + ((Math.random() * (ROCKS.yieldMax - ROCKS.yieldMin + 1)) | 0),
     spin: new THREE.Vector3(Math.random() * 0.9, Math.random() * 0.9, Math.random() * 0.9),
     /** is this chunk currently lit as a hazard, so the material only swaps on change */
@@ -256,12 +264,22 @@ export function spawnFoe(type) {
   else buildStinger(g);
 
   if (type === 'hauler') {
-    // A hauler arrives dead ahead. It is the thing the whole run has been
-    // building to, so it is not allowed to turn up off in a corner.
+    // A hauler arrives dead ahead and close, so it emerges from the fog
+    // rather than crossing four seconds of opaque cloud unseen.
     g.position.set(
-      (Math.random() - 0.5) * 6,
-      (Math.random() - 0.5) * 4,
-      FOES.spawnZ - FOES.spawnZJitter
+      (Math.random() - 0.5) * FOES.hauler.spreadX,
+      (Math.random() - 0.5) * FOES.hauler.spreadY,
+      FOES.hauler.spawnZ
+    );
+  } else if (type === 'grabber') {
+    // Grabbers enter from the flank, out past the edge of the steering box.
+    // Down the middle they fly straight into the player's own line of fire,
+    // which is why not one of them used to survive the approach.
+    const side = Math.random() < 0.5 ? -1 : 1;
+    g.position.set(
+      side * (FOES.spreadX / 2 - Math.random() * FOES.grabber.entryInsetX),
+      (Math.random() - 0.5) * FOES.spreadY,
+      FOES.spawnZ - Math.random() * FOES.spawnZJitter
     );
   } else {
     g.position.set(
@@ -275,7 +293,8 @@ export function spawnFoe(type) {
     kind: type,
     hp: type === 'hauler' ? FOES.hauler.weakHits : cfg.hp,
     hpMax: type === 'hauler' ? FOES.hauler.weakHits : cfg.hp,
-    r: type === 'hauler' ? FOES.hauler.hitRadius : 1.7,
+    /** its own body radius. Every collision adds SHIP.hitRadius to this. */
+    r: cfg.hitRadius,
     cool: FOES.stinger.firstCoolMin + Math.random() * (FOES.stinger.firstCoolMax - FOES.stinger.firstCoolMin),
     phase: Math.random() * 6.28,
     fleeing: false,
@@ -386,10 +405,37 @@ export function setGrabberLatched(g, on) {
 
 /* ============================================================
    PROJECTILES
+
+   Slugs and bolts are pooled. A leg fires several hundred of each, and a
+   Mesh plus two Vector3s per shot is exactly the kind of steady drip that
+   hands a phone a garbage collection pause mid wave.
    ============================================================ */
 
-/** Scratch, so firing does not allocate. */
-const _slugAim = new THREE.Vector3();
+const FORWARD = new THREE.Vector3(0, 0, -1);
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** @type {THREE.Mesh[]} */ const slugPool = [];
+/** @type {THREE.Mesh[]} */ const boltPool = [];
+
+/**
+ * Take a projectile off the free list, or build the one that seeds it.
+ * @param {THREE.Mesh[]} pool
+ * @param {THREE.BufferGeometry} geo
+ * @param {THREE.Material} mat
+ * @returns {THREE.Mesh}
+ */
+function takeProjectile(pool, geo, mat) {
+  const m = pool.pop();
+  if (m) return m;
+  const fresh = new THREE.Mesh(geo, mat);
+  fresh.userData = {
+    r: 0.7,
+    dir: new THREE.Vector3(),
+    prev: new THREE.Vector3(),
+    travelled: 0
+  };
+  return fresh;
+}
 
 /**
  * Player harvest slug.
@@ -403,22 +449,21 @@ const _slugAim = new THREE.Vector3();
  * @param {THREE.Vector3} [dir] unit direction, defaults to straight ahead
  */
 export function spawnSlug(x, y, z, dir) {
-  const m = new THREE.Mesh(slugGeo, slugMat);
-  m.position.set(x, y, z);
+  const m = takeProjectile(slugPool, slugGeo, slugMat);
+  const u = m.userData;
 
-  const d = _slugAim.copy(dir || FORWARD).normalize().clone();
-  m.userData = { r: 0.7, dir: d, travelled: 0, prev: new THREE.Vector3(x, y, z) };
+  m.position.set(x, y, z);
+  u.prev.set(x, y, z);
+  u.dir.copy(dir || FORWARD).normalize();
+  u.travelled = 0;
 
   // The barrel geometry runs along y, so point its +y axis down the shot.
-  m.quaternion.setFromUnitVectors(UP, d);
+  m.quaternion.setFromUnitVectors(UP, u.dir);
 
   world.add(m);
   slugs.push(m);
   return m;
 }
-
-const FORWARD = new THREE.Vector3(0, 0, -1);
-const UP = new THREE.Vector3(0, 1, 0);
 
 /**
  * Hostile bolt, aimed at where the ship is right now.
@@ -427,15 +472,18 @@ const UP = new THREE.Vector3(0, 1, 0);
  * @param {number} [spread] units of aim scatter, for a fanned salvo
  */
 export function spawnBolt(from, px, py, spread) {
-  const m = new THREE.Mesh(boltGeo, boltMat);
-  m.position.copy(from.position);
+  const m = takeProjectile(boltPool, boltGeo, boltMat);
+  const u = m.userData;
   const s = spread || 0;
-  const dir = new THREE.Vector3(
+
+  m.position.copy(from.position);
+  u.prev.copy(from.position);
+  u.dir.set(
     px + (Math.random() - 0.5) * s - from.position.x,
     py + (Math.random() - 0.5) * s - from.position.y,
     6 - from.position.z
   ).normalize();
-  m.userData = { dir, prev: m.position.clone() };
+
   world.add(m);
   bolts.push(m);
   return m;
@@ -443,33 +491,55 @@ export function spawnBolt(from, px, py, spread) {
 
 /* ============================================================
    PARTICLES
+
+   Also pooled, and the pool only ever grows to the high water mark of one
+   leg. Each burst reuses a geometry sized for the largest burst in the game
+   and draws only the points it needs.
    ============================================================ */
+
+/** Every burst geometry is built at this capacity, so any burst fits. */
+const PUFF_CAP = Math.max(FX.puffFoeDie, FX.puffRockMine, FOES.hauler.dieBurst);
+
+/** @type {THREE.Points[]} */ const puffPool = [];
 
 /**
  * A burst of points. Cheap and cheerful.
  * @param {THREE.Vector3} pos
  * @param {number} col
  * @param {number} [n]
+ * @returns {THREE.Points}
  */
 export function puff(pos, col, n) {
-  const count = n || 18;
-  const arr = new Float32Array(count * 3);
-  const vel = [];
-  for (let i = 0; i < count; i++) {
-    arr[i * 3] = pos.x; arr[i * 3 + 1] = pos.y; arr[i * 3 + 2] = pos.z;
-    vel.push(new THREE.Vector3(
-      (Math.random() - 0.5) * FX.puffSpeed,
-      (Math.random() - 0.5) * FX.puffSpeed,
-      (Math.random() - 0.5) * FX.puffSpeed
-    ));
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const count = Math.min(n || 18, PUFF_CAP);
 
-  const p = new THREE.Points(geo, new THREE.PointsMaterial({
-    color: col, size: FX.puffSize, transparent: true, opacity: 1, depthWrite: false
-  }));
-  p.userData = { vel, life: FX.puffLife };
+  let p = puffPool.pop();
+  if (!p) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PUFF_CAP * 3), 3));
+    p = new THREE.Points(geo, new THREE.PointsMaterial({
+      size: FX.puffSize, transparent: true, opacity: 1, depthWrite: false
+    }));
+    // Velocities live flat alongside the positions, so a burst costs no
+    // objects at all once the pool has warmed up.
+    p.userData = { vel: new Float32Array(PUFF_CAP * 3), life: 0, count: 0 };
+  }
+
+  const arr = p.geometry.attributes.position.array;
+  const vel = p.userData.vel;
+  for (let i = 0; i < count; i++) {
+    const k = i * 3;
+    arr[k] = pos.x; arr[k + 1] = pos.y; arr[k + 2] = pos.z;
+    vel[k] = (Math.random() - 0.5) * FX.puffSpeed;
+    vel[k + 1] = (Math.random() - 0.5) * FX.puffSpeed;
+    vel[k + 2] = (Math.random() - 0.5) * FX.puffSpeed;
+  }
+  p.geometry.attributes.position.needsUpdate = true;
+  p.geometry.setDrawRange(0, count);
+  p.userData.life = FX.puffLife;
+  p.userData.count = count;
+  p.material.color.setHex(col);
+  p.material.opacity = 1;
+
   world.add(p);
   puffs.push(p);
   return p;
@@ -480,18 +550,21 @@ export function puff(pos, col, n) {
    ============================================================ */
 
 /**
- * Remove one object from the world and dispose anything unique to it.
+ * Take one object out of the world and put it back on its free list.
  *
- * Everything except a particle burst draws on shared geometry and materials,
- * so there is nothing else here to free.
+ * Nothing here is ever disposed during play. Every geometry and material is
+ * either shared or pooled, so the only cost of a leg is the first few of each
+ * kind of object.
  * @param {THREE.Object3D} o
  */
 export function despawn(o) {
+  // Guard against a double despawn putting the same object on a free list
+  // twice, which would hand it out to two live projectiles at once.
+  if (!o.parent) return;
   world.remove(o);
-  if (o.isPoints) {
-    o.geometry.dispose();
-    o.material.dispose();
-  }
+  if (o.isPoints) puffPool.push(o);
+  else if (o.geometry === slugGeo) slugPool.push(o);
+  else if (o.geometry === boltGeo) boltPool.push(o);
 }
 
 /** Empty every list. Used when a leg begins or ends. */

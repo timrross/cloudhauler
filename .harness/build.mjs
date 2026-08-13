@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve('/Users/tim/Documents/Workspace/cloudhauler');
 const STUB = path.join(ROOT, '.harness/stubs.js');
-const STUBBED = ['setup.js', 'ship.js', 'camera.js', 'cockpit.js', 'save.js', 'economy.js', 'sky.js', 'station.js'];
+const STUBBED = ['setup.js', 'ship.js', 'camera.js', 'cockpit.js', 'save.js', 'sky.js', 'station.js'];
 
 await esbuild.build({
   entryPoints: [path.join(ROOT, '.harness/sim.js')],

@@ -6,25 +6,35 @@
  *     it is needed, and never a wall of text.
  *  2. Nothing blocks play. The card is an overlay with no pointer capture,
  *     the game keeps running underneath it.
- *  3. A lesson clears when the player actually does the thing, driven by bus
- *     events, and pays out a short well done line.
+ *  3. A lesson clears when the player actually does the thing, and only then
+ *     does it pay out a well done line. An instruction that times out leaves
+ *     quietly and comes back later, it never congratulates anyone.
  *  4. It is skippable, it never replays once the loop has been taught, and an
  *     adult can put it back with one button on the deck.
  *
  * Lessons are data, see LESSONS below. Other modules can add their own with
  * `addLesson()` or by emitting `tutorial:add` on the bus, which is how the
- * cockpit stations will teach themselves without this file knowing they exist.
+ * cockpit stations could teach themselves without this file knowing they exist.
+ *
+ * Timing discipline, because this is a state machine and not a race:
+ *  - exactly one lesson timer exists, `hold()` is the only thing that sets it
+ *    and it always clears the previous one first.
+ *  - every timer callback re-checks that the lesson it was started for is
+ *    still the current one, so a stray timer can never act on its successor.
+ *  - every lesson has a hard expiry, so nothing queued behind an instruction
+ *    the player cannot do can ever starve.
  *
  * Everything here subscribes defensively. Payload fields are read through
  * guards, because gameplay events are still growing and a missing field must
  * never take the game down.
  */
 
-import { TUTORIAL, GOOD_NAME, RECIPES, FLIGHT_WORK } from '../data.js';
+import { TUTORIAL, CAMERA, GOOD_NAME, FLIGHT_WORK } from '../data.js';
 import { S, missionReady } from '../state.js';
 import { on, emit } from '../bus.js';
 import { saveGame } from '../save.js';
-import { canCraft } from '../economy.js';
+import { missionRecipe, canCraft, nextCraftId, canRepairNow } from '../economy.js';
+import { viewBlend } from '../scene/camera.js';
 import { $ } from './screens.js';
 
 /* ============================================================
@@ -33,21 +43,23 @@ import { $ } from './screens.js';
 
 /**
  * @typedef {Object} Lesson
- * @property {string} id                     unique, also the seen key
+ * @property {string} id                        unique, also the seen key
  * @property {'dock'|'flight'|'arrival'} where  which mode it belongs to
  * @property {string|function(Object):string} text     the instruction
  * @property {string|function(Object):string} [touch]  instruction on a touch screen
- * @property {string[]} [keys]               key caps drawn under the text
- * @property {string} [anchor]               element id to ring
- * @property {function():boolean} [gate]     is it worth teaching right now
- * @property {string[]} [doneOn]             bus events that complete it
- * @property {function(Object):boolean} [doneWhen]  extra test on the payload
- * @property {'steer'|'fire'|'look'} [doneOnInput]  completed by the hands, not the bus
- * @property {string[]} [armOn]              bus events that push it in front
- * @property {boolean} [armOnly]             never queued, only armed
- * @property {boolean} [auto]                clears itself after the dwell
- * @property {string|function(Object):string} [reward]  the well done line
- * @property {boolean} [finishes]            completing it ends the whole tutorial
+ * @property {string[]} [keys]                  key caps drawn under the text
+ * @property {string} [anchor]                  element id to ring
+ * @property {function():boolean} [gate]        is it worth teaching right now
+ * @property {string[]} [doneOn]                bus events that complete it
+ * @property {function(Object):boolean} [doneWhen]   extra test on the payload
+ * @property {'steer'|'fire'|'look'} [doneOnInput]   completed by the hands
+ * @property {string[]} [armOn]                 bus events that push it in front
+ * @property {function(Object):boolean} [armWhen]    extra test before arming
+ * @property {boolean} [armOnly]                never queued, only armed
+ * @property {boolean} [urgent]                 may cut a well done beat short
+ * @property {boolean} [advisory]               nothing to do, it just dwells
+ * @property {string|function(Object):string} [reward]  paid out only when earned
+ * @property {boolean} [finishes]               completing it ends the tutorial
  */
 
 /** @type {Lesson[]} */
@@ -69,10 +81,10 @@ const LESSONS = [
     anchor: 'card_craft',
     gate: () => !!S.mission && !missionReady() && missionCraftable(),
     doneOn: ['ui:craft'],
-    // A contract can want three of them, so keep asking until the hold is
-    // right or the ore runs out.
-    doneWhen: () => missionReady() || !missionCraftable(),
-    reward: () => missionReady() ? 'Cargo ready. That is the workshop.' : 'Ore in, cargo out.'
+    // Only the contract's own good counts, and a contract can want three of
+    // them, so keep asking until the hold is right or the ore runs out.
+    doneWhen: p => isMissionCraft(p) && (missionReady() || !missionCraftable()),
+    reward: () => missionReady() ? 'Cargo ready for the run.' : 'Ore in, cargo out.'
   },
   {
     id: 'needore',
@@ -81,7 +93,7 @@ const LESSONS = [
     anchor: 'd_castoff',
     gate: () => !!S.mission && !missionReady() && !missionCraftable(),
     doneOn: ['mode'],
-    doneWhen: p => p && p.to === 'flight'
+    doneWhen: p => !!p && p.to === 'flight'
   },
   {
     id: 'castoff',
@@ -90,7 +102,7 @@ const LESSONS = [
     anchor: 'd_castoff',
     gate: () => !!S.mission && missionReady(),
     doneOn: ['mode'],
-    doneWhen: p => p && p.to === 'flight'
+    doneWhen: p => !!p && p.to === 'flight'
   },
 
   /* ---------- the teaching leg ---------- */
@@ -109,28 +121,25 @@ const LESSONS = [
     text: 'Hold space and shoot a rock. Rocks give you ore.',
     touch: 'Line up a rock. Your gun fires by itself.',
     keys: ['SPACE'],
-    doneOn: ['rock:mine'],
-    reward: 'Ore in the hold.'
-  },
-  {
-    id: 'ram',
-    where: 'flight',
-    text: 'Never fly into a rock. Shoot it, then slide past.',
-    armOn: ['rock:crash'],
-    anchor: 'hullgauge',
-    auto: true
+    // A full hold still means they shot one, and it is the only other event a
+    // hit rock can produce, so it must not be able to strand the lesson.
+    doneOn: ['rock:mine', 'hold:full'],
+    // The one warning that has to land, delivered the moment it makes sense.
+    reward: ctx => ctx.event === 'hold:full'
+      ? 'Hold is full. Rocks still dent you, so do not ram them.'
+      : 'Ore in the hold. Never ram a rock, it dents the hull.'
   },
   {
     id: 'hull',
     where: 'flight',
-    text: 'Hull dial, bottom left. At zero you turn back and drop half the ore.',
+    text: 'Hull dial, bottom left. Keep it out of the red.',
     anchor: 'hullgauge',
-    auto: true
+    advisory: true
   },
   {
     id: 'look',
     where: 'flight',
-    text: 'Move the mouse to look around the cockpit. The gun fires where you look.',
+    text: 'Move the mouse to look around. The gun fires where you look.',
     gate: () => S.view === 'cockpit' && !isTouch(),
     doneOnInput: 'look',
     reward: 'Eyes everywhere.'
@@ -145,35 +154,50 @@ const LESSONS = [
     doneOn: ['view:toggle'],
     reward: 'Press it again any time.'
   },
+
+  /* ---------- barge ins, armed by the world ---------- */
+  {
+    id: 'ram',
+    where: 'flight',
+    armOnly: true,
+    urgent: true,
+    armOn: ['rock:crash'],
+    text: 'Rocks bite. Shoot them, do not fly into them.',
+    anchor: 'hullgauge',
+    advisory: true
+  },
   {
     id: 'wave',
     where: 'flight',
-    armOn: ['wave:warn', 'wave:start'],
     armOnly: true,
+    urgent: true,
+    armOn: ['wave:warn', 'wave:start'],
     text: 'Drifters. Shoot them before they reach you.',
     doneOn: ['foe:die', 'wave:clear'],
-    reward: 'Down it goes.'
+    // Nothing shot down is nothing to cheer about, so the wave clearing on its
+    // own retires the lesson in silence.
+    reward: ctx => ctx.event === 'foe:die' ? 'Down it goes.' : ''
   },
   {
     id: 'grab',
     where: 'flight',
-    armOn: ['grabber:latch', 'grabber:steal'],
     armOnly: true,
+    urgent: true,
+    armOn: ['grabber:latch', 'grabber:steal'],
     text: ctx => ctx.event === 'grabber:latch'
       ? 'It has hold of your cargo. Shoot it off.'
       : 'Purple drifters rob the hold. Shoot those first.',
     doneOn: ['grabber:shakeoff', 'grabber:steal', 'foe:die', 'wave:clear'],
-    auto: true,
-    reward: ctx => ctx.event === 'grabber:shakeoff' ? 'Saved it.' : 'Shoot the next one early.'
+    reward: ctx => ctx.event === 'grabber:shakeoff' ? 'Saved it.' : ''
   },
   {
     id: 'runin',
     where: 'flight',
-    armOn: ['wave:clear'],
     armOnly: true,
+    armOn: ['wave:clear'],
     armWhen: p => !!(p && p.last),
     text: 'Skies clear. Run it in to the dock.',
-    auto: true
+    advisory: true
   },
 
   /* ---------- the cabin, once there is a reason to turn round ---------- */
@@ -181,15 +205,15 @@ const LESSONS = [
     id: 'bench',
     where: 'flight',
     armOnly: true,
-    // The moment the hold can actually build the contract, and not before.
+    // The moment pressing E would actually build something, and not before.
     armOn: ['rock:mine'],
-    armWhen: () => missionCraftable(),
-    gate: () => S.view === 'cockpit',
-    text: 'Look left to the workbench. Press E to build the cargo up here.',
-    touch: 'Tap BUILD to make the cargo up here.',
+    armWhen: () => benchUseful(),
+    gate: () => S.view === 'cockpit' && benchUseful(),
+    text: 'Look left to the workbench. Press E to build a crate in the air.',
+    touch: 'Tap BUILD to make a crate without landing.',
     keys: ['E'],
     doneOn: ['ui:craft'],
-    auto: true,
+    doneWhen: p => !p || p.where !== 'deck',
     reward: 'Built in the air. No need to wait for the deck.'
   },
   {
@@ -197,13 +221,12 @@ const LESSONS = [
     where: 'flight',
     armOnly: true,
     armOn: ['ship:damage'],
-    armWhen: p => hurtEnough(p) && hasPatchOre(),
-    gate: () => S.view === 'cockpit',
-    text: 'Look right to the repair bay. Press E to beat ferrite into the hull.',
-    touch: 'Tap PATCH to beat ferrite into the hull.',
+    armWhen: p => hurtEnough(p) && patchAvailable(),
+    gate: () => S.view === 'cockpit' && patchAvailable(),
+    text: 'Look right to the repair bay. Press E to patch the hull with ferrite.',
+    touch: 'Tap PATCH to trade ferrite for hull.',
     keys: ['E'],
     doneOn: ['ship:patch'],
-    auto: true,
     reward: 'Patched. Ore well spent.'
   },
 
@@ -211,12 +234,14 @@ const LESSONS = [
   {
     id: 'paid',
     where: 'arrival',
-    text: 'Paid. Spend it on the ship, take another job, and go again.',
+    text: 'Signed for and paid. That is the whole job.',
     gate: () => delivered,
-    auto: true,
+    advisory: true,
     finishes: true
   }
 ];
+
+/* ---------- lesson helpers ---------- */
 
 /**
  * The workshop instruction, counted down to what is actually still missing.
@@ -231,66 +256,93 @@ function craftLine() {
     : 'Make a ' + name + ' in the workshop.';
 }
 
+/** Was that craft the one the contract asked for. */
+function isMissionCraft(p) {
+  return !!S.mission && !!p && p.id === S.mission.good;
+}
+
 /** Can the accepted contract's good be crafted with the ore aboard. */
 function missionCraftable() {
-  if (!S.mission) return false;
-  if (missionReady()) return false;
-  const r = RECIPES.find(x => x.id === S.mission.good);
-  return !!r && canCraft(r);
+  if (!S.mission || missionReady()) return false;
+  const r = safe(missionRecipe, null);
+  return !!r && !!safe(() => canCraft(r), false);
+}
+
+/**
+ * Would pressing E at the workbench build anything at all. The station picks
+ * the recipe itself, so this asks the station rather than second guessing it.
+ */
+function benchUseful() {
+  return !!safe(nextCraftId, null);
+}
+
+/** Is a patch legal right now, ore, cooldown, plates left and all. */
+function patchAvailable() {
+  if (!FLIGHT_WORK || !FLIGHT_WORK.patch) return false;
+  return !!safe(canRepairNow, false);
 }
 
 /** Is the ship hurt enough to be worth spending ore on. */
 function hurtEnough(p) {
-  if (!p) return false;
-  const max = Number(p.hullMax) > 0 ? Number(p.hullMax) : S.hullMax;
-  const hull = Number.isFinite(Number(p.hull)) ? Number(p.hull) : S.hull;
+  const max = p && Number(p.hullMax) > 0 ? Number(p.hullMax) : S.hullMax;
+  const hull = p && Number.isFinite(Number(p.hull)) ? Number(p.hull) : S.hull;
   if (!(max > 0)) return false;
   return hull / max <= TUTORIAL.repairHintAt;
 }
 
-/** Is there ore aboard to beat into a patch. */
-function hasPatchOre() {
-  const patch = FLIGHT_WORK && FLIGHT_WORK.patch;
-  if (!patch) return false;
-  return (S.ore[patch.ore] || 0) >= patch.cost;
+/** Call something that belongs to another module without ever throwing. */
+function safe(fn, fallback) {
+  try {
+    const v = fn();
+    return v === undefined ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
 }
 
 /* ============================================================
    ENGINE
    ============================================================ */
 
-/** Lessons already taught this run through. Cleared on reset. */
+/** Lessons finished with, this run through. Cleared on reset. */
 const seen = new Set();
+/** How many times an instruction has timed out unanswered. @type {Map<string,number>} */
+const tries = new Map();
+/** Arming context waiting for a lesson that had to be queued. @type {Map<string,Object>} */
+const pending = new Map();
 
-/** Has a contract actually been paid out yet this session. */
+/** Has a contract actually been paid out since the training started. */
 let delivered = false;
 
 /** @type {Lesson[]} */
 let queue = [];
 /** @type {Lesson|null} */
 let current = null;
-/** Payload and event name that armed the current lesson. */
-let currentCtx = EMPTY_CTX();
+/** Event name and payload that put the current lesson on screen. */
+let currentCtx = emptyCtx();
 /** 'idle' while nothing is up, 'showing' during an instruction, 'reward' after. */
 let phase = 'idle';
-/** When the current instruction went up, so an interruption can judge it. */
-let shownAt = 0;
 
+/** The one and only lesson timer. Set by hold(), cleared by hold() and stop(). */
 let stepTimer = null;
-let ringTimer = null;
-let ringAnchor = null;
+
 let mode = 'title';
 let wired = false;
+/** Live only while there is something to teach, torn down when there is not. */
+let teachWired = false;
+/** Unsubscribes that live for the page: the mode event and the deck button. */
+const permanentOff = [];
+/** Unsubscribes dropped the moment there is nothing left to teach. */
+let teachOff = [];
+let teachAbort = null;
 
-/** How far the mouse has travelled since the look lesson appeared, in screens. */
-let lookTravel = 0;
-let lastPointer = { x: 0, y: 0, has: false };
-let pointerIsTouch = false;
-let pointerHeld = false;
-
-function EMPTY_CTX() { return { event: '', payload: {} }; }
+/** A reset or ?tutorial overrides the "already flown this much" guard. */
+let forcedSession = false;
+let urlChecked = false;
 
 const MS = 1000;
+
+function emptyCtx() { return { event: '', payload: {} }; }
 
 /* ---------- public ---------- */
 
@@ -299,12 +351,60 @@ export const Tutorial = {
   reset,
   skip,
   addLesson,
+  isActive,
   /** @returns {boolean} is the tutorial currently teaching */
   get active() { return teaching(); }
 };
 
 /**
- * Wire the tutorial. Safe to call once, at boot, before the first mode change.
+ * Is the training still running. Other presentation code leans on this: the
+ * flat HUD gauges stay up while it is true, because a lesson points at one.
+ * @returns {boolean}
+ */
+export function isActive() { return teaching(); }
+
+export default Tutorial;
+
+/* ---------- the flat gauges ---------- */
+
+/**
+ * Show or stow the flat HUD gauges.
+ *
+ * In the cockpit the brass console IS the instrument. A second flat copy of it
+ * in the corner tells the player the real one is decoration, so it goes away.
+ * In chase view there is no console to read, so it stays. It also stays while
+ * the training is running, because a lesson rings the hull dial.
+ */
+function syncGauges() {
+  const el = document.querySelector('.gauges');
+  if (!el) return;
+  const keep = viewBlend() < 0.85 || isActive();
+  el.classList.toggle('stowed', !keep);
+}
+
+/** Pending settle check, so a rapid double toggle does not stack timers. */
+let gaugeTimer = null;
+
+/**
+ * Re-check once the camera has finished moving.
+ *
+ * `view:toggle` fires at the START of the blend, when viewBlend() still reads
+ * the view we are leaving, so a single sync here would always be one toggle
+ * behind. Sync now for the case that needs no blend, then again after the
+ * camera has settled.
+ */
+function scheduleGaugeSync() {
+  syncGauges();
+  clearTimeout(gaugeTimer);
+  gaugeTimer = setTimeout(syncGauges, CAMERA.switchBlend * 1000 + 60);
+}
+
+/**
+ * Wire the tutorial. Called once at boot, before the first mode change.
+ *
+ * Only two light listeners live for the life of the page: the mode event and
+ * the deck button. Everything else is wired when there is something to teach
+ * and torn down again when there is not.
  */
 export function init() {
   if (wired) return;
@@ -312,25 +412,38 @@ export function init() {
 
   cacheDom();
   wireControls();
-  wireInput();
-  wireBus();
-  initTitleTrainer();
+  wireTitleTrainer();
+  syncTouchClass();
+
+  permanentOff.push(on('mode', onMode));
+  permanentOff.push(on('tutorial:add', p => { if (p && p.lesson) addLesson(p.lesson); }));
+  // The flat gauge rule outlives the training, so it is wired for the page.
+  permanentOff.push(on('view:toggle', scheduleGaugeSync));
+  permanentOff.push(on('leg:start', scheduleGaugeSync));
+  syncGauges();
 }
 
 /**
- * Put the training back. Used by the deck button and by the console.
+ * Put the training back. Used by the deck button, the console and ?tutorial.
+ *
+ * Clears the "already flown this much" guard for the session, otherwise the
+ * one player who asks for this, an adult testing repeatedly, is the one player
+ * it would refuse.
  */
 export function reset() {
+  forcedSession = true;
   S.tutorialDone = false;
+  delivered = false;
   seen.clear();
+  tries.clear();
+  pending.clear();
   saveGame();
+  wireTeaching();
   start(mode);
   emit('toast', { msg: 'TRAINING BACK ON', tone: 'good' });
 }
 
-/**
- * Turn the training off for good. The player pressed skip.
- */
+/** Turn the training off for good. The player pressed skip. */
 export function skip() {
   finish();
   emit('toast', { msg: 'TRAINING OFF' });
@@ -338,8 +451,8 @@ export function skip() {
 
 /**
  * Add a lesson from another module. Later lessons run after the built in ones
- * for the same mode, so a cockpit station can teach itself without this file
- * knowing anything about it.
+ * for the same mode, so a station can teach itself without this file knowing
+ * anything about it.
  * @param {Lesson} lesson
  */
 export function addLesson(lesson) {
@@ -347,9 +460,8 @@ export function addLesson(lesson) {
   if (!lesson.id || typeof lesson.id !== 'string') return;
   if (LESSONS.some(l => l.id === lesson.id)) return;
   LESSONS.push(lesson);
-  subscribeLesson(lesson);
-  // If we are already in that mode and idle, let it join the back of the queue.
-  if (teaching() && lesson.where === mode && !lesson.armOnly) {
+  if (teachWired) subscribeLesson(lesson);
+  if (teaching() && lesson.where === mode && !lesson.armOnly && !seen.has(lesson.id)) {
     queue.push(lesson);
     if (phase === 'idle') advance();
   }
@@ -360,8 +472,9 @@ export function addLesson(lesson) {
 /** Is the tutorial allowed to say anything at all right now. */
 function teaching() {
   if (S.tutorialDone === true) return false;
-  // A logbook that is somehow deep into the game does not need lesson one.
-  if (S.runs >= TUTORIAL.maxTeachingLegs) return false;
+  // A logbook already this deep does not need lesson one, unless an adult has
+  // explicitly asked for it back.
+  if (!forcedSession && S.runs >= TUTORIAL.maxTeachingLegs) return false;
   return true;
 }
 
@@ -387,6 +500,7 @@ function wireControls() {
     e.stopPropagation();
     if (teaching()) skip(); else reset();
   });
+  syncReplayLabel();
 }
 
 /** Keep the deck button honest about what pressing it will do. */
@@ -395,44 +509,86 @@ function syncReplayLabel() {
   dom.replay.textContent = teaching() ? 'TURN THE TRAINING OFF' : 'SHOW THE TRAINING AGAIN';
 }
 
-/* ---------- bus ---------- */
+/* ---------- listener lifecycle ---------- */
 
-function wireBus() {
-  on('mode', p => {
-    const to = p && typeof p.to === 'string' ? p.to : null;
-    if (!to) return;
-    applyUrlForce();
-    retireOnMode(p);
-    // The payoff lesson is the last one. Leaving the ledger ends the training
-    // whether or not the player sat and read it.
-    const finishing = !!(current && current.finishes);
-    mode = to;
-    if (finishing) { finish(); return; }
-    start(to);
-  });
+/**
+ * Wire everything the teaching needs: one subscription per event any lesson
+ * cares about, plus the hands and the ring. Idempotent.
+ */
+function wireTeaching() {
+  if (teachWired) return;
+  teachWired = true;
 
-  // Anything can push a lesson in without importing this module.
-  on('tutorial:add', p => { if (p && p.lesson) addLesson(p.lesson); });
+  teachAbort = typeof AbortController === 'function' ? new AbortController() : null;
+  const opts = teachAbort ? { signal: teachAbort.signal } : undefined;
+  const passive = teachAbort ? { signal: teachAbort.signal, passive: true } : { passive: true };
 
-  // The payoff lesson only makes sense once the player has actually been paid.
-  on('deliver', () => { delivered = true; });
-
+  teachOff.push(on('deliver', onDeliver));
   for (let i = 0; i < LESSONS.length; i++) subscribeLesson(LESSONS[i]);
 
-  window.addEventListener('resize', syncRing);
-  // The deck scrolls, so a ring pinned to a card has to keep up.
-  window.addEventListener('scroll', syncRing, true);
+  addWindow('keydown', onKeyDown, opts);
+  addWindow('pointerdown', onPointerDown, passive);
+  addWindow('pointerup', onPointerUp, passive);
+  addWindow('pointercancel', onPointerUp, passive);
+  addWindow('pointermove', onPointerMove, passive);
+  addWindow('resize', syncRing, opts);
 }
 
-/** One subscription per event name a lesson cares about. */
+/**
+ * Drop the lot. Once the loop has been taught this module costs the page
+ * nothing, which matters because the pointermove listener runs on every mouse
+ * move for the life of the tab otherwise.
+ */
+function unwireTeaching() {
+  if (!teachWired) return;
+  teachWired = false;
+  if (teachAbort) { safe(() => teachAbort.abort(), null); }
+  teachAbort = null;
+  for (let i = 0; i < teachOff.length; i++) {
+    if (typeof teachOff[i] === 'function') safe(teachOff[i], null);
+  }
+  teachOff = [];
+  stopRing();
+}
+
+function addWindow(name, fn, opts) {
+  if (typeof window === 'undefined') return;
+  window.addEventListener(name, fn, opts);
+  // Without AbortController, remove by hand on teardown.
+  if (!teachAbort) teachOff.push(() => window.removeEventListener(name, fn, opts));
+}
+
+/** One subscription per event name a lesson cares about, never two. */
 function subscribeLesson(lesson) {
   const names = [];
-  if (Array.isArray(lesson.doneOn)) names.push(...lesson.doneOn);
-  if (Array.isArray(lesson.armOn)) names.push(...lesson.armOn);
+  const add = n => { if (typeof n === 'string' && names.indexOf(n) < 0) names.push(n); };
+  if (Array.isArray(lesson.doneOn)) lesson.doneOn.forEach(add);
+  if (Array.isArray(lesson.armOn)) lesson.armOn.forEach(add);
   for (let i = 0; i < names.length; i++) {
     const name = names[i];
-    on(name, payload => handleEvent(lesson, name, payload || {}));
+    teachOff.push(on(name, payload => handleEvent(lesson, name, payload || {})));
   }
+}
+
+/* ---------- bus ---------- */
+
+function onDeliver() { delivered = true; }
+
+function onMode(p) {
+  const to = p && typeof p.to === 'string' ? p.to : null;
+  if (!to) return;
+
+  applyUrlForce();
+  retireOnMode(p);
+
+  // The payoff lesson is the last one. Leaving the ledger ends the training
+  // whether or not the player sat and read it.
+  const finishing = !!(current && current.finishes);
+  mode = to;
+  if (finishing) { finish(); return; }
+
+  if (teaching()) wireTeaching(); else unwireTeaching();
+  start(to);
 }
 
 /**
@@ -444,13 +600,13 @@ function handleEvent(lesson, name, payload) {
 
   const isDone = Array.isArray(lesson.doneOn) && lesson.doneOn.indexOf(name) >= 0;
   if (isDone && current === lesson && phase === 'showing') {
-    if (lesson.doneWhen && !safeTest(lesson.doneWhen, payload)) {
+    if (lesson.doneWhen && !test(lesson.doneWhen, payload)) {
       // Right idea, not finished. Keep the instruction up but restate it, so
       // "make 2 more" counts down as the player works.
       refreshText();
       return;
     }
-    complete({ event: name, payload });
+    complete({ event: name, payload }, true);
     return;
   }
 
@@ -459,12 +615,12 @@ function handleEvent(lesson, name, payload) {
     // Arming and completing ask different questions, so they get their own
     // tests. "Do you have the ore for this" must not also have to be true
     // after the ore has been spent answering it.
-    if (lesson.armWhen && !safeTest(lesson.armWhen, payload)) return;
+    if (lesson.armWhen && !test(lesson.armWhen, payload)) return;
     arm(lesson, { event: name, payload });
   }
 }
 
-function safeTest(fn, payload) {
+function test(fn, payload) {
   try { return !!fn(payload); } catch (e) { return false; }
 }
 
@@ -476,7 +632,7 @@ function safeTest(fn, payload) {
 function retireOnMode(p) {
   if (!current) return;
   if (!Array.isArray(current.doneOn) || current.doneOn.indexOf('mode') < 0) return;
-  if (current.doneWhen && !safeTest(current.doneWhen, p)) return;
+  if (current.doneWhen && !test(current.doneWhen, p)) return;
   seen.add(current.id);
 }
 
@@ -487,135 +643,183 @@ function retireOnMode(p) {
  * @param {string} to
  */
 function start(to) {
-  clearTimers();
-  current = null;
-  phase = 'idle';
-  hideCard();
-
+  stop();
   syncReplayLabel();
 
   if (!teaching() || to === 'title') { queue = []; return; }
 
-  // A fresh look at the pilot's hands each leg. Mouse travel is per lesson.
-  lookTravel = 0;
-
   queue = LESSONS.filter(l => l.where === to && !l.armOnly && !seen.has(l.id));
   if (dom.root) dom.root.classList.toggle('deck', to !== 'flight');
-  scheduleAdvance(TUTORIAL.gapSec);
+  hold(null, TUTORIAL.gapSec, advance);
 }
 
 /** Pick the next lesson whose gate still passes. */
 function advance() {
-  clearTimers();
-  current = null;
-  currentCtx = EMPTY_CTX();
-  phase = 'idle';
-
-  if (!teaching()) { hideCard(); return; }
+  stop();
+  if (!teaching()) return;
 
   while (queue.length) {
     const next = queue.shift();
     if (seen.has(next.id)) continue;
-    if (next.gate && !safeTest(next.gate, null)) continue;
-    showLesson(next, EMPTY_CTX());
+    if (next.gate && !test(next.gate, null)) continue;
+    const ctx = pending.get(next.id) || emptyCtx();
+    pending.delete(next.id);
+    showLesson(next, ctx);
     return;
   }
   hideCard();
 }
 
-/** Put a lesson on screen right now, ahead of whatever was there. */
+/** Put a lesson on screen now, ahead of whatever was there. */
 function arm(lesson, ctx) {
   if (seen.has(lesson.id)) return;
   if (lesson.where !== mode) return;
   if (current === lesson) return;
-  if (lesson.gate && !safeTest(lesson.gate, null)) return;
+  if (lesson.gate && !test(lesson.gate, null)) return;
 
-  // Never stamp on a well done beat. The armed lesson goes next instead.
-  if (phase === 'reward') {
+  // A well done beat is not interrupted by anything that can wait. Something
+  // urgent, such as a grabber with a one second window, cuts it short instead,
+  // and keeps its payload so it still says the right thing.
+  if (phase === 'reward' && !lesson.urgent) {
+    pending.set(lesson.id, ctx);
     if (queue.indexOf(lesson) < 0) queue.unshift(lesson);
     return;
   }
 
-  if (current && !seen.has(current.id) && queue.indexOf(current) < 0) {
+  if (current && current !== lesson && !seen.has(current.id) && phase === 'showing') {
     // An advisory that has already had most of its moment has been read.
-    // Only put it back if it barely got on screen.
-    const shownFor = (Date.now() - shownAt) / MS;
-    if (current.auto && shownFor >= TUTORIAL.dwellSec / 2) seen.add(current.id);
-    else queue.unshift(current);
+    const shownFor = (now() - shownAt) / MS;
+    if (current.advisory && shownFor >= TUTORIAL.dwellSec / 2) seen.add(current.id);
+    else if (queue.indexOf(current) < 0) queue.unshift(current);
   }
   showLesson(lesson, ctx);
 }
 
+let shownAt = 0;
+
 function showLesson(lesson, ctx) {
   current = lesson;
-  currentCtx = ctx || EMPTY_CTX();
+  currentCtx = ctx || emptyCtx();
   phase = 'showing';
-  shownAt = Date.now();
+  shownAt = now();
   lookTravel = 0;
 
-  const body = isTouch() && lesson.touch ? lesson.touch : lesson.text;
-  setCard(resolve(body, currentCtx), lesson.keys, false);
+  refreshText();
   setRing(lesson.anchor || null);
   showCard();
 
-  if (lesson.auto) scheduleComplete(TUTORIAL.dwellSec);
+  // Every lesson expires. An advisory has said its piece by then, an
+  // instruction goes to the back of the queue and tries again later.
+  hold(lesson, lesson.advisory ? TUTORIAL.dwellSec : TUTORIAL.expirySec, () => expire(lesson));
   emit('tutorial:step', { id: lesson.id, where: lesson.where });
 }
 
-/** The player did the thing. Pay it out, then move on. */
-function complete(ctx) {
+/**
+ * The player did the thing.
+ * @param {Object} ctx
+ * @param {boolean} earned only an earned completion gets a well done line
+ */
+function complete(ctx, earned) {
   if (!current) return;
   const lesson = current;
   seen.add(lesson.id);
-  phase = 'reward';
-  clearTimers();
+  tries.delete(lesson.id);
 
-  const line = resolve(lesson.reward, ctx || currentCtx);
+  const line = earned ? resolve(lesson.reward, ctx || currentCtx) : '';
   if (line) {
+    phase = 'reward';
     setCard(line, null, true);
     emit('tutorial:reward', { id: lesson.id });
-  } else {
-    hideCard();
+    hold(lesson, TUTORIAL.rewardSec, () => {
+      if (lesson.finishes) { finish(); return; }
+      hideCard();
+      hold(null, TUTORIAL.gapSec, advance);
+    });
+    return;
   }
 
-  stepTimer = setTimeout(() => {
+  phase = 'idle';
+  if (lesson.finishes) { finish(); return; }
+  hideCard();
+  hold(null, TUTORIAL.gapSec, advance);
+}
+
+/**
+ * Nobody answered. Leave without a word, and let an instruction that was
+ * simply badly timed come round again rather than being lost.
+ */
+function expire(lesson) {
+  const advisory = lesson.advisory === true;
+  const n = (tries.get(lesson.id) || 0) + 1;
+
+  if (advisory || n > TUTORIAL.maxTries) {
+    seen.add(lesson.id);
     if (lesson.finishes) { finish(); return; }
-    if (line) hideCard();
-    scheduleAdvance(TUTORIAL.gapSec);
-  }, (line ? TUTORIAL.rewardSec : 0) * MS);
+  } else {
+    tries.set(lesson.id, n);
+    if (queue.indexOf(lesson) < 0) queue.push(lesson);
+  }
+
+  phase = 'idle';
+  hideCard();
+  hold(null, TUTORIAL.gapSec, advance);
 }
 
 /** Done teaching, for good. */
 function finish() {
-  clearTimers();
-  current = null;
+  stop();
   queue = [];
-  phase = 'idle';
   hideCard();
   S.tutorialDone = true;
   saveGame();
   syncReplayLabel();
+  // Deferred: finish() often runs inside a bus emit, and unsubscribing from
+  // the list being iterated would silently skip the next listener on it,
+  // which could belong to anyone.
+  setTimeout(() => { if (!teaching()) unwireTeaching(); }, 0);
   emit('tutorial:done', {});
 }
 
-function scheduleAdvance(sec) {
-  clearTimers();
-  stepTimer = setTimeout(advance, sec * MS);
-}
+/* ---------- the one timer ---------- */
 
-function scheduleComplete(sec) {
+/**
+ * Set the lesson timer. The only place it is ever set, and it always clears
+ * whatever was pending first, so two timers can never be in flight at once.
+ *
+ * The callback re-checks that the lesson it was started for is still current,
+ * which makes a leaked timer harmless rather than a phantom reward.
+ *
+ * @param {Lesson|null} lesson the lesson this timer belongs to, null for none
+ * @param {number} sec
+ * @param {Function} fn
+ */
+function hold(lesson, sec, fn) {
   clearTimeout(stepTimer);
-  stepTimer = setTimeout(() => complete(currentCtx), sec * MS);
+  stepTimer = setTimeout(() => {
+    stepTimer = null;
+    if (lesson && current !== lesson) return;
+    fn();
+  }, Math.max(0, sec) * MS);
 }
 
-function clearTimers() {
+/** Stop the clock and forget what was on screen. */
+function stop() {
   clearTimeout(stepTimer);
   stepTimer = null;
+  current = null;
+  currentCtx = emptyCtx();
+  phase = 'idle';
 }
+
+function now() {
+  return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+}
+
+/* ---------- the card ---------- */
 
 /** Rewrite the current instruction from the state it describes. */
 function refreshText() {
-  if (!current || phase !== 'showing') return;
+  if (!current) return;
   const body = isTouch() && current.touch ? current.touch : current.text;
   setCard(resolve(body, currentCtx), current.keys, false);
 }
@@ -623,58 +827,92 @@ function refreshText() {
 /** A lesson's copy may be a string or a function of the arming context. */
 function resolve(v, ctx) {
   if (typeof v === 'function') {
-    try { return String(v(ctx || EMPTY_CTX()) || ''); } catch (e) { return ''; }
+    try { return String(v(ctx || emptyCtx()) || ''); } catch (e) { return ''; }
   }
   return typeof v === 'string' ? v : '';
 }
-
-/* ---------- the card ---------- */
 
 function setCard(text, keys, isReward) {
   if (!dom.text) return;
   dom.text.textContent = text;
   if (dom.card) dom.card.classList.toggle('good', !!isReward);
-  if (dom.keys) {
-    dom.keys.innerHTML = '';
-    if (!isReward && Array.isArray(keys)) {
-      for (let i = 0; i < keys.length; i++) {
-        const k = document.createElement('kbd');
-        k.textContent = keys[i];
-        dom.keys.appendChild(k);
-      }
-    }
+  if (!dom.keys) return;
+  dom.keys.innerHTML = '';
+  if (isReward || !Array.isArray(keys)) return;
+  for (let i = 0; i < keys.length; i++) {
+    const k = document.createElement('kbd');
+    k.textContent = keys[i];
+    dom.keys.appendChild(k);
   }
 }
 
 function showCard() {
   if (dom.root) dom.root.classList.add('on');
-  document.body.classList.add('tut-on');
+  if (document.body) document.body.classList.add('tut-on');
 }
 
 function hideCard() {
   if (dom.root) dom.root.classList.remove('on');
-  document.body.classList.remove('tut-on');
+  if (document.body) document.body.classList.remove('tut-on');
   setRing(null);
 }
 
 /* ---------- the highlight ring ---------- */
 
+let ringAnchor = null;
+let ringFrame = null;
+/** Frame ids and timer ids are different number spaces, so remember which. */
+let ringIsFrame = false;
+
 /**
- * Point at a control. The ring is a plain box drawn over the element, so it
- * works for HUD gauges and deck cards alike without either knowing about it.
+ * Point at a control. The ring is a box drawn over the element, so it works
+ * for HUD gauges and deck cards alike without either knowing about it.
  * @param {string|null} id
  */
 function setRing(id) {
   ringAnchor = id;
-  clearInterval(ringTimer);
-  ringTimer = null;
-  if (!id) {
-    if (dom.ring) dom.ring.classList.remove('on');
-    return;
+  if (!id) { stopRing(); return; }
+
+  // The deck scrolls and the job board grows, so the target may well be off
+  // screen. Bring it into view once, then track it every frame.
+  const el = $(id);
+  if (el && mode !== 'flight' && offScreen(el.getBoundingClientRect()) && el.scrollIntoView) {
+    safe(() => el.scrollIntoView({ block: 'center', inline: 'nearest' }), null);
   }
   syncRing();
-  // Cards move as the deck scrolls and fonts settle. Cheap resync, tutorial only.
-  ringTimer = setInterval(syncRing, TUTORIAL.ringResyncSec * MS);
+  trackRing();
+}
+
+/**
+ * Track the target every frame. The deck rebuilds itself with innerHTML on
+ * every interaction, so anything slower leaves the ring visibly wrong. It is
+ * one rectangle read per frame, and only while a ring is up.
+ */
+function trackRing() {
+  if (ringFrame !== null) return;
+  if (typeof requestAnimationFrame !== 'function') {
+    // No frame clock, such as a test harness. Fall back to a slow poll.
+    ringIsFrame = false;
+    ringFrame = setInterval(syncRing, TUTORIAL.ringResyncSec * MS);
+    return;
+  }
+  ringIsFrame = true;
+  const step = () => {
+    if (!ringAnchor) { ringFrame = null; return; }
+    syncRing();
+    ringFrame = requestAnimationFrame(step);
+  };
+  ringFrame = requestAnimationFrame(step);
+}
+
+function stopRing() {
+  ringAnchor = null;
+  if (ringFrame !== null) {
+    if (ringIsFrame) cancelAnimationFrame(ringFrame);
+    else clearInterval(ringFrame);
+    ringFrame = null;
+  }
+  if (dom.ring) dom.ring.classList.remove('on');
 }
 
 function syncRing() {
@@ -682,8 +920,11 @@ function syncRing() {
   if (!ringAnchor) { dom.ring.classList.remove('on'); return; }
   const el = $(ringAnchor);
   if (!el) { dom.ring.classList.remove('on'); return; }
+
   const r = el.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2) { dom.ring.classList.remove('on'); return; }
+  // A ring drawn round something nobody can see is worse than no ring at all.
+  if (r.width < 2 || r.height < 2 || offScreen(r)) { dom.ring.classList.remove('on'); return; }
+
   const pad = 6;
   dom.ring.style.left = (r.left - pad) + 'px';
   dom.ring.style.top = (r.top - pad) + 'px';
@@ -692,67 +933,102 @@ function syncRing() {
   dom.ring.classList.add('on');
 }
 
+/** Is this rectangle mostly outside the window. */
+function offScreen(r) {
+  const w = viewport('innerWidth', 1024);
+  const h = viewport('innerHeight', 768);
+  // Half of it has to be on screen to be worth ringing.
+  return r.bottom < r.height / 2 || r.top > h - r.height / 2 || r.right < 0 || r.left > w;
+}
+
+function viewport(key, fallback) {
+  const v = typeof window !== 'undefined' ? window[key] : 0;
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
 /* ---------- the hands ---------- */
 
 const STEER_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 
-function wireInput() {
-  window.addEventListener('keydown', e => {
-    const k = (e.key || '').toLowerCase();
-    if (STEER_KEYS.indexOf(k) >= 0) inputHit('steer');
-    else if (k === ' ') inputHit('fire');
-    titleKey(k, true);
-  });
+/** How far the mouse has travelled since the look lesson appeared, in screens. */
+let lookTravel = 0;
+let lastPointer = { x: 0, y: 0, has: false };
+/**
+ * The pointer type of the most recent event, never latched. A hybrid laptop
+ * that was tapped once must go straight back to keyboard copy when the player
+ * picks the mouse up again, which is bug 2 in the spec.
+ * @type {string}
+ */
+let lastPointerType = '';
+let pointerHeld = false;
 
-  window.addEventListener('keyup', e => titleKey((e.key || '').toLowerCase(), false));
+function onKeyDown(e) {
+  const k = (e.key || '').toLowerCase();
+  if (STEER_KEYS.indexOf(k) >= 0) inputHit('steer');
+  else if (k === ' ') inputHit('fire');
+}
 
-  window.addEventListener('pointerdown', e => {
-    pointerIsTouch = e.pointerType === 'touch';
-    pointerHeld = true;
-    if (pointerIsTouch) document.body.classList.add('touch');
-  }, { passive: true });
+function onPointerDown(e) {
+  notePointer(e);
+  pointerHeld = true;
+}
 
-  window.addEventListener('pointerup', () => { pointerHeld = false; }, { passive: true });
-  window.addEventListener('pointercancel', () => { pointerHeld = false; }, { passive: true });
+function onPointerUp() { pointerHeld = false; }
 
-  window.addEventListener('pointermove', e => {
-    if (e.pointerType === 'touch') {
-      pointerIsTouch = true;
-      document.body.classList.add('touch');
-      if (pointerHeld) inputHit('steer');
-      return;
-    }
-    pointerIsTouch = false;
-    titleMouse();
+function onPointerMove(e) {
+  notePointer(e);
+  if (e.pointerType === 'touch') {
+    if (pointerHeld) inputHit('steer');
+    return;
+  }
+  if (!current || current.doneOnInput !== 'look') { lastPointer.has = false; return; }
 
-    // Look is measured as travel across the window, so a nudge does not count.
-    if (lastPointer.has) {
-      const dx = (e.clientX - lastPointer.x) / Math.max(1, window.innerWidth);
-      const dy = (e.clientY - lastPointer.y) / Math.max(1, window.innerHeight);
-      lookTravel += Math.abs(dx) + Math.abs(dy);
-    }
-    lastPointer.x = e.clientX;
-    lastPointer.y = e.clientY;
-    lastPointer.has = true;
-    if (lookTravel >= TUTORIAL.lookTravel) inputHit('look');
-  }, { passive: true });
+  // Look is measured as travel across the window, so a nudge does not count.
+  if (lastPointer.has) {
+    const dx = (e.clientX - lastPointer.x) / viewport('innerWidth', 1024);
+    const dy = (e.clientY - lastPointer.y) / viewport('innerHeight', 768);
+    lookTravel += Math.abs(dx) + Math.abs(dy);
+  }
+  lastPointer.x = e.clientX;
+  lastPointer.y = e.clientY;
+  lastPointer.has = true;
+  if (lookTravel >= TUTORIAL.lookTravel) inputHit('look');
+}
+
+function notePointer(e) {
+  const t = e && typeof e.pointerType === 'string' ? e.pointerType : '';
+  if (!t || t === lastPointerType) return;
+  lastPointerType = t;
+  syncTouchClass();
+  // The copy for the lesson on screen belongs to the hands using it now.
+  if (current && phase === 'showing') refreshText();
 }
 
 /** @param {'steer'|'fire'|'look'} kind */
 function inputHit(kind) {
   if (!current || phase !== 'showing') return;
   if (current.doneOnInput !== kind) return;
-  complete(currentCtx);
+  complete(currentCtx, true);
 }
 
 /** Is the player on a touch screen right now. */
 function isTouch() {
-  if (pointerIsTouch) return true;
+  if (lastPointerType) return lastPointerType === 'touch';
+  return coarsePointer();
+}
+
+function coarsePointer() {
   try {
-    return window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+    return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
   } catch (e) {
     return false;
   }
+}
+
+/** The title screen shows fingers or keys, whichever the player is using. */
+function syncTouchClass() {
+  if (!document.body) return;
+  document.body.classList.toggle('touch', isTouch());
 }
 
 /* ============================================================
@@ -763,36 +1039,64 @@ function isTouch() {
  * The controls list on the title screen is a thing you press, not a thing you
  * read. Each cap lights while it is held and stays stamped once it has been
  * tried, so a child learns the keys before they ever leave the mooring.
+ *
+ * These listeners live only while the title screen does.
  */
 
+let trainerAbort = null;
 let capsTotal = 0;
 let capsLearned = 0;
 
-function initTitleTrainer() {
-  const caps = document.querySelectorAll('#t_controls .cap');
+function wireTitleTrainer() {
+  const caps = document.querySelectorAll ? document.querySelectorAll('#t_controls .cap') : [];
   capsTotal = caps.length;
-  if (!capsTotal) return;
-  try {
-    if (window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
-      document.body.classList.add('touch');
-    }
-  } catch (e) { /* old browser, keyboard layout is the safe default */ }
+  if (!capsTotal || typeof window === 'undefined') return;
+
+  trainerAbort = typeof AbortController === 'function' ? new AbortController() : null;
+  const opts = trainerAbort ? { signal: trainerAbort.signal } : undefined;
+  window.addEventListener('keydown', trainerKeyDown, opts);
+  window.addEventListener('keyup', trainerKeyUp, opts);
+  window.addEventListener('pointermove', trainerPointer, trainerAbort
+    ? { signal: trainerAbort.signal, passive: true } : { passive: true });
+
+  permanentOff.push(on('mode', p => { if (p && p.to && p.to !== 'title') unwireTitleTrainer(); }));
 }
 
-function titleKey(key, down) {
-  if (S.mode !== 'title' || !capsTotal) return;
-  const sel = key === ' ' ? '#t_controls .cap[data-key="space"]' : '#t_controls .cap[data-key="' + cssEscape(key) + '"]';
-  let cap = null;
-  try { cap = document.querySelector(sel); } catch (e) { return; }
+function unwireTitleTrainer() {
+  // A key held down as the player clicks BOARD THE SHIP must not stay lit.
+  const lit = document.querySelectorAll ? document.querySelectorAll('#t_controls .cap.lit') : [];
+  for (let i = 0; i < lit.length; i++) lit[i].classList.remove('lit');
+  if (trainerAbort) { safe(() => trainerAbort.abort(), null); trainerAbort = null; }
+  else if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', trainerKeyDown);
+    window.removeEventListener('keyup', trainerKeyUp);
+    window.removeEventListener('pointermove', trainerPointer);
+  }
+}
+
+function trainerKeyDown(e) { trainerKey((e.key || '').toLowerCase(), true); }
+function trainerKeyUp(e) { trainerKey((e.key || '').toLowerCase(), false); }
+
+function trainerKey(key, down) {
+  if (S.mode !== 'title') return;
+  const cap = findCap(key === ' ' ? 'space' : key);
   if (!cap) return;
   cap.classList.toggle('lit', down);
   if (down) learnCap(cap);
 }
 
-function titleMouse() {
-  if (S.mode !== 'title' || !capsTotal) return;
-  const cap = document.querySelector('#t_controls .cap[data-key="mouse"]');
+function trainerPointer(e) {
+  notePointer(e);
+  if (S.mode !== 'title' || (e && e.pointerType === 'touch')) return;
+  const cap = findCap('mouse');
   if (cap) learnCap(cap);
+}
+
+/** Never build a selector from a raw key name. */
+function findCap(name) {
+  const safeName = String(name).replace(/[^a-z0-9_-]/g, '');
+  if (!safeName || !document.querySelector) return null;
+  return safe(() => document.querySelector('#t_controls .cap[data-key="' + safeName + '"]'), null);
 }
 
 function learnCap(cap) {
@@ -803,12 +1107,7 @@ function learnCap(cap) {
   const card = $('t_controls');
   if (card) card.classList.add('alllearned');
   const sub = $('t_ctrlsub');
-  if (sub) sub.textContent = 'That is the lot. Get aboard.';
-}
-
-/** Only letters and simple names reach this, but never build a selector blind. */
-function cssEscape(s) {
-  return s.replace(/[^a-z0-9_-]/g, '');
+  if (sub) sub.textContent = 'You have the lot. Get aboard.';
 }
 
 /* ---------- testing hooks ---------- */
@@ -818,21 +1117,17 @@ function cssEscape(s) {
  * for one session. Applied at the first mode change, because the saved
  * logbook has not been loaded yet when this module is wired.
  */
-let urlForceApplied = false;
-
 function applyUrlForce() {
-  if (urlForceApplied) return;
-  urlForceApplied = true;
-  let forced = false;
-  try {
-    forced = location.search.indexOf('tutorial') >= 0 || location.hash === '#tutorial';
-  } catch (e) {
-    forced = false;
-  }
+  if (urlChecked) return;
+  urlChecked = true;
+  const forced = safe(
+    () => location.search.indexOf('tutorial') >= 0 || location.hash === '#tutorial',
+    false
+  );
   if (!forced) return;
+  forcedSession = true;
   S.tutorialDone = false;
   delivered = false;
   seen.clear();
+  tries.clear();
 }
-
-export default Tutorial;

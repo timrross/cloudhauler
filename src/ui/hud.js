@@ -9,6 +9,42 @@ import { ORE_KEYS, FOES } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { $ } from './screens.js';
 
+/**
+ * Every node this module touches, resolved once and allowed to be missing.
+ *
+ * syncHUD runs inside the animation loop, which has no try and catch around
+ * it, so one renamed id in index.html would stop the game dead mid flight with
+ * no way out but a reload. index.html is not this module's to own, so it is
+ * treated as something that may change under us.
+ *
+ * @type {Record<string, HTMLElement|null>}
+ */
+const N = {};
+
+/** @param {string} id @returns {HTMLElement|null} */
+function node(id) {
+  if (!(id in N)) N[id] = $(id) || null;
+  return N[id];
+}
+
+/** @param {string} id @param {string} value */
+function setText(id, value) {
+  const el = node(id);
+  if (el) el.textContent = value;
+}
+
+/** @param {string} id @param {string} prop @param {string} value */
+function setStyle(id, prop, value) {
+  const el = node(id);
+  if (el) el.style[prop] = value;
+}
+
+/** @param {string} id @param {string} cls @param {boolean} on */
+function setClass(id, cls, on) {
+  const el = node(id);
+  if (el) el.classList.toggle(cls, on);
+}
+
 /** Last written values, so we can skip no-op DOM writes. */
 const last = {
   hull: -1, hold: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1, legfill: -1,
@@ -38,7 +74,7 @@ function damageLine(leg) {
 /** @returns {HTMLElement|null} */
 function damageNode() {
   if (damageEl) return damageEl;
-  const host = $('cargo');
+  const host = node('cargo');
   if (!host) return null;
 
   damageEl = document.createElement('div');
@@ -62,26 +98,26 @@ export function syncHUD(leg) {
   const hullRounded = Math.round(S.hull);
   if (hullRounded !== last.hull) {
     last.hull = hullRounded;
-    $('hullneedle').style.transform = 'rotate(' + (-120 + hullFrac * 240) + 'deg)';
-    $('hullnum').textContent = hullRounded;
-    $('hullgauge').classList.toggle('warn', hullFrac <= 0.35);
-    $('hullgauge').classList.toggle('critical', hullFrac <= 0.15);
+    setStyle('hullneedle', 'transform', 'rotate(' + (-120 + hullFrac * 240) + 'deg)');
+    setText('hullnum', String(hullRounded));
+    setClass('hullgauge', 'warn', hullFrac <= 0.35);
+    setClass('hullgauge', 'critical', hullFrac <= 0.15);
   }
 
   const total = oreTotal();
   const holdFrac = S.hold > 0 ? total / S.hold : 0;
   if (total !== last.hold) {
     last.hold = total;
-    $('holdneedle').style.transform = 'rotate(' + (-120 + Math.min(1, holdFrac) * 240) + 'deg)';
-    $('holdnum').textContent = total + '/' + S.hold;
-    $('holdgauge').classList.toggle('warn', holdFrac >= 1);
+    setStyle('holdneedle', 'transform', 'rotate(' + (-120 + Math.min(1, holdFrac) * 240) + 'deg)');
+    setText('holdnum', total + '/' + S.hold);
+    setClass('holdgauge', 'warn', holdFrac >= 1);
   }
 
   for (let i = 0; i < ORE_KEYS.length; i++) {
     const k = ORE_KEYS[i];
     if (S.ore[k] !== last.ore[k]) {
       last.ore[k] = S.ore[k];
-      $('c_' + k).textContent = S.ore[k];
+      setText('c_' + k, String(S.ore[k]));
     }
   }
 
@@ -102,9 +138,10 @@ export function syncHUD(leg) {
 
   /* ---------- wave bar ---------- */
   let lab, val, fill, calm;
-  if (leg.boss) {
-    // A hauler takes the bar over entirely. There is only one thing to do and
-    // the bar should say so.
+  if (leg.boss && leg.bossReady) {
+    // A hauler takes the bar over once it is close enough to see. Naming it
+    // while it is still a shape in the fog just points at cloud, so until then
+    // the wave line below runs and the escort count stays visible.
     calm = false;
     const u = leg.boss.userData;
     lab = 'HAULER, HIT THE GLOW';
@@ -127,21 +164,21 @@ export function syncHUD(leg) {
     fill = (1 - leg.countdown / leg.gap) * 100;
   }
 
-  if (lab !== last.wavelab) { last.wavelab = lab; $('wavelab').textContent = lab; }
-  if (val !== last.waveval) { last.waveval = val; $('waveval').textContent = val; }
+  if (lab !== last.wavelab) { last.wavelab = lab; setText('wavelab', lab); }
+  if (val !== last.waveval) { last.waveval = val; setText('waveval', val); }
   if (Math.abs(fill - last.wavefill) > 0.5) {
     last.wavefill = fill;
-    $('wavefill').style.width = Math.max(0, Math.min(100, fill)) + '%';
+    setStyle('wavefill', 'width', Math.max(0, Math.min(100, fill)) + '%');
   }
   if (calm !== last.calm) {
     last.calm = calm;
-    $('wavetrack').classList.toggle('calm', calm);
+    setClass('wavetrack', 'calm', calm);
   }
 
   const legPct = Math.min(100, (leg.t / leg.len) * 100);
   if (Math.abs(legPct - last.legfill) > 0.3) {
     last.legfill = legPct;
-    $('legfill').style.width = legPct + '%';
+    setStyle('legfill', 'width', legPct + '%');
   }
 }
 

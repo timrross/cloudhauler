@@ -35,8 +35,13 @@ import { oreTotal } from '../state.js';
  * @property {number} gunDown    seconds of gun jam left, 0 when healthy
  * @property {number} systemGrace seconds before anything else can be knocked out
  * @property {number} rockGrace  seconds before another chunk strike can bite
+ * @property {number} holdFullCool seconds before HOLD FULL is worth saying again
+ * @property {boolean} holdWasFull was the hold full last time a chunk was shot
  * @property {boolean} rockWarned has the chunk hazard been called out this leg
+ * @property {number} runInUntil the leg may not end before this, see LEG.runIn
  * @property {import('three').Group|null} boss the hauler, while one is up
+ * @property {boolean} bossReady is the hauler close enough to see and name
+ * @property {number} breakOff  the clock at which a hauler disengages
  */
 
 /** @type {Leg|null} */
@@ -66,8 +71,13 @@ export function startLeg() {
     gunDown: 0,
     systemGrace: 0,
     rockGrace: 0,
+    holdFullCool: 0,
+    holdWasFull: false,
     rockWarned: false,
-    boss: null
+    runInUntil: 0,
+    boss: null,
+    bossReady: false,
+    breakOff: LEG.length
   };
   clearWorld();
   S.stats.legsFlown++;
@@ -81,11 +91,19 @@ export function startLeg() {
  * couple of runs are the game they were taught and the boss is something they
  * grow into rather than a wall on run one.
  *
+ * Also gated on there being time to actually fight it. A hauler holds station
+ * instead of closing, so unlike every other hostile it does not resolve itself
+ * by flying past, and launching one with four seconds left only announced a
+ * boss and then took it away again. If the clock is too short it is simply not
+ * a boss wave, and the player gets an ordinary hard wave instead.
+ *
  * @param {number} wave
  * @returns {boolean}
  */
 function bossWave(wave) {
-  return wave >= LEG.maxWaves && S.runs >= FOES.hauler.fromRun;
+  if (wave < leg.maxWaves) return false;
+  if (S.runs < FOES.hauler.fromRun) return false;
+  return leg.len - leg.t >= FOES.hauler.minWindow;
 }
 
 /** Send in the next wave. */
@@ -93,7 +111,11 @@ export function startWave() {
   leg.wave++;
 
   if (bossWave(leg.wave)) {
+    // The window is fixed the moment it launches, so nothing later can shorten
+    // it, and the leg end test in update.js honours the same clock.
+    leg.breakOff = Math.max(leg.len, leg.t + FOES.hauler.minWindow);
     leg.boss = spawnFoe('hauler');
+    leg.bossReady = false;
     emit('foe:spawn', { kind: 'hauler' });
     for (let i = 0; i < FOES.hauler.escorts; i++) {
       spawnFoe('stinger');
@@ -118,6 +140,9 @@ export function startWave() {
 
   leg.alive = leg.total;
   leg.active = true;
+  // Kept at zero rather than left running negative, so anything reading it
+  // between waves sees a sane number.
+  leg.countdown = 0;
   emit('wave:start', {
     wave: leg.wave,
     total: leg.total,
@@ -135,11 +160,16 @@ export function waveCleared() {
   leg.active = false;
   leg.alive = 0;
   leg.boss = null;
+  leg.bossReady = false;
 
   // Each cleared wave pulls the next one in closer, so the leg builds instead
   // of running at one pitch the whole way.
   leg.gap = Math.max(LEG.waveGapMin, LEG.waveGap - leg.wave * LEG.waveGapStep);
   leg.countdown = leg.gap;
+
+  // A few seconds of quiet sky before the dock, so the last wave clearing and
+  // the ledger are not the same frame.
+  leg.runInUntil = leg.t + LEG.runIn;
 
   emit('wave:clear', { wave: leg.wave, last: leg.wave >= leg.maxWaves });
 }

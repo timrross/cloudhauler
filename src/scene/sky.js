@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import { SKY } from '../data.js';
-import { scene } from './setup.js';
+import { scene, framebufferPixels } from './setup.js';
 
 let giant = null;
 /** @type {THREE.Sprite[]} */
@@ -24,10 +24,14 @@ const clouds = [];
 let streaks = null;
 let streakPos = null;
 
-const reduceMotion =
-  typeof window !== 'undefined' && window.matchMedia
-    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    : false;
+/** Watched, not sampled once, so changing the setting takes effect at once. */
+let reduceMotion = false;
+if (typeof window !== 'undefined' && window.matchMedia) {
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reduceMotion = mq.matches;
+  const listen = mq.addEventListener ? mq.addEventListener.bind(mq) : mq.addListener.bind(mq);
+  listen('change', e => { reduceMotion = e.matches; });
+}
 
 /** Banded gas giant sky dome. */
 function makeGiant() {
@@ -136,7 +140,10 @@ export function buildSky() {
 
   const tex = cloudTexture();
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false });
-  for (let i = 0; i < SKY.cloudCount; i++) {
+  // Every cloud is a large alpha blended quad, so on a small framebuffer they
+  // are almost pure fill rate. Thin them where the GPU is likely small.
+  const count = framebufferPixels() <= SKY.smallScreenPixels ? SKY.cloudCountSmall : SKY.cloudCount;
+  for (let i = 0; i < count; i++) {
     const s = new THREE.Sprite(mat);
     const sc = SKY.cloudScaleMin + Math.random() * (SKY.cloudScaleMax - SKY.cloudScaleMin);
     s.scale.set(sc, sc * 0.65, 1);
@@ -149,8 +156,9 @@ export function buildSky() {
     clouds.push(s);
   }
 
-  if (reduceMotion) return;
-
+  // Built whatever the motion preference is, and simply never faded up while
+  // that preference is set, so a player who changes their mind mid game gets
+  // the change without a reload.
   streakPos = new Float32Array(SKY.streakCount * 6);
   for (let i = 0; i < SKY.streakCount; i++) seedStreak(i, true);
   const geo = new THREE.BufferGeometry();
@@ -190,7 +198,7 @@ export function updateSky(dt, flying) {
 
   // Streaks only belong to flight. On a menu they would read as rain on a
   // parked ship, so they fade out instead of stopping dead.
-  const want = flying ? SKY.streakOpacity : 0;
+  const want = flying && !reduceMotion ? SKY.streakOpacity : 0;
   const m = streaks.material;
   m.opacity += (want - m.opacity) * Math.min(1, dt * 3);
   streaks.visible = m.opacity > 0.01;

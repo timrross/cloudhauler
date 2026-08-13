@@ -66,6 +66,11 @@ on('ship:damage', applyHullWear);
 on('ship:heal', applyHullWear);
 on('ship:patch', applyHullWear);
 on('leg:start', applyHullWear);
+// An abort restores the hull to a fraction of max without emitting a heal, so
+// without this the deck showed a charred hull over a gauge reading 40 percent
+// while the player decided whether to buy the refit.
+on('leg:end', applyHullWear);
+on('ship:abort', applyHullWear);
 // Boot fires after the logbook has been read, so a ship that was put away
 // battered comes back out of the shed battered.
 on('boot', applyHullWear);

@@ -27,6 +27,7 @@ import {
   LEG, BOUNDS, SHIP, GUN, ROCKS, FOES, COLLISION, ORE, FX, CAMERA
 } from '../data.js';
 import { S, holdFree } from '../state.js';
+import { stealableGood } from '../economy.js';
 import { emit } from '../bus.js';
 import {
   rocks, foes, bolts, slugs, puffs,
@@ -82,10 +83,14 @@ export function stepFlight(dt, t) {
 
   updateCockpit(t, leg, vx);
 
-  // The leg ends when the clock runs out and the sky is clear. The overrun is
-  // a safety valve: nothing, not a station keeping hauler and not a bug, is
-  // allowed to leave a child flying forever.
-  if (leg.t >= leg.len && !leg.active) { end(false); return; }
+  // The leg ends when the clock runs out, the sky is clear, and the player has
+  // had their few seconds of quiet run in. Without that tail the frame that
+  // clears the last wave is also the frame that ends the leg, so the toast and
+  // the ledger land together and anything flying away vanishes instead.
+  //
+  // The overrun is a safety valve: nothing, not a station keeping hauler and
+  // not a bug, is allowed to leave a child flying forever.
+  if (leg.t >= leg.len && !leg.active && leg.t >= leg.runInUntil) { end(false); return; }
   if (leg.t >= leg.len + LEG.overrun) { end(false); return; }
 }
 
@@ -105,6 +110,7 @@ export function stepFlight(dt, t) {
 function updateSystems(dt) {
   if (leg.systemGrace > 0) leg.systemGrace -= dt;
   if (leg.rockGrace > 0) leg.rockGrace -= dt;
+  if (leg.holdFullCool > 0) leg.holdFullCool -= dt;
 
   if (leg.engineDown > 0) {
     leg.engineDown -= dt;
@@ -253,9 +259,9 @@ function fire(dt) {
 
   // Start the slug just clear of the nose so it is never spawned inside
   // the ship's own geometry.
-  const mx = px + GUN.muzzle.x + _aim.x * 2.4;
-  const my = py + GUN.muzzle.y + _aim.y * 2.4;
-  const mz = GUN.muzzle.z + _aim.z * 0.6;
+  const mx = px + GUN.muzzle.x + _aim.x * GUN.muzzleStandoff;
+  const my = py + GUN.muzzle.y + _aim.y * GUN.muzzleStandoff;
+  const mz = GUN.muzzle.z + _aim.z * GUN.muzzleStandoffZ;
 
   spawnSlug(mx, my, mz, _aim);
   emit('gun:fire', { x: mx, y: my, z: mz, level: S.gunLevel, jammed: leg.gunDown > 0 });
@@ -298,8 +304,6 @@ const _hitPos = new THREE.Vector3();
 function updateRocks(dt, FWD, t) {
   pulseRockDanger(t);
 
-  const warnR2 = ROCKS.warnRadius * ROCKS.warnRadius;
-
   for (let i = rocks.length - 1; i >= 0; i--) {
     const o = rocks[i];
     const u = o.userData;
@@ -321,7 +325,7 @@ function updateRocks(dt, FWD, t) {
     const dy = o.position.y - py;
     const onLine = o.position.z > ROCKS.warnZ &&
       o.position.z < COLLISION.slabFar &&
-      (dx * dx + dy * dy) < warnR2;
+      (dx * dx + dy * dy) < u.warnR * u.warnR;
     setRockDanger(o, onLine);
 
     if (onLine && !leg.rockWarned) {
@@ -329,7 +333,7 @@ function updateRocks(dt, FWD, t) {
       emit('rock:near', { ore: u.ore, pos: o.position.clone() });
     }
 
-    if (sweptHitShip(_prev, o.position, ROCKS.shipHitRadius, COLLISION.rockForgiveness)) {
+    if (sweptHitShip(_prev, o.position, u.hitR)) {
       // The hull shoulders through a cluster. Without this a single bad drift
       // through three chunks costs a third of the ship.
       const bites = leg.rockGrace <= 0;
@@ -358,8 +362,10 @@ function updateFoes(dt, t, FWD) {
     if (u.fleeing) {
       o.position.z += FOES.fleeSpeed * dt;
       o.position.y += FOES.fleeRise * dt;
-      o.rotation.z += dt * 3;
-      if (o.position.z > FOES.despawnZ + 10) { despawn(o); foes.splice(i, 1); }
+      o.rotation.z += dt * FOES.fleeSpin;
+      if (o.position.z > FOES.despawnZ + FOES.fleeDespawnPad) {
+        despawn(o); foes.splice(i, 1);
+      }
       continue;
     }
 
@@ -377,9 +383,26 @@ function updateFoes(dt, t, FWD) {
     _prev.copy(o.position);
 
     o.position.z += FWD * cfg.closeSpeed;
-    o.position.x += (px - o.position.x) * cfg.track * dt;
-    o.position.y += (py - o.position.y) * cfg.track * dt + Math.sin(t * 3 + u.phase) * 2 * dt;
-    o.rotation.z += dt * (u.kind === 'grabber' ? 2.2 : 0.6);
+
+    if (u.kind === 'grabber') {
+      // It comes in from the flank and only turns for the ship late, weaving
+      // as it comes. Flying straight at the player from the moment it spawns
+      // is flying straight down the barrel, which is why the latch below never
+      // used to happen: every grabber died on the approach.
+      const G = FOES.grabber;
+      const closing = o.position.z > G.trackFromZ;
+      const weave = Math.sin(t * G.weaveRate + u.phase) * G.weaveAmp;
+      const aimX = closing ? px + weave * G.weaveCloseScale : px + weave;
+      const pull = closing ? G.track : G.track * G.trackFarScale;
+      o.position.x += (aimX - o.position.x) * pull * dt;
+      o.position.y += (py - o.position.y) * G.track * dt;
+    } else {
+      o.position.x += (px - o.position.x) * cfg.track * dt;
+      o.position.y += (py - o.position.y) * cfg.track * dt;
+    }
+
+    o.position.y += Math.sin(t * FOES.bobRate + u.phase) * FOES.bobAmp * dt;
+    o.rotation.z += dt * cfg.spin;
 
     if (u.kind === 'stinger') {
       u.cool -= dt;
@@ -391,11 +414,14 @@ function updateFoes(dt, t, FWD) {
       }
     }
 
-    if (sweptHitShip(_prev, o.position, cfg.hitRadius)) {
+    if (sweptHitShip(_prev, o.position, SHIP.hitRadius + u.r)) {
       if (u.kind === 'grabber') {
         // It does not steal on contact any more. It grabs hold, and for one
         // second the player can shoot it off. That second is the whole point.
+        // The shell that got it here opens to grab, so it is soft now: the
+        // approach armour never carries into the window it is meant to create.
         u.latched = FOES.grabber.latchSeconds;
+        u.hp = Math.min(u.hp, FOES.grabber.latchHp);
         u.latchAngle = Math.atan2(o.position.y - py, o.position.x - px);
         setGrabberLatched(o, true);
         emit('grabber:latch', {
@@ -482,9 +508,13 @@ function updateHauler(o, dt, t) {
   const u = o.userData;
   const H = FOES.hauler;
 
-  if (leg.t >= leg.len) {
+  // It is guaranteed its window. leg.breakOff is set when the wave launches,
+  // and the leg cannot end before it, so a hauler can no longer be announced
+  // and then snatched away before the player has seen it.
+  if (leg.t >= leg.breakOff) {
     u.fleeing = true;
     leg.boss = null;
+    leg.bossReady = false;
     leg.alive--;
     emit('foe:escape', { kind: 'hauler' });
     if (leg.alive <= 0) waveCleared();
@@ -493,7 +523,13 @@ function updateHauler(o, dt, t) {
 
   o.position.z += (H.holdZ - o.position.z) * H.approachRate * dt;
   o.position.x = u.baseX + Math.sin(t * H.driftRate * Math.PI * 2 + u.phase) * H.driftX;
-  o.position.y = u.baseY + Math.sin(t * H.driftRate * Math.PI * 3 + u.phase) * 2;
+  o.position.y = u.baseY +
+    Math.sin(t * H.driftRate * H.driftRateY * Math.PI * 2 + u.phase) * H.driftY;
+
+  // The wave bar only calls it out once it is close enough to see. The fog is
+  // opaque well before the spawn point, so announcing it any earlier points
+  // the player at a wall of cloud.
+  if (!leg.bossReady && o.position.z > H.onStationZ) leg.bossReady = true;
 
   // Cached once a frame so every slug can test against it without walking the
   // scene graph again.
@@ -535,9 +571,11 @@ function updateSlugs(dt) {
       continue;
     }
 
-    // Rocks first, so a chunk in front of a hostile shields it. Within each
-    // list the nearest hit along the segment wins, which matters now that a
-    // single frame's travel can cross several targets.
+    // Whatever the slug reached FIRST along the segment wins, chunk or
+    // hostile. Resolving chunks before the hostile list was tested at all gave
+    // every hostile a dead zone behind it the length of one frame's travel,
+    // nine and a half units at the worst frame step, and it was worst on
+    // exactly the slow phone the swept test exists to serve.
     let hitRock = -1, hitRockT = 2;
     for (let j = rocks.length - 1; j >= 0; j--) {
       const r = rocks[j];
@@ -546,14 +584,6 @@ function updateSlugs(dt) {
         hitRockT = segT;
         hitRock = j;
       }
-    }
-
-    if (hitRock >= 0) {
-      const r = rocks[hitRock];
-      mine(r);
-      despawn(r); rocks.splice(hitRock, 1);
-      despawn(o); slugs.splice(i, 1);
-      continue;
     }
 
     let hitFoe = -1, hitFoeT = 2, hitWeak = false;
@@ -578,6 +608,15 @@ function updateSlugs(dt) {
       }
     }
 
+    // A chunk only shields a hostile when it really is in front of it.
+    if (hitRock >= 0 && hitRockT <= hitFoeT) {
+      const r = rocks[hitRock];
+      mine(r);
+      despawn(r); rocks.splice(hitRock, 1);
+      despawn(o); slugs.splice(i, 1);
+      continue;
+    }
+
     if (hitFoe >= 0) {
       hitHostile(hitFoe, hitWeak, o.position);
       despawn(o); slugs.splice(i, 1);
@@ -597,7 +636,7 @@ function hitHostile(j, weak, at) {
 
   if (u.kind === 'hauler' && !weak) {
     // Armour. No damage, but it has to make a noise or it reads as a bug.
-    puff(at, 0xdedede, FX.puffFoeHit);
+    puff(at, FOES.hauler.clangColour, FX.puffFoeHit);
     emit('foe:hit', { kind: 'hauler', pos: at.clone(), hp: u.hp, blocked: true });
     return;
   }
@@ -656,7 +695,7 @@ function updateBolts(dt) {
 
     // A bolt covers three units in a bad frame, so it is tested against the
     // line it flew rather than the point it landed on.
-    if (sweptHitShip(u.prev, o.position, FOES.bolt.hitRadius)) {
+    if (sweptHitShip(u.prev, o.position, SHIP.hitRadius + FOES.bolt.hitRadius)) {
       _hitPos.copy(o.position);
       puff(o.position, 0xff5a3c, FX.puffBolt);
       despawn(o); bolts.splice(i, 1);
@@ -672,11 +711,16 @@ function updatePuffs(dt, FWD) {
     const u = o.userData;
     u.life -= dt;
 
+    // Positions and velocities are both flat float arrays on a pooled burst,
+    // so this walks two buffers and allocates nothing.
     const pos = o.geometry.attributes.position;
-    for (let k = 0; k < u.vel.length; k++) {
-      pos.array[k * 3] += u.vel[k].x * dt;
-      pos.array[k * 3 + 1] += u.vel[k].y * dt;
-      pos.array[k * 3 + 2] += u.vel[k].z * dt + FWD;
+    const arr = pos.array;
+    const vel = u.vel;
+    const n = u.count * 3;
+    for (let k = 0; k < n; k += 3) {
+      arr[k] += vel[k] * dt;
+      arr[k + 1] += vel[k + 1] * dt;
+      arr[k + 2] += vel[k + 2] * dt + FWD;
     }
     pos.needsUpdate = true;
     o.material.opacity = Math.max(0, u.life / FX.puffLife);
@@ -718,31 +762,12 @@ function segDistSq(a, b, p) {
 }
 
 /**
- * Cheap 2D radial test inside a z slab around the ship. Point sampled, so it
- * is only correct for things that barely move. Kept for anything that wants a
- * snapshot answer.
- *
- * @param {THREE.Object3D} obj
- * @param {number} rad
- * @param {number} [scale] squared radius scale, defaults to COLLISION.forgiveness
- * @returns {boolean}
- */
-export function hitShip(obj, rad, scale) {
-  const z = obj.position.z;
-  if (z < COLLISION.slabNear || z > COLLISION.slabFar) return false;
-  const dx = obj.position.x - px;
-  const dy = obj.position.y - py;
-  const s = scale === undefined ? COLLISION.forgiveness : scale;
-  return (dx * dx + dy * dy) < rad * rad * s;
-}
-
-/**
- * Swept version of the same test.
+ * Does a moving hazard touch the ship this frame.
  *
  * The ship is modelled as a vertical column at (px, py) spanning the collision
- * slab in z, which is exactly what the old point test assumed, only now the
- * moving object is a segment rather than a dot. The segment is clipped to the
- * slab first, then the closest approach in x and y decides the hit.
+ * slab in z, and the hazard as the segment it covered this frame rather than
+ * the point it happened to land on. The segment is clipped to the slab first,
+ * then the closest approach in x and y decides the hit.
  *
  * This is what stops a fast bolt or a fast slug from stepping straight over
  * the player between two frames.
@@ -794,14 +819,24 @@ function mine(rock) {
   const got = Math.min(rock.userData.yield, holdFree());
 
   if (got > 0) {
+    // Space again, so the next fill is worth calling out immediately.
+    leg.holdWasFull = false;
     S.ore[key] += got;
     S.stats.oreMined += got;
     leg.oreMined += got;
     puff(rock.position, ORE[key].col, FX.puffRockMine);
     emit('rock:mine', { ore: key, amount: got, pos: rock.position.clone() });
   } else {
-    puff(rock.position, 0x888888, FX.puffFoeHit);
-    emit('hold:full', { ore: key, pos: rock.position.clone() });
+    puff(rock.position, ROCKS.fullColour, FX.puffFoeHit);
+    // Said at once when the hold fills, then only now and then. Once full,
+    // every chunk mined reports it, so a wreck shedding five loads used to
+    // fire five identical toasts that overwrote each other as the reward for
+    // winning the fight, and the rest of the leg was a toast every second.
+    if (!leg.holdWasFull || leg.holdFullCool <= 0) {
+      leg.holdWasFull = true;
+      leg.holdFullCool = ROCKS.holdFullQuiet;
+      emit('hold:full', { ore: key, pos: rock.position.clone() });
+    }
   }
 }
 
@@ -822,14 +857,19 @@ function steal(pos, hitPos) {
     return false;
   }
 
-  const goodOptions = Object.keys(S.goods).filter(g => S.goods[g] > 0);
-  if (goodOptions.length) {
-    const gk = goodOptions[0];
+  // Never the contract's crates. The mid flight workbench drains the hold, so
+  // the pilot who works it hardest is the one whose only cargo is crates, and
+  // losing the contract crate to a coin flip loses a leg they could not have
+  // saved. The economy owns that rule, this only obeys it.
+  const gk = stealableGood();
+  if (gk) {
     S.goods[gk]--;
     emit('grabber:steal', { kind: 'good', good: gk, amount: 1, pos });
     return false;
   }
 
+  // Nothing aboard it is allowed to carry off, so it takes it out on the hull.
+  // This can end the leg, and the boolean has to survive all the way up.
   emit('grabber:steal', { kind: 'nothing', amount: 0, pos });
   return damage(FOES.grabber.emptyHandedDamage, 'grab', hitPos);
 }
