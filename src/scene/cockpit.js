@@ -221,13 +221,25 @@ export function buildCockpit() {
 
 /* ---------- the glass capsule ---------- */
 
+/**
+ * The cabin shell.
+ *
+ * THE CAB IS SLUNG UNDER THE GAS BAG. That one fact decides the whole shape:
+ * there is a roof over the pilot's head, not sky, because seven tonnes of
+ * envelope is sitting on top of them. Glass wraps the front, the sides and
+ * well below the floor line, which is where a hauler pilot actually needs to
+ * see, and stops at the roof line. Look up and you get the deckhead, the
+ * hanging rails, and the belly of the bag through the roof lights.
+ */
 function buildCapsule(brass, dark) {
   const R = COCKPIT.capsuleRadius;
+  const G = COCKPIT.glazing;
 
-  // Barely there. Enough to catch a highlight and read as glass, not enough
-  // to fog the view.
+  // Glass from a little above the eye line all the way down under the floor.
+  // thetaStart is measured from straight up, so starting at roofAngle leaves
+  // the crown of the sphere open for the roof to fill.
   const glass = new THREE.Mesh(
-    new THREE.SphereGeometry(R, 28, 20),
+    new THREE.SphereGeometry(R, 28, 18, 0, Math.PI * 2, G.roofAngle, G.sweep),
     new THREE.MeshPhysicalMaterial({
       color: COCKPIT.glassColour,
       transparent: true,
@@ -240,27 +252,69 @@ function buildCapsule(brass, dark) {
   );
   cockpit.add(glass);
 
-  // Meridian ribs, running front to back over the top. Offset by half a step
-  // so that no rib runs straight through the middle of the forward view.
-  const ribGeo = new THREE.TorusGeometry(R, COCKPIT.ribThickness, 6, 40);
+  // Meridian ribs, running down the glazing only. Offset by half a step so
+  // that no rib runs straight through the middle of the forward view.
+  const ribGeo = new THREE.TorusGeometry(
+    R, COCKPIT.ribThickness, 6, 30,
+    // A torus arc measured from the front, swung to match the glazed band.
+    G.sweep
+  );
   const ribStep = Math.PI / COCKPIT.ribCount;
   for (let i = 0; i < COCKPIT.ribCount; i++) {
     const rib = new THREE.Mesh(ribGeo, brass);
     rib.rotation.y = i * ribStep + ribStep / 2;
+    // Roll the arc so it starts at the roof line rather than at the equator.
+    rib.rotation.z = Math.PI / 2 - G.roofAngle;
     cockpit.add(rib);
   }
 
-  // Canopy ring, set above the sightline. A frame member at eye level would
-  // cut the horizon in half, which is the one place it must not be.
-  const equator = new THREE.Mesh(new THREE.TorusGeometry(R * 0.94, 0.014, 6, 44), brass);
-  equator.rotation.x = Math.PI / 2;
-  equator.position.y = 0.27;
-  cockpit.add(equator);
+  // Where the glass meets the roof. This is the top of the window, and it
+  // wants to read as a hard edge, because above it is structure.
+  const header = new THREE.Mesh(
+    new THREE.TorusGeometry(R * Math.sin(G.roofAngle), 0.017, 6, 44), brass
+  );
+  header.rotation.x = Math.PI / 2;
+  header.position.y = R * Math.cos(G.roofAngle);
+  cockpit.add(header);
 
-  const crown = new THREE.Mesh(new THREE.TorusGeometry(R * 0.55, 0.013, 6, 32), brass);
-  crown.rotation.x = Math.PI / 2;
-  crown.position.y = R * 0.80;
-  cockpit.add(crown);
+  /* ---------- the deckhead ---------- */
+
+  // A solid roof, very slightly domed. The gas bag is up there.
+  //
+  // BackSide on purpose: the pilot is inside this cap, so the faces pointing
+  // at them are its back faces. With the default winding the deckhead is
+  // culled and the player looks up through their own roof at open sky.
+  const roof = new THREE.Mesh(
+    new THREE.SphereGeometry(R * 1.005, 24, 10, 0, Math.PI * 2, 0, G.roofAngle),
+    new THREE.MeshStandardMaterial({
+      color: COCKPIT.deckheadColour,
+      roughness: 0.85,
+      metalness: 0.1,
+      flatShading: true,
+      side: THREE.BackSide
+    })
+  );
+  cockpit.add(roof);
+
+  // Hanging rails running fore and aft across the deckhead, so looking up
+  // shows a built thing rather than a blank lid.
+  const railGeo = new THREE.BoxGeometry(0.02, 0.02, R * 1.5);
+  for (let i = -1; i <= 1; i++) {
+    const rail = new THREE.Mesh(railGeo, brass);
+    rail.position.set(i * R * 0.34, R * Math.cos(G.roofAngle) * 0.94, 0);
+    cockpit.add(rail);
+  }
+
+  // The suspension trunks, where the cab is hung off the envelope above.
+  // They pass up through the deckhead and are the reason it is over there.
+  const trunkGeo = new THREE.CylinderGeometry(0.028, 0.034, 0.30, 8);
+  for (let s = -1; s <= 1; s += 2) {
+    for (let f = -1; f <= 1; f += 2) {
+      const trunk = new THREE.Mesh(trunkGeo, brass);
+      trunk.position.set(s * R * 0.44, R * Math.cos(G.roofAngle) + 0.06, f * R * 0.46);
+      cockpit.add(trunk);
+    }
+  }
 
   // Solid floor, so the player is standing on something rather than floating
   // in a bubble over an abyss.

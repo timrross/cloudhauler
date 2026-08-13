@@ -88,16 +88,18 @@ export function buildShip() {
   // Gas envelope.
   const env = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 12), canvasMat);
   env.scale.set(1, 0.78, 2.5);
-  env.position.y = 0.95;
+  env.position.y = SHIP.envelopeY;
   ship.add(env);
-  exteriorOnly.push(env);
+  // Deliberately NOT exterior only. The gas bag is what the cab is slung
+  // under, so from the cockpit it is the ceiling of the world: look up past
+  // the deckhead and there it is.
 
   // Brass banding.
   const bandGeo = new THREE.TorusGeometry(1.42, 0.07, 8, 20);
   for (let b = -1; b <= 1; b++) {
     const band = new THREE.Mesh(bandGeo, brassMat);
     band.rotation.y = Math.PI / 2;
-    band.position.set(0, 0.95, b * 1.5);
+    band.position.set(0, SHIP.envelopeY, b * 1.5);
     band.scale.set(0.8, 0.8, 1);
     ship.add(band);
     exteriorOnly.push(band);
@@ -118,6 +120,20 @@ export function buildShip() {
   ship.add(gun);
   exteriorOnly.push(gun);
 
+  // Suspension cables. Four of them, from the gondola shoulders up into the
+  // envelope, so the ship reads as a bag with a boat hung under it rather
+  // than a lump with a box stuck on.
+  const cableGeo = new THREE.CylinderGeometry(0.035, 0.035, SHIP.envelopeY, 6);
+  for (let sx = -1; sx <= 1; sx += 2) {
+    for (let sz = -1; sz <= 1; sz += 2) {
+      const cable = new THREE.Mesh(cableGeo, brassMat);
+      cable.position.set(sx * 0.52, SHIP.envelopeY * 0.5 - 0.2, sz * 1.15);
+      cable.rotation.z = -sx * 0.11;
+      ship.add(cable);
+      exteriorOnly.push(cable);
+    }
+  }
+
   muzzle = new THREE.Object3D();
   muzzle.position.set(0, -0.35, -2.9);
   ship.add(muzzle);
@@ -125,12 +141,12 @@ export function buildShip() {
   // Tail fins.
   const finMat = scorchable(matte(0xc4342b), 0xc4342b);
   const finV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.9), finMat);
-  finV.position.set(0, 1.1, 3.2);
+  finV.position.set(0, SHIP.envelopeY + 0.15, 3.2);
   ship.add(finV);
   exteriorOnly.push(finV);
 
   const finH = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 0.9), finMat);
-  finH.position.set(0, 0.95, 3.2);
+  finH.position.set(0, SHIP.envelopeY, 3.2);
   ship.add(finH);
   exteriorOnly.push(finH);
 

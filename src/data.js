@@ -141,6 +141,15 @@ export const LEG = {
 export const BOUNDS = { x: 15, y: 8 };
 
 export const SHIP = {
+  /**
+   * How high the gas bag rides above the gondola.
+   *
+   * The cab is UNDERSLUNG: it hangs off the envelope on cables rather than
+   * being buried in it. This number is the gap, and it is why looking up from
+   * the pilot's seat shows a deckhead and then a bag, never open sky.
+   */
+  envelopeY: 2.05,
+
   /** steering acceleration, units per second squared */
   accelX: 90,
   accelY: 70,
@@ -799,6 +808,24 @@ export const COCKPIT = {
    * see what is coming.
    */
   capsuleRadius: 0.78,
+
+  /**
+   * How the cabin is glazed.
+   *
+   * The cab hangs under the gas bag, so there is no glass overhead. Angles are
+   * polar, measured from straight up, which is how SphereGeometry wants them.
+   * roofAngle is where the deckhead stops and the window starts: 62 degrees
+   * puts the header a comfortable way above the eye line without turning the
+   * cabin into a letterbox. The sweep carries the glass down past the floor,
+   * because a hauler pilot needs to see what is below them.
+   */
+  /** the deckhead over the pilot's head, lit from the cabin lamp only */
+  deckheadColour: 0x2b2118,
+
+  glazing: {
+    roofAngle: 62 * Math.PI / 180,
+    sweep: 96 * Math.PI / 180
+  },
   /** vertical brass ribs around the bubble, kept sparse so the view stays open */
   ribCount: 4,
   ribThickness: 0.008,
