@@ -53,7 +53,14 @@ function bot(rng, skill) {
     const d = -r.position.z; if (d > 0 && d < bd) { bd = d; best = r; }
   }
   const keys = I.keys;
-  keys.a = keys.d = keys.w = keys.s = false;
+  keys.a = keys.d = keys.arrowup = keys.arrowdown = false;
+
+  // Full ahead for the whole leg. W and S are the throttle now, and the run in
+  // is measured in distance, so a bot that never opens the throttle simply
+  // hovers until the frame cap and reports a leg that never happened.
+  keys.w = true;
+  keys.s = false;
+
   // skill 1 tracks perfectly, lower values wander and hesitate like a child.
   const slop = (1 - skill) * 9;
   if (best && rng() < 0.35 + skill * 0.65) {
@@ -61,8 +68,8 @@ function bot(rng, skill) {
     const ty = best.position.y + (rng() - 0.5) * slop;
     if (tx - U.px > 0.6) keys.d = true;
     else if (tx - U.px < -0.6) keys.a = true;
-    if (ty - U.py > 0.4) keys.w = true;
-    else if (ty - U.py < -0.4) keys.s = true;
+    if (ty - U.py > 0.4) keys.arrowup = true;
+    else if (ty - U.py < -0.4) keys.arrowdown = true;
   }
   keys[' '] = rng() < 0.4 + skill * 0.5;
 }
@@ -98,6 +105,11 @@ export function flyLeg(o) {
   if (o.goods) for (const k of Object.keys(o.goods)) S.goods[k] = o.goods[k];
   S.mission = o.mission || { good: 'valve', qty: 1, station: 'Vaneport', pay: 50 };
 
+  // You can only lose the contract crate if you cast off carrying it. Without
+  // this the empty hold scenarios reported every leg as a lost crate, which
+  // read as a grabber tearing off cargo that was never aboard.
+  const sailedWithMission = !!(S.mission && S.goods[S.mission.good] >= S.mission.qty);
+
   U.resetFlight();
   startLeg();
   ended = null;
@@ -116,7 +128,7 @@ export function flyLeg(o) {
     // the exact case that made the crate steal dangerous.
     if (o.drainOre) for (const k of D.ORE_KEYS) S.ore[k] = 0;
     if (o.fire !== false) bot(rng, o.skill === undefined ? 1 : o.skill);
-    else { I.keys[' '] = false; }
+    else { I.keys[' '] = false; I.keys.w = true; }   // still flies, just holds fire
 
     const L = currentLeg();
     if (L && L.boss && trace.bossOn < 0) trace.bossOn = L.t;
@@ -130,7 +142,7 @@ export function flyLeg(o) {
     if (trace.bossOn >= 0 && trace.bossGone < 0 && (!L2 || !L2.boss)) trace.bossGone = L2 ? L2.t : t;
   }
 
-  const missionShort = !!(S.mission && S.goods[S.mission.good] < S.mission.qty && o.goods);
+  const missionShort = sailedWithMission && S.goods[S.mission.good] < S.mission.qty;
   const res = endLeg(!!ended);
   Math.random = realRandom;
   return { crashed: !!ended, frames, secs: t, trace, kids: world.children.length, res, missionShort };

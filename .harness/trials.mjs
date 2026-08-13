@@ -117,6 +117,9 @@ const ok = (name, cond, extra) => {
   for (let off = 0; off <= 6.0; off += 0.1) {
     st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
     U.resetFlight(); L.startLeg();
+    // The world only streams past when the engines are open, so the sweep has
+    // to hold the throttle ahead or the chunk sits out there forever.
+    KEYS.w = true;
     // Fix the chunk scale so the sweep is comparable across offsets.
     const r = E.spawnRock(off, 0, -140);
     r.scale.setScalar(1.35);
