@@ -17,6 +17,7 @@ import { buildSky, updateSky } from './scene/sky.js';
 import { buildShip, spinProps, idleFloat } from './scene/ship.js';
 import { buildCockpit, updateCockpit } from './scene/cockpit.js';
 import { buildStation, updateStation } from './scene/station.js';
+import { buildWaypoint, updateWaypoint, hideWaypoint } from './scene/waypoint.js';
 import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
 import { initInput, releaseAll, clearPointerAim } from './flight/input.js';
@@ -43,6 +44,7 @@ function boot() {
   buildShip();
   buildCockpit();
   buildStation();
+  buildWaypoint();
   initInput();
   setView(S.view);
   // A pure subscriber. It listens to the bus and owns its own mute control.
@@ -148,6 +150,8 @@ function tick() {
   spinProps(dt);
   // The dock reads the leg clock itself, so it needs no help from the modes.
   updateStation(t);
+  // A real point in the sky rather than a number on the glass.
+  if (flying) updateWaypoint(t); else hideWaypoint();
 
   if (flying) {
     stepFlight(dt, t);

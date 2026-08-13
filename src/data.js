@@ -700,8 +700,13 @@ export const CAMERA = {
     fov: 62,
     followX: 0.45,
     followY: 0.45,
-    height: 3.2,
-    distance: 14,
+    /**
+     * Set against the raised gas bag, whose crown now reaches about y 3.2.
+     * The old 3.2 by 14 put the lens level with the top of the envelope and
+     * close enough that the ship filled the frame.
+     */
+    height: 5.4,
+    distance: 21,
     /** look-at target, as a fraction of ship position, and how far ahead */
     aimX: 0.7,
     aimY: 0.7,
@@ -1861,4 +1866,44 @@ export const AUDIO = {
       doneDur: 1.1, doneGap: 0.12, doneGain: 0.12
     }
   }
+};
+
+
+/* ============================================================
+   THE DESTINATION MARKER
+   ============================================================ */
+
+/**
+ * The waypoint hanging out in the sky where the dock actually is.
+ *
+ * Distances are world units. `holdAt` is the only slightly odd one: the dock
+ * can be two and a half thousand units away at cast off, which is far beyond
+ * the fog and would render as nothing, so the marker is pinned at this range
+ * until the real distance falls inside it and then closes honestly.
+ */
+export const WAYPOINT = {
+  colour: 0x7fd1a6,
+  /** how far ahead the marker is held while the dock is still over the horizon */
+  holdAt: 240,
+  /** a little above the flight line, so it does not sit under the nose */
+  height: 3.2,
+
+  coreSize: 7,
+  ringInner: 3.1,
+  ringOuter: 3.6,
+
+  armLength: 2.6,
+  armThick: 0.34,
+  /** bracket spread, far out and close in */
+  armSpreadFar: 7.4,
+  armSpreadNear: 4.6,
+
+  labelWidth: 26,
+  labelDrop: 8.5,
+
+  baseScale: 1,
+  /** how much bigger it gets across the whole run */
+  growth: 0.55,
+  pulseRate: 2.2,
+  pulseAmp: 0.045
 };
