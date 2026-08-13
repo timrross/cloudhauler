@@ -5,7 +5,7 @@
  * stay cheap: it only touches nodes whose value actually changed.
  */
 
-import { ORE_KEYS, FOES } from '../data.js';
+import { LEG, ORE_KEYS, FOES } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { $ } from './screens.js';
 
@@ -175,7 +175,7 @@ export function syncHUD(leg) {
     setClass('wavetrack', 'calm', calm);
   }
 
-  const legPct = Math.min(100, (leg.t / leg.len) * 100);
+  const legPct = Math.min(100, (leg.dist / LEG.distance) * 100);
   if (Math.abs(legPct - last.legfill) > 0.3) {
     last.legfill = legPct;
     setStyle('legfill', 'width', legPct + '%');

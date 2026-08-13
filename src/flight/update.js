@@ -38,10 +38,13 @@ import { flyShip } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, resetLook } from '../scene/camera.js';
 import { updateCockpit } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
-import { readSteering, readFire, readLook } from './input.js';
+import { readSteering, readFire, readLook, readThrottle } from './input.js';
 
 /** Player position and velocity inside the steering box. */
 export let px = 0, py = 0, vx = 0, vy = 0;
+
+/** Airspeed, units per second. She starts and ends every leg stopped. */
+let speed = 0;
 
 let fireCool = 0;
 
@@ -54,6 +57,7 @@ export function setLegEndHandler(fn) { onEnd = fn; }
 /** Reset the player to the centre of the box. Called on cast off. */
 export function resetFlight() {
   px = py = vx = vy = 0;
+  speed = 0;
   fireCool = 0;
   resetLook();
 }
@@ -67,7 +71,9 @@ export function stepFlight(dt, t) {
   if (!leg) return;
   leg.t += dt;
 
-  const FWD = LEG.forwardSpeed * dt;
+  updateThrottle(dt);
+  const FWD = speed * dt;
+  leg.dist += FWD;
 
   updateSystems(dt);
   steer(dt, t);
@@ -90,8 +96,53 @@ export function stepFlight(dt, t) {
   //
   // The overrun is a safety valve: nothing, not a station keeping hauler and
   // not a bug, is allowed to leave a child flying forever.
-  if (leg.t >= leg.len && !leg.active && leg.t >= leg.runInUntil) { end(false); return; }
-  if (leg.t >= leg.len + LEG.overrun) { end(false); return; }
+  if (leg.dist >= LEG.distance) {
+    // Stamp the moment she covered the ground, so the run in and the safety
+    // valve are both measured from arriving rather than from cast off. A
+    // pilot who dawdled for two minutes still gets their quiet approach.
+    if (leg.arrivedAt < 0) leg.arrivedAt = leg.t;
+    if (!leg.active && leg.t >= leg.runInUntil) { end(false); return; }
+    if (leg.t >= leg.arrivedAt + LEG.overrun) { end(false); return; }
+  }
+}
+
+/* ============================================================
+   THROTTLE
+   ============================================================ */
+
+/**
+ * Wind the engines up or let them run down.
+ *
+ * She is stationary until the pilot asks for way on, and she takes her time
+ * about it in both directions. Rates are expressed as seconds to cross the
+ * whole speed range, which is the way a person thinks about it, and converted
+ * to units per second squared here.
+ *
+ * @param {number} dt
+ */
+function updateThrottle(dt) {
+  const want = readThrottle();
+  const top = LEG.forwardSpeed;
+
+  if (want > 0) {
+    speed = Math.min(top, speed + (top / LEG.spoolUpSeconds) * dt);
+  } else {
+    const seconds = want < 0 ? LEG.brakeSeconds : LEG.spoolDownSeconds;
+    speed = Math.max(0, speed - (top / seconds) * dt);
+  }
+
+  // Snap the last crawling fraction away so she comes to a proper stand, but
+  // ONLY while coasting down. Applied on the way up it clamps each frame's
+  // increment back to zero and she can never leave the dead zone at all.
+  if (want <= 0 && speed < top * LEG.stoppedBelow) speed = 0;
+}
+
+/** Current airspeed, units per second. @returns {number} */
+export function airspeed() { return speed; }
+
+/** Airspeed as a fraction of full ahead. @returns {number} 0 to 1 */
+export function throttleFrac() {
+  return LEG.forwardSpeed > 0 ? speed / LEG.forwardSpeed : 0;
 }
 
 /* ============================================================
@@ -272,6 +323,9 @@ function fire(dt) {
    ============================================================ */
 
 function streamOre(dt) {
+  // New ore arrives because the ship is flying into it. Parked, the field
+  // she is already in is all there is, which is why the cap matters.
+  if (speed <= 0 || rocks.length >= ROCKS.maxLive) return;
   leg.rockTimer -= dt;
   if (leg.rockTimer <= 0) {
     spawnRock();
@@ -281,7 +335,7 @@ function streamOre(dt) {
 
 function scheduleWaves(dt) {
   // No wave may be launched once the dock is in reach, or the run cannot end.
-  if (leg.active || leg.wave >= leg.maxWaves || leg.t >= leg.len) return;
+  if (leg.active || leg.wave >= leg.maxWaves || leg.dist >= LEG.distance) return;
 
   const before = leg.countdown;
   leg.countdown -= dt;
@@ -382,7 +436,9 @@ function updateFoes(dt, t, FWD) {
 
     _prev.copy(o.position);
 
-    o.position.z += FWD * cfg.closeSpeed;
+    // Closing is the player's motion plus the hostile's own engines, floored
+    // so a stopped ship is still something they can reach.
+    o.position.z += Math.max(speed * cfg.closeSpeed, cfg.minClose || 0) * dt;
 
     if (u.kind === 'grabber') {
       // It comes in from the flank and only turns for the ship late, weaving

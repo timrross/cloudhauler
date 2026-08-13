@@ -21,7 +21,7 @@ import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
 import { initInput, releaseAll, clearPointerAim } from './flight/input.js';
 import { startLeg, endLeg, currentLeg } from './flight/leg.js';
-import { stepFlight, resetFlight, setLegEndHandler } from './flight/update.js';
+import { stepFlight, resetFlight, setLegEndHandler, airspeed, throttleFrac } from './flight/update.js';
 
 import { $, show, setHud, toast, hitFlash } from './ui/screens.js';
 import { syncHUD, resetHUD } from './ui/hud.js';
@@ -77,7 +77,10 @@ function boot() {
 
   // Development hook. Handy for poking at the scene from the console, and
   // harmless in the shipped build.
-  window.CH = { S, scene, camera, bus: { on, emit }, tutorial: Tutorial };
+  window.CH = {
+    S, scene, camera, bus: { on, emit }, tutorial: Tutorial,
+    leg: currentLeg, airspeed, throttleFrac
+  };
 
   emit('boot', {});
 }

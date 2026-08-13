@@ -673,10 +673,10 @@ function updateHud(leg) {
   if (!hud.ctx) return;
 
   const station = S.mission ? S.mission.station : 'HOME BUOY';
-  const progress = leg ? Math.max(0, Math.min(1, leg.t / leg.len)) : 0;
-  // The leg is a fixed time, so distance to run follows straight from it.
-  const total = LEG.length * LEG.forwardSpeed;
-  const remaining = total * (1 - progress);
+  const progress = leg ? Math.max(0, Math.min(1, leg.dist / LEG.distance)) : 0;
+  // The run is measured in ground covered, so what is left is simply what has
+  // not been flown yet. A pilot who stops watches this number stop with them.
+  const remaining = LEG.distance * (1 - progress);
 
   const text = station + '|' + formatDistance(remaining);
   if (text === hud.lastText) return;
@@ -1559,7 +1559,7 @@ export function updateCockpit(t, leg, vx) {
   }
 
   // Leg progress.
-  const prog = leg ? Math.max(0.001, Math.min(1, leg.t / leg.len)) : 0.001;
+  const prog = leg ? Math.max(0.001, Math.min(1, leg.dist / LEG.distance)) : 0.001;
   inst.legBar.scale.x = prog * 0.30;
   inst.legBar.position.x = -0.15 + (prog * 0.30) / 2;
 

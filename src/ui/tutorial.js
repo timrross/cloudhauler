@@ -52,7 +52,7 @@ import { $ } from './screens.js';
  * @property {function():boolean} [gate]        is it worth teaching right now
  * @property {string[]} [doneOn]                bus events that complete it
  * @property {function(Object):boolean} [doneWhen]   extra test on the payload
- * @property {'steer'|'fire'|'look'} [doneOnInput]   completed by the hands
+ * @property {'steer'|'throttle'|'fire'|'look'} [doneOnInput]   completed by the hands
  * @property {string[]} [armOn]                 bus events that push it in front
  * @property {function(Object):boolean} [armWhen]    extra test before arming
  * @property {boolean} [armOnly]                never queued, only armed
@@ -109,9 +109,18 @@ const LESSONS = [
   {
     id: 'steer',
     where: 'flight',
-    text: 'Fly with W, A, S and D.',
+    text: 'Hold W for ahead. She is heavy, so give her a moment.',
+    touch: 'Hold a finger on the glass for ahead, and drag to steer.',
+    keys: ['W'],
+    doneOnInput: 'throttle',
+    reward: 'Under way.'
+  },
+  {
+    id: 'steerturn',
+    where: 'flight',
+    text: 'A and D to steer. Arrows to climb and dive. S to slow her down.',
     touch: 'Drag anywhere to steer.',
-    keys: ['W', 'A', 'S', 'D'],
+    keys: ['A', 'D'],
     doneOnInput: 'steer',
     reward: 'That is flying.'
   },
@@ -948,7 +957,9 @@ function viewport(key, fallback) {
 
 /* ---------- the hands ---------- */
 
-const STEER_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
+// W and S are the throttle now, so they teach a different lesson to the rest.
+const THROTTLE_KEYS = ['w', 's'];
+const STEER_KEYS = ['a', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'r', 'f'];
 
 /** How far the mouse has travelled since the look lesson appeared, in screens. */
 let lookTravel = 0;
@@ -964,7 +975,8 @@ let pointerHeld = false;
 
 function onKeyDown(e) {
   const k = (e.key || '').toLowerCase();
-  if (STEER_KEYS.indexOf(k) >= 0) inputHit('steer');
+  if (THROTTLE_KEYS.indexOf(k) >= 0) inputHit('throttle');
+  else if (STEER_KEYS.indexOf(k) >= 0) inputHit('steer');
   else if (k === ' ') inputHit('fire');
 }
 
@@ -978,7 +990,8 @@ function onPointerUp() { pointerHeld = false; }
 function onPointerMove(e) {
   notePointer(e);
   if (e.pointerType === 'touch') {
-    if (pointerHeld) inputHit('steer');
+    // A finger on the glass is both the throttle and the stick on touch.
+    if (pointerHeld) { inputHit('throttle'); inputHit('steer'); }
     return;
   }
   if (!current || current.doneOnInput !== 'look') { lastPointer.has = false; return; }
@@ -1004,7 +1017,7 @@ function notePointer(e) {
   if (current && phase === 'showing') refreshText();
 }
 
-/** @param {'steer'|'fire'|'look'} kind */
+/** @param {'steer'|'throttle'|'fire'|'look'} kind */
 function inputHit(kind) {
   if (!current || phase !== 'showing') return;
   if (current.doneOnInput !== kind) return;

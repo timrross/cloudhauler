@@ -228,8 +228,12 @@ export function readSteering(px, py) {
   let ax = 0, ay = 0;
   if (keys['a'] || keys['arrowleft']) ax -= 1;
   if (keys['d'] || keys['arrowright']) ax += 1;
-  if (keys['w'] || keys['arrowup']) ay += 1;
-  if (keys['s'] || keys['arrowdown']) ay -= 1;
+
+  // Climb and dive. W and S are the throttle now, so height moves to the
+  // arrows, with R and F for anyone whose hand is already on the left of
+  // the keyboard.
+  if (keys['arrowup'] || keys['r']) ay += 1;
+  if (keys['arrowdown'] || keys['f']) ay -= 1;
 
   // Keys pressed this frame already revoked the pointer's claim on keydown.
   // This guard only covers the frame in which both arrive at once.
@@ -244,6 +248,20 @@ export function readSteering(px, py) {
   _steer.ax = ax;
   _steer.ay = ay;
   return _steer;
+}
+
+/**
+ * What the pilot is asking the engines for.
+ *
+ * @returns {number} 1 ahead, -1 braking, 0 to let her coast
+ */
+export function readThrottle() {
+  // Touch has no keys, so a finger on the glass means ahead. A child dragging
+  // to steer expects to be going somewhere while they do it.
+  if (touchActive && pointerDown) return 1;
+  const ahead = keys['w'] ? 1 : 0;
+  const brake = keys['s'] ? 1 : 0;
+  return ahead - brake;
 }
 
 const _steer = { ax: 0, ay: 0 };

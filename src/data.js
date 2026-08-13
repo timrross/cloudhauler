@@ -78,11 +78,35 @@ export const LEG = {
    */
   length: 78,
   /**
-   * How fast the world streams at the player, units per second.
-   * This is an airship, not a jet. It should feel like a heavy thing
-   * pushing through cloud, with time to look around and pick a target.
+   * Top speed, units per second, reached only at full throttle.
+   *
+   * This is an airship, not a jet. It should feel like a heavy thing pushing
+   * through cloud, with time to look around and pick a target.
    */
   forwardSpeed: 34,
+
+  /* ---------- throttle ----------
+   *
+   * The ship does not move until the pilot asks it to. Holding forward winds
+   * the engines up, releasing lets her coast down to a stop. A gas bag the
+   * size of a house does not change its mind quickly, so both take a while,
+   * and that weight is the whole point of flying a hauler.
+   *
+   * Because speed is now the player's business, the leg is measured in
+   * DISTANCE rather than in seconds. Sitting still costs you nothing but time,
+   * and the dock never gets any closer.
+   */
+
+  /** how far the whole run is, units. At full throttle that is about 78s. */
+  distance: 34 * 78,
+  /** seconds of held forward to go from a standstill to full speed */
+  spoolUpSeconds: 4.5,
+  /** seconds to coast from full speed back to a standstill */
+  spoolDownSeconds: 6.0,
+  /** braking is faster than coasting, but only just */
+  brakeSeconds: 3.0,
+  /** below this fraction of top speed she is treated as stopped */
+  stoppedBelow: 0.02,
   /** waves per leg */
   maxWaves: 4,
   /** seconds of quiet before the first wave */
@@ -209,6 +233,8 @@ export const ROCKS = {
    * sedate cruise the chunks linger in view for longer, so they are seeded
    * further apart to keep the sky from turning into gravel.
    */
+  /** most chunks allowed in the sky at once, so hovering cannot pile them up */
+  maxLive: 26,
   spawnMin: 0.85,
   spawnMax: 1.5,
   /** geometry radius range */
@@ -277,6 +303,12 @@ export const ROCKS = {
 export const FOES = {
   stinger: {
     hp: 2,
+    /**
+     * Slowest she may close, units per second, whatever the player's throttle.
+     * Hostiles have engines of their own: a pilot who stops is not safe, they
+     * have simply chosen to fight where they are.
+     */
+    minClose: 11,
     /** closing speed as a multiple of the world stream speed */
     closeSpeed: 0.72,
     /** how strongly it tracks the player, per second */

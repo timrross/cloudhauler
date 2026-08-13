@@ -56,6 +56,12 @@ export function currentLeg() { return leg; }
 export function startLeg() {
   leg = {
     t: 0,
+    /** Ground covered so far, units. The run in is measured in distance,
+     *  because speed is the pilot's business now and sitting still must not
+     *  bring the dock any closer. */
+    dist: 0,
+    /** leg.t at which the ground was covered, or -1 while still out there. */
+    arrivedAt: -1,
     len: LEG.length,
     wave: 0,
     maxWaves: LEG.maxWaves,
@@ -77,7 +83,7 @@ export function startLeg() {
     runInUntil: 0,
     boss: null,
     bossReady: false,
-    breakOff: LEG.length
+    breakOff: Infinity
   };
   clearWorld();
   S.stats.legsFlown++;
@@ -103,7 +109,9 @@ export function startLeg() {
 function bossWave(wave) {
   if (wave < leg.maxWaves) return false;
   if (S.runs < FOES.hauler.fromRun) return false;
-  return leg.len - leg.t >= FOES.hauler.minWindow;
+  // Enough ground left that the fight is not happening on the dock's doorstep.
+  // Measured in distance, because a hovering pilot has all the time they like.
+  return LEG.distance - leg.dist >= FOES.hauler.minWindow * LEG.forwardSpeed;
 }
 
 /** Send in the next wave. */
@@ -113,7 +121,7 @@ export function startWave() {
   if (bossWave(leg.wave)) {
     // The window is fixed the moment it launches, so nothing later can shorten
     // it, and the leg end test in update.js honours the same clock.
-    leg.breakOff = Math.max(leg.len, leg.t + FOES.hauler.minWindow);
+    leg.breakOff = leg.t + FOES.hauler.minWindow;
     leg.boss = spawnFoe('hauler');
     leg.bossReady = false;
     emit('foe:spawn', { kind: 'hauler' });
