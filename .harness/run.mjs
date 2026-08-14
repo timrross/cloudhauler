@@ -12,7 +12,7 @@ for (let i = 0; i < N; i++) {
     seed: 1000 + i,
     dtMode: dtModes[i % 3],
     runs: i % 4 === 0 ? 0 : 3,
-    hullMax: 100 + (i % 5) * 30,
+    hullMax: 30 + (i % 3) * 10,
     hold: 24 + (i % 3) * 12,
     gunLevel: 1 + (i % 3),
     ore: (i % 3) * 8,

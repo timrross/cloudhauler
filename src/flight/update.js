@@ -188,12 +188,12 @@ function systemRestored(system) {
  * and never twice in quick succession. A ten year old can hold one thing being
  * wrong with the ship in their head. Two is just noise.
  *
- * @param {number} share the hit as a fraction of max hull
+ * @param {number} plates the hit, in hull plates
  * @returns {'engine'|'gun'|null}
  */
-function breakSystem(share) {
+function breakSystem(plates) {
   if (leg.systemGrace > 0) return null;
-  if (share < SHIP.systemHitFraction) return null;
+  if (plates < SHIP.systemHitPlates) return null;
   if (leg.engineDown > 0 || leg.gunDown > 0) return null;
   if (Math.random() >= SHIP.systemChance) return null;
 
@@ -224,15 +224,16 @@ export function damage(n, source, pos) {
   const hull = Math.max(0, S.hull);
   const hullMax = S.hullMax;
   const frac = hullMax > 0 ? hull / hullMax : 0;
-  const share = hullMax > 0 ? n / hullMax : 0;
 
   // A word for how hard it landed, so effects do not have to invent a scale.
-  const severity = share >= SHIP.heavyHitFraction ? 'heavy'
-    : (share < SHIP.grazeHitFraction ? 'graze' : 'hit');
+  // Judged on the plates it cost, not on the share of the hull, so a blow
+  // means the same thing whatever armour is bolted on behind it.
+  const severity = n >= SHIP.heavyHitPlates ? 'heavy'
+    : (n <= SHIP.grazeHitPlates ? 'graze' : 'hit');
 
   // Nothing gets knocked loose by the blow that ends the run. The abort screen
   // is the story at that point.
-  const system = hull > 0 ? breakSystem(share) : null;
+  const system = hull > 0 ? breakSystem(n) : null;
 
   emit('ship:damage', {
     amount: n,

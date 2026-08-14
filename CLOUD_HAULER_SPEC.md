@@ -54,7 +54,7 @@ S = {
   scrip: 0,                                     // currency
   ore:   { ferrite, cobalt, aetherite },        // raw materials
   goods: { valve, coil, ballast },              // crafted items
-  hull: 100, hullMax: 100,                      // health
+  hull: 30, hullMax: 30,                        // health, counted in plates
   hold: 24,                                     // ore capacity
   gunLevel: 1,                                  // 1 to 3, controls fire rate
   jobs: [],                                     // 3 offered contracts
@@ -84,7 +84,8 @@ leg = {
 - Ore chunks spawn every 0.45 to 0.85 seconds, random type, yield 2 to 4.
 - Player slugs travel at 260 u/s, tested against rocks first then hostiles.
 - Waves: 4 per leg, wave n has `2 + n` hostiles. First wave lands 9 seconds in, subsequent waves 9 seconds after the previous one is cleared.
-- Hostile types: **stinger** (2 hp, fires homing-ish bolts, 9 damage on hit, 12 on ram) and **grabber** (3 hp, closes fast, steals up to 4 ore or one crafted good on contact). Grabbers appear from wave 2 onward at 45 percent weight.
+- Hostile types: **stinger** (2 hp, fires homing-ish bolts, 1 plate on hit, 3 on ram) and **grabber** (7 hp closing, 2 once latched, steals up to 4 ore or one spare crate after a one second latch). Grabbers appear from wave 2 onward at 45 percent weight, climbing per wave.
+- The hull is counted in **plates**, not points: 30 on a fresh ship, 50 fully plated, and every blow costs 1, 2 or 3 of them. See the note on `START` in `data.js` for why.
 - Collision is a cheap 2D radial test in the z slab between -6 and +6.
 
 **Arrival (`#s_arrival`)** — ledger screen. If the mission goods are in the hold, they are consumed, scrip is paid, and three fresh jobs are rolled.
@@ -101,7 +102,7 @@ Ballast Charge   = 4 ferrite + 2 aetherite     base pay 62 per unit
 
 Contract pay is `base * qty + rand(0, 25)`. Quantities are 1 to 3.
 
-Upgrades: patch hull (`max(10, missing * 1.6)` scrip), extend hold (150, +12 space), tune gun (220, faster fire, capped at level 3), bolt on plating (200, +25 max hull).
+Upgrades: patch hull (`max(5, missing * 5)` scrip), extend hold (140, +12 space, capped at 48), tune gun (300, faster fire, capped at level 3), bolt on plating (280, +10 max hull, capped at 50). Every rung has a ceiling, so there is such a thing as a finished ship.
 
 The economy is unbalanced and untested beyond a few runs. See section 6.
 
@@ -132,8 +133,8 @@ Note for whoever is testing: `localStorage` throws or silently fails in some san
   "scrip": 340,
   "ore": { "ferrite": 12, "cobalt": 4, "aetherite": 7 },
   "goods": { "valve": 1, "coil": 0, "ballast": 0 },
-  "hull": 78,
-  "hullMax": 125,
+  "hull": 25,
+  "hullMax": 40,
   "hold": 36,
   "gunLevel": 2,
   "jobs": [ { "good": "valve", "qty": 2, "station": "Vaneport", "pay": 96 } ],
@@ -144,6 +145,8 @@ Note for whoever is testing: `localStorage` throws or silently fails in some san
 ```
 
 `mode` and `leg` are never serialised. A save always restores the player to the deck.
+
+A logbook written before the hull was rescaled to plates is recognised on load by a `hullMax` above the plating ceiling, and is converted rather than clipped: the plates the player actually bought are re-bought at the new prices and the hull is kept at the same fraction of its maximum. Clipping instead would hand a player who never bought a plate a fully plated ship and delete the upgrades of one who did.
 
 ### 3.4 Save points
 
@@ -200,8 +203,8 @@ function loadGame() {
 
   // merge defensively, never trust the blob
   S.scrip    = num(d.scrip, 0);
-  S.hull     = num(d.hull, 100);
-  S.hullMax  = num(d.hullMax, 100);
+  S.hull     = num(d.hull, 30);
+  S.hullMax  = num(d.hullMax, 30);
   S.hold     = num(d.hold, 24);
   S.gunLevel = clamp(num(d.gunLevel, 1), 1, 3);
   S.runs     = num(d.runs, 0);

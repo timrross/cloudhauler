@@ -12,8 +12,15 @@
  * coerced on the way in.
  */
 
-import { SAVE_KEY, SAVE_VERSION, SAVE_DEBOUNCE_MS, ORE_KEYS, GOOD_KEYS, GOOD_NAME, STATIONS, JOBS, START, GUN } from './data.js';
+import { SAVE_KEY, SAVE_VERSION, SAVE_DEBOUNCE_MS, ORE_KEYS, GOOD_KEYS, GOOD_NAME, STATIONS, JOBS, START, GUN, UPGRADES } from './data.js';
 import { S, freshStats } from './state.js';
+
+/**
+ * The hull scale a logbook may have been written on before the rescale to
+ * plates. Kept here rather than in data.js because it is not tuning, it is
+ * history, and nothing in the game may read it except the migration below.
+ */
+const OLD_SCALE = { hullMax: 100, plateAmount: 25 };
 
 /**
  * Probed once at boot. If false, every save call is a no-op and the deck
@@ -159,8 +166,34 @@ export function loadGame() {
 
   // Merge defensively. Never trust the blob.
   S.scrip    = Math.max(0, Math.round(num(d.scrip, 0)));
-  S.hullMax  = Math.max(1, Math.round(num(d.hullMax, START.hullMax)));
-  S.hull     = Math.min(S.hullMax, Math.max(0, Math.round(num(d.hull, START.hull))));
+
+  /*
+   * The hull used to be a hundred abstract points and is now thirty plates.
+   *
+   * A logbook written before that is unmistakable, because the old scale
+   * started at a hundred and the new one stops at fifty, so anything above
+   * the plating ceiling can only have come from the old game. Simply clamping
+   * it would hand a player who never bought a plate a fully plated hull, tell
+   * them on the deck that there is nothing left to buy, and quietly delete
+   * the 560 scrip of upgrades that a player who DID buy them had paid for.
+   *
+   * So it is converted rather than clipped: count the plates they actually
+   * bought at the old prices, buy them again at the new ones, and keep the
+   * hull at the same fraction of its maximum they arrived with.
+   */
+  const rawMax = Math.max(1, Math.round(num(d.hullMax, START.hullMax)));
+  const rawHull = Math.max(0, Math.round(num(d.hull, START.hull)));
+
+  if (rawMax > UPGRADES.plate.maxHullMax) {
+    const boughtPlates = Math.max(0, Math.round((rawMax - OLD_SCALE.hullMax) / OLD_SCALE.plateAmount));
+    S.hullMax = Math.min(UPGRADES.plate.maxHullMax,
+      START.hullMax + boughtPlates * UPGRADES.plate.amount);
+    const wear = rawMax > 0 ? Math.min(1, rawHull / rawMax) : 1;
+    S.hull = Math.max(1, Math.round(S.hullMax * wear));
+  } else {
+    S.hullMax = rawMax;
+    S.hull = Math.min(S.hullMax, rawHull);
+  }
   S.hold     = Math.max(1, Math.round(num(d.hold, START.hold)));
   S.gunLevel = intIn(d.gunLevel, 1, GUN.maxLevel, START.gunLevel);
   S.runs     = Math.max(0, Math.round(num(d.runs, 0)));

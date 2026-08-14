@@ -53,10 +53,26 @@ export const STATIONS = [
    STARTING STATE
    ============================================================ */
 
+/**
+ * Hull is counted in PLATES, not in a hundred abstract points.
+ *
+ * A hundred point hull with nine point bolts is a number a child cannot hold
+ * in their head and cannot do arithmetic on: "seventy three" tells them
+ * nothing about how many more hits they have in them. Thirty plates and a
+ * bolt that costs one of them does, and the same rescale is what stops a leg
+ * ending as fast as it did. Bolts were the killer, roughly fifteen a leg at
+ * nine points each, which is more than a whole hull. At one plate each they
+ * are half of one.
+ *
+ * Every threshold in the game that reads the hull does so as a FRACTION of
+ * the maximum, so this scale can move again without chasing constants around.
+ * The two that are not fractions, the abort floor and the refit price, sit
+ * next to their own comments below.
+ */
 export const START = {
   scrip: 0,
-  hull: 100,
-  hullMax: 100,
+  hull: 30,
+  hullMax: 30,
   hold: 24,
   gunLevel: 1,
   /** Default camera. Cockpit is the headline view, chase is the alternative. */
@@ -198,14 +214,42 @@ export const SHIP = {
 
   /* ---------- damage model ---------- */
 
-  /** a hit worth this fraction of max hull or more reads as a heavy blow */
-  heavyHitFraction: 0.10,
-  /** under this fraction it is only a graze */
-  grazeHitFraction: 0.045,
-  /** only a hit of at least this fraction can knock a system out */
-  systemHitFraction: 0.07,
-  /** chance that a qualifying hit knocks something loose */
-  systemChance: 0.4,
+  /**
+   * How hard a blow reads, in PLATES rather than as a share of the hull.
+   *
+   * A share was right when the hull was a hundred abstract points and the
+   * damage numbers were large. On the plate scale it breaks the moment you
+   * bolt armour on: a ram is a tenth of a fresh hull and reads as heavy, then
+   * you buy one plate and the same ram is 7.5 per cent and nothing in the
+   * game is ever heavy again. What a blow feels like is a fact about the
+   * blow, not about how much armour happens to be behind it.
+   */
+  heavyHitPlates: 3,
+  grazeHitPlates: 1,
+  /**
+   * Plates a blow must cost before it can knock a system out.
+   *
+   * In plates for the same reason as the two above: as a share of the hull it
+   * meant a fully plated ship was immune to battle damage and a fresh one was
+   * not, which is backwards and was never intended. One plate means any real
+   * hit can cost you the engine, which is what a nine point bolt against a
+   * hundred point hull did before the rescale. What makes a knockout rare is
+   * the grace window below, not this.
+   */
+  systemHitPlates: 1,
+  /**
+   * Chance that a qualifying hit knocks something loose.
+   *
+   * Down from 0.4, and the reason is worth writing down because the number
+   * looks arbitrary. Every blow now clears the bar above, chunk strikes
+   * included, where before a chunk was too light to count and a bolt against
+   * a plated hull was too. So the same 0.4 landed a failure roughly twice as
+   * often as the old game did, on exactly the pilot this rescale was meant to
+   * be kinder to. Measured over 120 legs a side, this lands about a third of
+   * a failure a leg for a good pilot and two thirds for a poor one, against
+   * the old game's half and two thirds.
+   */
+  systemChance: 0.15,
   /** seconds a knocked out system stays down before the crew patch it */
   systemDownSeconds: 6,
   /** seconds of immunity after a system comes back, so nobody is chain jammed */
@@ -277,10 +321,10 @@ export const ROCKS = {
    * It is kept low and paired with a lit up hazard state and a grace window
    * below, so a strike teaches rather than grinds.
    */
-  crashDamage: 4,
+  crashDamage: 1,
   /**
    * Seconds after a strike during which further chunks only clang off. Stops
-   * a single drift through a cluster from taking a third of the hull.
+   * a single drift through a cluster from costing several plates at once.
    */
   crashGrace: 0.7,
   /**
@@ -332,8 +376,8 @@ export const FOES = {
     closeSpeed: 0.72,
     /** how strongly it tracks the player, per second */
     track: 0.55,
-    /** damage when it rams the ship */
-    ramDamage: 12,
+    /** damage when it rams the ship. The heaviest single blow in the game. */
+    ramDamage: 3,
     /** seconds between shots */
     fireCoolMin: 1.4,
     fireCoolMax: 2.6,
@@ -380,7 +424,7 @@ export const FOES = {
     /** most ore it can take in one grab */
     stealMax: 4,
     /** damage if it latches on and finds nothing it can carry off */
-    emptyHandedDamage: 8,
+    emptyHandedDamage: 2,
     /** its own body radius. The collision radius is this plus SHIP.hitRadius */
     hitRadius: 1.5,
     colour: 0x9d4fd1,
@@ -483,7 +527,12 @@ export const FOES = {
 
   bolt: {
     speed: 62,
-    damage: 9,
+    /**
+     * One plate. Bolts are far and away the commonest thing that hits the
+     * ship, about fifteen a leg, so this number more than any other decides
+     * whether a run ends at the dock or in the cloud.
+     */
+    damage: 1,
     /** its own radius. The collision radius is this plus SHIP.hitRadius */
     hitRadius: 0.4,
     despawnZ: 25,
@@ -534,7 +583,12 @@ export const COLLISION = {
 /** Hull left after an aborted run, and the floor under it. */
 export const ABORT = {
   hullFraction: 0.4,
-  hullFloor: 35,
+  /**
+   * Plates, not a fraction, so it has to move with the scale above. It must
+   * also stay under START.hullMax or a limping ship would come home with more
+   * hull than it can hold.
+   */
+  hullFloor: 10,
   /** fraction of each ore type jettisoned */
   oreLossFraction: 0.5
 };
@@ -583,7 +637,16 @@ export const SPOT = {
 };
 
 export const UPGRADES = {
-  repair: { cost: 40,  perMissingHull: 1.6, minCost: 10 },
+  /**
+   * `perMissingHull` is scrip per PLATE, so it moved with the hull scale. A
+   * full refit of a thirty plate hull costs 150, near enough the 160 the same
+   * hull cost when it was a hundred points at 1.6 apiece. The refit is the
+   * game's one recurring scrip sink and it has to stay worth caring about.
+   *
+   * `minCost` is one plate's price, so the floor does not quietly charge
+   * double for the first plate the way a leftover 10 did.
+   */
+  repair: { perMissingHull: 5, minCost: 5 },
   /**
    * The cheapest rung, and deliberately so.
    *
@@ -595,8 +658,8 @@ export const UPGRADES = {
    */
   hold:   { cost: 140, amount: 12, max: 48 },
   gun:    { cost: 300 },
-  /** plating stops here, for the same reason */
-  plate:  { cost: 280, amount: 25, maxHullMax: 150 }
+  /** plating stops here, for the same reason. Plates, on the hull scale. */
+  plate:  { cost: 280, amount: 10, maxHullMax: 50 }
 };
 
 /**
@@ -638,27 +701,32 @@ export const FLIGHT_WORK = {
    * for survival that a child can read at a glance, and the manifest on the
    * HUD already shows the price going down.
    *
-   * The rate is set against the deck refit, which costs 1.6 scrip per point of
-   * hull. 6 ferrite for 10 hull is 0.6 ferrite a point, and a marginal ferrite
-   * fetches about 4 scrip on the spot market, so a patch runs about 2.4 scrip a
-   * point. Half again dearer than the refit, on purpose: patching must never be
+   * The rate is set against the deck refit, which costs 5 scrip per plate.
+   * 4 ferrite for 2 plates is 2 ferrite a plate, and a marginal ferrite
+   * fetches about 4 scrip on the spot market, so a patch runs about 8 scrip a
+   * plate. Half again dearer than the refit, on purpose: patching must never be
    * the cheap way to keep a ship alive, or the refit stops being bought and the
    * game loses its one recurring scrip sink.
    *
-   * `perLeg` is the harder limit. Ore is abundant enough that price alone
-   * cannot stop a pilot standing at the bay between waves, so the bay simply
-   * carries a fixed number of plates.
+   * `perLeg` is the harder limit, and it had to come down with the hull. Ore
+   * is abundant enough that price alone cannot stop a pilot standing at the
+   * bay between waves, so the bay carries a fixed number of kits. Measured
+   * damage is about three plates a leg for a good pilot and six for a poor
+   * one; two kits of two plates is four, so a careful pilot can very nearly
+   * undo a leg and a struggling one cannot. Before this it was nine plates
+   * against six of damage, which meant arriving home at full hull every time
+   * and never buying a refit again.
    */
   patch: {
-    /** which ore the patch is beaten out of */
+    /** which ore the kit is beaten out of */
     ore: 'ferrite',
-    cost: 6,
-    /** hull restored per patch */
-    hull: 10,
+    cost: 4,
+    /** plates restored per kit */
+    hull: 2,
     /** seconds between patches, so the pilot is tied up while drifters close */
     cooldown: 1.2,
-    /** plates carried per leg. Never enough to out-heal a bad run. */
-    perLeg: 3
+    /** patch kits carried per leg. Never enough to out-heal a bad run. */
+    perLeg: 2
   }
 };
 
@@ -847,9 +915,30 @@ export const COCKPIT = {
     roofAngle: 62 * Math.PI / 180,
     sweep: 96 * Math.PI / 180
   },
-  /** vertical brass ribs around the bubble, kept sparse so the view stays open */
-  ribCount: 4,
+  /**
+   * The brass cage around the glazed bubble.
+   *
+   * ONE evenly spaced ring of meridians, offset by half a step so that none
+   * of them runs down the middle of the forward view. The two nearest dead
+   * ahead are drawn thick, and those are the windscreen's mullions: the pane
+   * the pilot flies through is a window in a frame rather than an unbroken
+   * bubble. Every other member is a hair thin rib you are not meant to notice.
+   *
+   * Making them one ring rather than two independent sets is what stops the
+   * mullions being a coincidence that has to be maintained by hand. Change
+   * `meridians` and the frames simply move with the cage, still symmetric,
+   * still half a step off centre, with no member hidden inside another.
+   *
+   * At 8 the members sit every 45 degrees and the mullions land 22.5 either
+   * side of dead ahead, which frames the view without crowding the nose.
+   */
+  meridians: 8,
   ribThickness: 0.008,
+  /**
+   * Kept under capsuleRadius minus FX.crackRadius, or the frames would erupt
+   * through the shell the battle damage cracks are drawn on.
+   */
+  mullionThickness: 0.023,
   /** the deck plate the capsule sits on, below the eye */
   deckY: -0.40,
   /**
@@ -877,10 +966,22 @@ export const COCKPIT = {
    * The projected head up display, floating just inside the canopy glass.
    * Shows where you are going and how far is left to run.
    */
+  /**
+   * The projected head up display, floating just inside the canopy glass.
+   *
+   * Narrow enough to sit INSIDE the two window mullions. At 0.62 it was wider
+   * than the frames, so the brass crossed both ends of it and the destination
+   * and the distance were read over lit metal. The projection does not depth
+   * test, so it is not occluded, it just loses its contrast on the one
+   * instrument that says where the ship is going.
+   *
+   * The bound is width/2 < tan(mullion yaw) * |z|, which at 22.5 degrees and
+   * this z is 0.497.
+   */
   hud: {
     y: 0.175,
     z: -0.60,
-    width: 0.62,
+    width: 0.46,
     height: 0.155,
     tilt: -0.12
   },
@@ -944,9 +1045,16 @@ export const COCKPIT = {
    * for a scale that depends on a tuning number.
    */
   dialFaces: {
+    /**
+     * Read as a proportion, not in plates. The needle is a fraction of
+     * whatever the hull maximum happens to be, and plating moves that
+     * maximum, so a face painted with numbers would start lying the moment
+     * the first plate was bolted on. The exact plate count is on the flat
+     * gauge in the corner, which can afford to be rewritten every frame.
+     */
     hull: {
       bands: [[0, 0.32, '#7d1d16'], [0.32, 0.55, '#8a6f1c'], [0.55, 1, '#2f5c46']],
-      marks: [[0, '0'], [0.5, '50'], [1, '100']]
+      marks: [[0, '0'], [0.5, 'HALF'], [1, 'FULL']]
     },
     hold: {
       bands: [[0, 0.85, '#2f5c46'], [0.85, 1, '#7d1d16']],
@@ -1290,7 +1398,13 @@ export const SKY = {
   cloudSpreadX: 160,
   cloudSpreadY: 70,
   cloudDepth: 430,
-  /** cloud stream speed in flight, and while on a menu */
+  /**
+   * Cloud stream speed at full ahead, and the drift that is always there.
+   *
+   * The idle figure is weather moving past a ship that is not, so it is the
+   * floor rather than a separate case: parked on the deck or stopped mid leg,
+   * the sky still breathes.
+   */
   cloudSpeedFlight: 52,
   cloudSpeedIdle: 16,
   cloudRecycleZ: 40,
@@ -1300,12 +1414,43 @@ export const SKY = {
    * canopy. One LineSegments draw call for the lot. This is most of what makes
    * the ship feel fast, because the clouds themselves are far away and slow.
    * Suppressed under prefers-reduced-motion.
+   *
+   * They belong to SPEED, not to being in flight. A ship sitting at a dead
+   * stop with vapour tearing past the glass is telling the pilot a lie about
+   * the one thing the throttle is for, so both how many you can see and how
+   * fast they run come off the airspeed.
    */
   streakCount: 34,
+  /** streak travel at full ahead. Below that it scales with the airspeed. */
   streakSpeed: 210,
+  /**
+   * Airspeed, as a fraction of full ahead, at which streaks begin to show and
+   * at which they are at full strength.
+   *
+   * The floor is not zero: at a slow crawl out of the buoy there should be
+   * nothing on the glass at all, or the effect goes back to being decoration
+   * that happens to be on. Between the two the opacity ramps, so opening the
+   * throttle visibly summons them.
+   */
+  streakFromSpeed: 0.06,
+  streakFullSpeed: 0.65,
+  /**
+   * How fast the streaks fade toward whatever the current speed asks for.
+   *
+   * A RATE, not a duration: it is multiplied by the frame step, so a larger
+   * number fades faster. At 3 a full strength field is gone in a bit over a
+   * second, which lets easing off the throttle die away instead of blinking
+   * out.
+   */
+  streakFade: 3,
   streakLength: 9,
-  streakSpreadX: 26,
-  streakSpreadY: 15,
+  /**
+   * The tunnel has to be wider than the box the ship may fly in, or hard over
+   * at the edge of BOUNDS puts the eye outside the vapour and the field reads
+   * lopsided. These are full widths, so they are BOUNDS doubled with margin.
+   */
+  streakSpreadX: 34,
+  streakSpreadY: 20,
   streakDepth: 90,
   streakRecycleZ: 24,
   streakColour: 0xffd9a8,
@@ -1374,8 +1519,15 @@ export const TUTORIAL = {
   /**
    * Hull fraction at or below which the training points out the repair bay.
    * Late enough that a patch is worth the ore, early enough to still help.
+   *
+   * This is a fraction, so it looked safe when the hull was rescaled, and it
+   * was not: damage as a share of the hull halved at the same time. Measured
+   * at 0.6, only two legs in a hundred ever got low enough to arm this, so
+   * nearly every child finished flight school never shown the repair bay or
+   * the key that works it, and the training only ever runs once. Three plates
+   * off a fresh hull is enough to have earned the lesson.
    */
-  repairHintAt: 0.6,
+  repairHintAt: 0.9,
   /**
    * A logbook already this deep does not need lesson one, whatever the flag
    * says. Guards against a save from before the tutorial existed.
@@ -1699,8 +1851,16 @@ export const AUDIO = {
     damage: {
       thudHz: 90, thudDrop: 38, thudDur: 0.3, thudGain: 0.3, thudAttack: 0.002,
       bedHz: 500, bedDur: 0.2, bedGain: 0.12,
-      /** Louder for a bigger hit, but only within these bounds. */
-      refAmount: 10, gainMin: 0.7, gainMax: 1.25,
+      /**
+       * Louder for a bigger hit, but only within these bounds.
+       *
+       * `refAmount` is the blow that plays at normal volume, so it has to sit
+       * in the middle of the range damage actually comes in. On the plate
+       * scale that range is one to three, and this was left at ten: every
+       * blow in the game divided down to 0.1 to 0.3, every one clamped to
+       * gainMin, and a ram sounded exactly like a graze.
+       */
+      refAmount: 2, gainMin: 0.7, gainMax: 1.25,
       duck: 0.3, duckHold: 0.1,
       cooldown: 0.05,
       rock:  { hz: 700, q: 0.8, dur: 0.28, gain: 0.16 },

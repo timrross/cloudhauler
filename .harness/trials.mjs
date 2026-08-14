@@ -22,7 +22,7 @@ const ok = (name, cond, extra) => {
   setEnd(() => { legEnded = true; });
 
   st.mode = 'flight';
-  st.hullMax = 100; st.hull = 100; st.hold = 24; st.gunLevel = 1; st.runs = 0;
+  st.hullMax = D.START.hullMax; st.hull = st.hullMax; st.hold = 24; st.gunLevel = 1; st.runs = 0;
   for (const k of D.ORE_KEYS) st.ore[k] = 0;
   for (const k of D.GOOD_KEYS) st.goods[k] = 0;
   st.goods.coil = 1;                                   // ONLY the mission crate
@@ -59,7 +59,7 @@ const ok = (name, cond, extra) => {
   const off = on('grabber:steal', p => steals.push(p));
   setEnd(() => {});
 
-  st.mode = 'flight'; st.hull = 100; st.hullMax = 100;
+  st.mode = 'flight'; st.hullMax = D.START.hullMax; st.hull = st.hullMax;
   for (const k of D.ORE_KEYS) st.ore[k] = 0;
   for (const k of D.GOOD_KEYS) st.goods[k] = 0;
   st.goods.coil = 1;      // the contract crate
@@ -86,7 +86,11 @@ const ok = (name, cond, extra) => {
   // Exactly what main.js does: the sim asks to end, the caller tears the leg down.
   setEnd(c => { ended = c; L.endLeg(c); });
 
-  st.mode = 'flight'; st.hullMax = 100; st.hull = 4;   // less than emptyHandedDamage
+  // Read off the constant rather than written down, so retuning the damage
+  // scale cannot quietly turn this into a test of nothing.
+  st.mode = 'flight';
+  st.hullMax = D.START.hullMax;
+  st.hull = D.FOES.grabber.emptyHandedDamage;   // exactly enough to zero it
   for (const k of D.ORE_KEYS) st.ore[k] = 0;
   for (const k of D.GOOD_KEYS) st.goods[k] = 0;
   st.goods.coil = 1;
@@ -195,7 +199,7 @@ const ok = (name, cond, extra) => {
 
   reset();
   for (let i = 0; i < 5; i++) {
-    flyLeg({ seed: 900 + i, dtMode: 'fuzz', runs: 3, hullMax: 140, hold: 24, gunLevel: 2, skill: 0.7 });
+    flyLeg({ seed: 900 + i, dtMode: 'fuzz', runs: 3, hullMax: D.START.hullMax + D.UPGRADES.plate.amount, hold: 24, gunLevel: 2, skill: 0.7 });
   }
   ok('no geometry or material disposal during play', disposals === 0, `${disposals} disposals over 5 legs`);
 }
@@ -209,7 +213,7 @@ const ok = (name, cond, extra) => {
     try {
       r = flyLeg({
         seed: i * 7919, dtMode: ['fuzz', 'slow', 'fast'][i % 3],
-        runs: i % 5, hullMax: 100 + (i % 5) * 30, hold: 24 + (i % 3) * 12,
+        runs: i % 5, hullMax: D.START.hullMax + (i % 3) * D.UPGRADES.plate.amount, hold: 24 + (i % 3) * 12,
         gunLevel: 1 + (i % 3), ore: (i % 4) * 7, view: i % 2 ? 'cockpit' : 'chase',
         skill: [1, 0.7, 0.45, 0.2][i % 4]
       });

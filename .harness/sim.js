@@ -96,7 +96,7 @@ export function flyLeg(o) {
   resetState();
   S.mode = 'flight';
   S.view = o.view || 'cockpit';
-  S.hullMax = o.hullMax || 100;
+  S.hullMax = o.hullMax || D.START.hullMax;
   S.hull = S.hullMax;
   S.hold = o.hold || 24;
   S.gunLevel = o.gunLevel || 1;

@@ -5,7 +5,7 @@
  * stay cheap: it only touches nodes whose value actually changed.
  */
 
-import { LEG, ORE_KEYS, FOES } from '../data.js';
+import { LEG, ORE_KEYS, FOES, COCKPIT } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { $ } from './screens.js';
 
@@ -101,8 +101,11 @@ export function syncHUD(leg, speedFrac) {
     last.hull = hullRounded;
     setStyle('hullneedle', 'transform', 'rotate(' + (-120 + hullFrac * 240) + 'deg)');
     setText('hullnum', String(hullRounded));
-    setClass('hullgauge', 'warn', hullFrac <= 0.35);
-    setClass('hullgauge', 'critical', hullFrac <= 0.15);
+    // The same thresholds the brass gauge in the cabin uses. They were
+    // written out twice, which is exactly how the two instruments end up
+    // disagreeing about when the hull is worth worrying about.
+    setClass('hullgauge', 'warn', hullFrac <= COCKPIT.hullWarnAt);
+    setClass('hullgauge', 'critical', hullFrac <= COCKPIT.hullCriticalAt);
   }
 
   const total = oreTotal();

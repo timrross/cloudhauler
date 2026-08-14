@@ -146,7 +146,10 @@ function tick() {
   const t = elapsed;
   const flying = S.mode === 'flight';
 
-  updateSky(dt, flying);
+  // The sky reads her AIRSPEED, not the throttle lever: no way on, no vapour
+  // tearing past the glass. `updateSky` ignores this entirely unless flying,
+  // so the zero is not applied twice here.
+  updateSky(dt, flying, throttleFrac());
   spinProps(dt);
   // The dock reads the leg clock itself, so it needs no help from the modes.
   updateStation(t);
@@ -221,7 +224,10 @@ function wireBus() {
 
   on('ui:craft', p => { if (S.mode === 'flight') toast('CRATED A ' + p.name.toUpperCase(), 'good'); });
 
-  on('ship:patch', p => toast('PATCHED, ' + p.left + ' PLATES LEFT', 'good'));
+  // "Kits", not "plates". The hull itself is counted in plates now, and the
+  // repair bay board already says PATCH KIT, so a toast reading "2 PLATES
+  // LEFT" beside a hull gauge measured in plates read as hull remaining.
+  on('ship:patch', p => toast('PATCHED, ' + p.left + ' PATCH KITS LEFT', 'good'));
 
   on('ui:deny', p => {
     if (S.mode !== 'flight') return;
@@ -229,7 +235,7 @@ function wireBus() {
       const what = p.ore && ORE[p.ore] ? ORE[p.ore].name.toUpperCase() : 'ORE';
       toast(p.need > 0 ? 'NEED ' + p.need + ' MORE ' + what : 'NEED MORE ' + what, 'bad');
     } else if (p.reason === 'full') toast('HULL IS SOUND', 'bad');
-    else if (p.reason === 'spent') toast('NO PLATES LEFT', 'bad');
+    else if (p.reason === 'spent') toast('NO PATCH KITS LEFT', 'bad');
     else if (p.reason === 'recipe') toast('THE BENCH CANNOT BUILD THAT', 'bad');
   });
 

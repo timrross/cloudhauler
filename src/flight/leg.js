@@ -201,7 +201,11 @@ export function endLeg(crashed) {
       S.ore[key] -= l;
       if (l > 0) lost[key] = l;
     }
-    S.hull = Math.max(ABORT.hullFloor, Math.round(S.hullMax * ABORT.hullFraction));
+    // Clamped to the maximum as well as floored. The floor is in plates, not
+    // a fraction, so a ship whose hull maximum is ever smaller than the floor
+    // would otherwise limp home with more hull than it can physically hold.
+    S.hull = Math.min(S.hullMax,
+      Math.max(ABORT.hullFloor, Math.round(S.hullMax * ABORT.hullFraction)));
 
     const lostKeys = Object.keys(lost);
     rows.push(['<span class="stamp">RUN ABORTED</span>', '']);

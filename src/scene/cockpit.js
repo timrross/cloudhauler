@@ -253,26 +253,53 @@ function buildCapsule(brass, dark) {
   );
   cockpit.add(glass);
 
-  // Meridian ribs, running down the glazing only. Offset by half a step so
-  // that no rib runs straight through the middle of the forward view.
-  const ribGeo = new THREE.TorusGeometry(
-    R, COCKPIT.ribThickness, 6, 30,
-    // A torus arc measured from the front, swung to match the glazed band.
-    G.sweep
-  );
-  const ribStep = Math.PI / COCKPIT.ribCount;
-  for (let i = 0; i < COCKPIT.ribCount; i++) {
-    const rib = new THREE.Mesh(ribGeo, brass);
-    rib.rotation.y = i * ribStep + ribStep / 2;
-    // Roll the arc so it starts at the roof line rather than at the equator.
-    rib.rotation.z = Math.PI / 2 - G.roofAngle;
-    cockpit.add(rib);
+  /*
+   * How far to roll a meridian arc so it lies on the glass.
+   *
+   * A torus arc is drawn in the XY plane from +x toward +y, so a point at arc
+   * parameter u sits at a polar angle of 90 - u - roll from straight up. Note
+   * the sign: the angle FALLS as the arc is drawn, so the arc climbs. Roll it
+   * to put the roof line at the start and it runs up over the crown and down
+   * the back of the cabin, which is where every rib in this cabin has been
+   * living, out of sight behind the deckhead, since they were written.
+   *
+   * So the start is pinned to the BOTTOM of the glass instead, and the arc
+   * climbs from there to the roof line, covering exactly the glazed band.
+   */
+  const GLAZING_ROLL = Math.PI / 2 - (G.roofAngle + G.sweep);
+
+  /*
+   * The cage, and the windscreen frames, as one ring.
+   *
+   * Members are spaced evenly right round the bubble and offset by half a
+   * step, so none of them runs down the middle of the forward view. The two
+   * either side of dead ahead are drawn thick: those are the mullions.
+   *
+   * Dead ahead is a yaw of 90 degrees, because the arc is built on +x and the
+   * pilot faces -z. Walking i from 0 puts the first member half a step to one
+   * side of that and the last one half a step to the other, which is why the
+   * mullions are simply the first and last of the ring.
+   */
+  const ribGeo = new THREE.TorusGeometry(R, COCKPIT.ribThickness, 6, 30, G.sweep);
+  const mullionGeo = new THREE.TorusGeometry(R, COCKPIT.mullionThickness, 8, 30, G.sweep);
+
+  const n = COCKPIT.meridians;
+  const step = (Math.PI * 2) / n;
+  for (let i = 0; i < n; i++) {
+    const isMullion = i === 0 || i === n - 1;
+    const member = new THREE.Mesh(isMullion ? mullionGeo : ribGeo, brass);
+    member.rotation.y = Math.PI / 2 + step * (i + 0.5);
+    member.rotation.z = GLAZING_ROLL;
+    cockpit.add(member);
   }
 
   // Where the glass meets the roof. This is the top of the window, and it
   // wants to read as a hard edge, because above it is structure.
+  // Thick enough to cap the mullions where they meet it. A torus arc is an
+  // open shell, so a frame fatter than the header left a crescent of its
+  // hollow end showing under the roof line.
   const header = new THREE.Mesh(
-    new THREE.TorusGeometry(R * Math.sin(G.roofAngle), 0.017, 6, 44), brass
+    new THREE.TorusGeometry(R * Math.sin(G.roofAngle), COCKPIT.mullionThickness * 1.2, 8, 44), brass
   );
   header.rotation.x = Math.PI / 2;
   header.position.y = R * Math.cos(G.roofAngle);
@@ -1604,6 +1631,9 @@ function stepDamageFx(dt) {
  * @param {number} t elapsed seconds
  * @param {{t:number,len:number}|null} leg
  * @param {number} vx lateral velocity, for the yoke
+ * @param {number} [speedFrac] airspeed as a fraction of full ahead, for the
+ *   speedo. Passed in by the simulation that owns it rather than imported
+ *   back, which would make a cycle of it. Absent reads as stopped.
  */
 export function updateCockpit(t, leg, vx, speedFrac) {
   if (!cockpit) return;

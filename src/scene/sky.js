@@ -177,13 +177,25 @@ export function buildSky() {
 
 /**
  * Stream the sky. Runs in every mode, so the world is alive behind the menus.
+ *
  * @param {number} dt
  * @param {boolean} flying
+ * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1.
+ *   The streaks and the cloud stream are both driven off this, so a ship at a
+ *   standstill has still air outside the glass and opening the throttle is
+ *   what puts vapour on it.
  */
-export function updateSky(dt, flying) {
+export function updateSky(dt, flying, speedFrac) {
   if (giant) giant.rotation.y += dt * SKY.spinRate;
 
-  const speed = flying ? SKY.cloudSpeedFlight : SKY.cloudSpeedIdle;
+  const frac = flying ? Math.max(0, Math.min(1, speedFrac || 0)) : 0;
+
+  // Weather drifts past whatever the ship is doing, and is carried faster the
+  // harder she is driven. Interpolated from the idle drift rather than taking
+  // the larger of the two: with a max() the two curves only cross at about a
+  // third throttle, so the whole bottom of the range read as identical to
+  // sitting on the dock and the sky ignored the first second of acceleration.
+  const speed = SKY.cloudSpeedIdle + (SKY.cloudSpeedFlight - SKY.cloudSpeedIdle) * frac;
   for (let i = 0; i < clouds.length; i++) {
     const cl = clouds[i];
     cl.position.z += speed * dt;
@@ -196,15 +208,40 @@ export function updateSky(dt, flying) {
 
   if (!streaks) return;
 
-  // Streaks only belong to flight. On a menu they would read as rain on a
-  // parked ship, so they fade out instead of stopping dead.
-  const want = flying && !reduceMotion ? SKY.streakOpacity : 0;
+  // Streaks are speed made visible. Below the floor there are none at all,
+  // and they come in over the band above it rather than switching on.
+  const ramp = SKY.streakFullSpeed > SKY.streakFromSpeed
+    ? (frac - SKY.streakFromSpeed) / (SKY.streakFullSpeed - SKY.streakFromSpeed)
+    : (frac >= SKY.streakFromSpeed ? 1 : 0);
+  const strength = Math.max(0, Math.min(1, ramp));
+
+  const want = reduceMotion ? 0 : SKY.streakOpacity * strength;
   const m = streaks.material;
-  m.opacity += (want - m.opacity) * Math.min(1, dt * 3);
+
+  if (!flying) {
+    // The leg is over. Fading here would leave a second of vapour hanging
+    // motionless in the air behind the ledger, which is the same lie about
+    // speed as showing it at a standstill, so it goes at once. The fade below
+    // is for easing off the throttle, which is a thing that happens in flight.
+    m.opacity = 0;
+    streaks.visible = false;
+    return;
+  }
+
+  m.opacity += (want - m.opacity) * Math.min(1, dt * SKY.streakFade);
   streaks.visible = m.opacity > 0.01;
   if (!streaks.visible) return;
 
-  const step = SKY.streakSpeed * dt;
+  // PROPORTIONAL to the ship's speed, not equal to it. These are close to the
+  // eye and the ship is not, so they have to run several times faster to read
+  // as the same motion. Setting this to the ship's own speed would leave the
+  // canopy looking becalmed at full ahead.
+  const step = SKY.streakSpeed * frac * dt;
+  // Negated on purpose. `frac` is already NaN proofed above, so this cannot
+  // fire today, but a NaN reaching the loop would be written into every
+  // vertex and no streak would ever recycle again, which is a silent kill for
+  // the rest of the session. Cheap insurance against a future caller.
+  if (!(step > 0)) return;
   for (let i = 0; i < SKY.streakCount; i++) {
     streakPos[i * 6 + 2] += step;
     streakPos[i * 6 + 5] += step;

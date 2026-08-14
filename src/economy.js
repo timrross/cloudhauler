@@ -83,9 +83,19 @@ function goodsHeld(id) {
  */
 export function sanitiseState() {
   S.scrip = safeInt(S.scrip, 0);
-  S.hullMax = Math.max(1, safeInt(S.hullMax, START.hullMax));
+
+  // Ceilings, not just floors.
+  //
+  // A ship can only ever be fitted up to what engineering sells, so anything
+  // above that came from somewhere it should not have: a logbook written
+  // before the hull was rescaled to plates, a poke at the console, a hand
+  // edited blob. Left alone it is a ship with a hull three times the maximum
+  // and an ENGINEERING deck that says there is nothing left to buy, which
+  // reads as a broken game rather than a generous one.
+  S.hullMax = Math.min(UPGRADES.plate.maxHullMax,
+    Math.max(1, safeInt(S.hullMax, START.hullMax)));
   S.hull = Math.min(S.hullMax, safeInt(S.hull, S.hullMax));
-  S.hold = Math.max(1, safeInt(S.hold, START.hold));
+  S.hold = Math.min(UPGRADES.hold.max, Math.max(1, safeInt(S.hold, START.hold)));
   S.gunLevel = Math.min(GUN.maxLevel, Math.max(1, safeInt(S.gunLevel, START.gunLevel)));
 
   for (let i = 0; i < ORE_KEYS.length; i++) S.ore[ORE_KEYS[i]] = oreHeld(ORE_KEYS[i]);

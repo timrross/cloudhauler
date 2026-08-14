@@ -7,7 +7,7 @@ for (const skill of [1.0, 0.6, 0.3]) {
   for (let i = 0; i < N; i++) {
     const r = flyLeg({
       seed: 5000 + i, dtMode: ['fuzz','slow','fast'][i%3], runs: 3,
-      hullMax: 100 + (i%4)*25, hold: 24, gunLevel: 1 + (i%3), ore: (i%3)*6,
+      hullMax: 30 + (i%3)*10, hold: 24, gunLevel: 1 + (i%3), ore: (i%3)*6,
       view: i%2 ? 'cockpit':'chase', skill
     });
     if (r.crashed) crashes++;
