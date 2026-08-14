@@ -41,7 +41,19 @@ for (const e of EV) on(e, p => {
 });
 
 let ended = null;
-U.setLegEndHandler(crashed => { ended = crashed; });
+/**
+ * Watch the leg end.
+ *
+ * Re-armed by `flyLeg` on every call, not just once at import. A trial that
+ * wants to watch a leg itself calls `setEnd`, which REPLACES this, and until
+ * this was re-armed the replacement outlived the trial that installed it: from
+ * that point on `ended` was never assigned, every subsequent `flyLeg` ran to
+ * the twenty thousand frame cap instead of finishing, and the exit was read as
+ * a clean arrival. The fuzz trial ran its hundred and fifty legs that way and
+ * reported them as passes.
+ */
+function watchLeg() { U.setLegEndHandler(crashed => { ended = crashed; }); }
+watchLeg();
 
 /* ---- a bot that plays roughly like a child: chase the nearest thing, hold fire ---- */
 function bot(rng, skill) {
@@ -135,6 +147,17 @@ export function flyLeg(o) {
   const realRandom = Math.random;
   Math.random = rng;
 
+  /*
+   * HANDS OFF THE CONTROLS.
+   *
+   * `bot` leaves whatever it was last holding pressed, and a leg flown without
+   * it inherited that rudder. A trial that asked for a straight run down the
+   * line got the tail end of the previous leg's turn instead, flew in a circle
+   * and never arrived, and the only clue was a leg that timed out for no
+   * visible reason.
+   */
+  for (const k of Object.keys(I.keys)) I.keys[k] = false;
+
   resetState();
   S.mode = 'flight';
   S.view = o.view || 'cockpit';
@@ -154,6 +177,7 @@ export function flyLeg(o) {
 
   U.resetFlight();
   startLeg();
+  watchLeg();
   ended = null;
 
   let t = 0, frames = 0, stopped = false;

@@ -319,7 +319,7 @@ const ok = (name, cond, extra) => {
 /* ---- 7. FUZZ: no crash, no NaN, no leak ---- */
 {
   reset();
-  let bad = 0, nan = 0, leak = 0;
+  let bad = 0, nan = 0, leak = 0, capped = 0, arrived = 0;
   for (let i = 0; i < 150; i++) {
     let r;
     try {
@@ -332,10 +332,63 @@ const ok = (name, cond, extra) => {
     } catch (e) { bad++; console.log('  threw:', e.message); continue; }
     if (!Number.isFinite(r.secs) || !Number.isFinite(S.hull)) nan++;
     if (r.kids !== 0) leak++;
+    // The harness gives up at twenty thousand frames. A leg that gets there
+    // did not END, it was abandoned, and everything measured about it after
+    // that point is the harness talking to itself rather than the game
+    // finishing a run. Without this the whole fuzz trial once passed while not
+    // a single leg of it ever reached a conclusion.
+    if (r.frames >= 20000) capped++;
+    if (!r.crashed) arrived++;
   }
   ok('150 fuzzed legs, no throw', bad === 0, `${bad} threw`);
   ok('150 fuzzed legs, no NaN', nan === 0);
   ok('150 fuzzed legs, world emptied every time', leak === 0, `${leak} leaked`);
+  ok('150 fuzzed legs, every one of them actually ended', capped === 0,
+    `${capped} ran out of frames`);
+  ok('and most of them got there', arrived >= 120, `${arrived}/150 arrived`);
+}
+
+/* ---- 8. GETTING THERE IS THE JOB: never arriving must never pay ---- */
+{
+  reset();
+
+  // Flown in a circle on a jammed helm, so she is busy for the whole run and
+  // never goes anywhere near the berth. `fire: false` puts the bot aside, and
+  // with it out of the way the rudder stays where onFrame leaves it.
+  const wandered = flyLeg({
+    seed: 424242, dtMode: 'slow', fire: false,
+    goods: { valve: 1 },
+    mission: { good: 'valve', qty: 1, station: 'Vaneport', pay: 50 },
+    onFrame: () => { KEYS.d = true; return false; }
+  });
+  KEYS.d = false;
+
+  ok('a ship that never reaches the berth still ends her run',
+    wandered.secs >= D.LEG.maxSeconds - 1,
+    `${wandered.secs.toFixed(0)}s, valve at ${D.LEG.maxSeconds}s`);
+  ok('and it is called in as a turn back, not a delivery',
+    wandered.crashed === true);
+  ok('so the contract is still owed',
+    S.goods.valve === 1 && S.scrip === 0,
+    `valve=${S.goods.valve} scrip=${S.scrip}`);
+  ok('and the run is not counted', S.runs === 0, `runs=${S.runs}`);
+}
+
+/* ---- 8b. ...and flying it properly still pays ---- */
+{
+  reset();
+  const flown = flyLeg({
+    seed: 424242, dtMode: 'slow', fire: false,
+    goods: { valve: 1 },
+    mission: { good: 'valve', qty: 1, station: 'Vaneport', pay: 50 }
+  });
+
+  ok('flying the same leg straight arrives well inside the valve',
+    flown.crashed === false && flown.secs < D.LEG.maxSeconds,
+    `${flown.secs.toFixed(0)}s`);
+  ok('and that one does pay', S.scrip === 50 && S.goods.valve === 0,
+    `scrip=${S.scrip} valve=${S.goods.valve}`);
+  ok('and is counted as a run', S.runs === 1, `runs=${S.runs}`);
 }
 
 console.log(fails === 0 ? '\nALL TRIALS PASS' : `\n${fails} TRIAL(S) FAILED`);
