@@ -1591,6 +1591,22 @@ export const SKY = {
   cloudCull: 520,
 
   /**
+   * Aerial perspective on the deck.
+   *
+   * `cloudFadeFrom` is where a cloud starts thinning out, and it is gone by
+   * the cull radius, so the deck dissolves into haze instead of ending at a
+   * hard edge. `cloudFadeNear` fades one back OUT again as she flies into it,
+   * because a sprite the ship is inside covers the canopy in one flat wash.
+   */
+  cloudFadeFrom: 210,
+  cloudFadeNear: 46,
+  /** each puff gets its own weight and shade, so the deck is not uniform */
+  cloudOpacityMin: 0.62,
+  cloudOpacityMax: 1,
+  cloudTintMin: 0.82,
+  cloudTintMax: 1,
+
+  /**
    * THE CLOUD DECKS.
    *
    * Weather in a gas giant is layered, not scattered. It settles into decks at
