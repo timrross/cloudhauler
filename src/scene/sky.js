@@ -48,6 +48,15 @@ let giant = null;
 /** @type {THREE.Sprite[]} */
 const clouds = [];
 
+/**
+ * Where she was last frame, or null before the first one.
+ *
+ * Only used to tell flying from being PUT somewhere. See the jump check in
+ * `updateSky`.
+ * @type {THREE.Vector3|null}
+ */
+let lastPos = null;
+
 /** One geometry holding every streak, two vertices each. */
 let streaks = null;
 let streakPos = null;
@@ -320,6 +329,30 @@ export function updateSky(dt, flying, speedFrac) {
   // The far distance keeps her company but never turns with her. The cloud
   // deck is left exactly where it is: `weather` is never touched.
   if (backdrop) backdrop.position.copy(shipPos);
+
+  /*
+   * A JUMP, not a flight.
+   *
+   * Casting off puts her back at the buoy from wherever the last leg finished,
+   * thousands of units away. The deck cannot be flown to from there, and the
+   * recycling below would deal with it one cloud at a time by pushing every
+   * single one out to the rim, which is the worst of both: the second leg of
+   * a game opened on a bare shell of weather sitting on the horizon with
+   * nothing near enough to see.
+   *
+   * Anything longer than the dressed patch cannot have been flown in one
+   * frame, so it is a teleport and the weather is simply laid out afresh
+   * around wherever she has appeared. Kept here rather than hung off castoff
+   * so there is no call site to forget the next time something moves her.
+   */
+  if (lastPos === null) {
+    lastPos = shipPos.clone();
+  } else {
+    if (lastPos.distanceToSquared(shipPos) > SKY.cloudCull * SKY.cloudCull) {
+      for (let i = 0; i < clouds.length; i++) seedCloud(clouds[i], true);
+    }
+    lastPos.copy(shipPos);
+  }
   // Her own slipstream does both.
   if (vapour) {
     vapour.position.copy(shipPos);
