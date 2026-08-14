@@ -73,6 +73,8 @@ export function startLeg() {
     startToGo: LEG.distance,
     /** leg.t at which she first reached the berth, or -1 while still out. */
     arrivedAt: -1,
+    /** true once the safety valve has called the run in. See `endLeg`. */
+    timedOut: false,
     /** The ore pocket the field is currently laying down, and where it is. */
     pocketOre: null,
     pocketLeft: 0,
@@ -201,7 +203,30 @@ export function endLeg(crashed) {
   let delivered = false;
   let pay = 0;
 
-  if (crashed) {
+  /*
+   * TURNED BACK is not the same as ABORTED, even though both end a run
+   * without pay.
+   *
+   * Aborting is a hull emergency: she is coming apart, and the ore goes over
+   * the side to keep her in the air. Running out of daylight is nothing of the
+   * sort, and dressing it up as one told a child their ship had been wrecked
+   * when all they had done was take too long looking around. Worse, it took
+   * half their ore for the crime of exploring, which is the one thing an open
+   * atmosphere is asking them to do.
+   *
+   * So a turn back keeps the hold and keeps the hull. Missing the delivery is
+   * the whole of the penalty, and that is enough of one.
+   */
+  const turnedBack = crashed && !!(leg && leg.timedOut);
+
+  if (turnedBack) {
+    rows.push(['<span class="stamp">TURNED BACK</span>', '']);
+    rows.push(['Ran out of daylight', 'still short of ' +
+      (S.mission ? S.mission.station : 'the berth')]);
+    rows.push(['Ore kept aboard', oreTotal() + ' / ' + S.hold]);
+    rows.push(['Hull', S.hull + ' / ' + S.hullMax]);
+    rows.push(['Contract', S.mission ? 'still open' : 'none']);
+  } else if (crashed) {
     S.stats.aborts++;
     const lost = {};
     for (let i = 0; i < ORE_KEYS.length; i++) {

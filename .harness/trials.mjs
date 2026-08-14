@@ -357,11 +357,13 @@ const ok = (name, cond, extra) => {
   // with it out of the way the rudder stays where onFrame leaves it.
   const wandered = flyLeg({
     seed: 424242, dtMode: 'slow', fire: false,
+    ore: 9, hullMax: D.START.hullMax,
     goods: { valve: 1 },
     mission: { good: 'valve', qty: 1, station: 'Vaneport', pay: 50 },
     onFrame: () => { KEYS.d = true; return false; }
   });
   KEYS.d = false;
+  const aborts = S.stats.aborts;
 
   ok('a ship that never reaches the berth still ends her run',
     wandered.secs >= D.LEG.maxSeconds - 1,
@@ -372,6 +374,20 @@ const ok = (name, cond, extra) => {
     S.goods.valve === 1 && S.scrip === 0,
     `valve=${S.goods.valve} scrip=${S.scrip}`);
   ok('and the run is not counted', S.runs === 0, `runs=${S.runs}`);
+
+  /*
+   * Taking too long is not a wreck. Running the safety valve through the abort
+   * path made it one: it stamped RUN ABORTED, jettisoned half the hold and
+   * cut the hull back to the limp home floor, which punishes a child for
+   * exploring the one thing the open sky is inviting them to explore. Missing
+   * the delivery is the whole of the penalty.
+   */
+  const ore = D.ORE_KEYS.reduce((a, k) => a + S.ore[k], 0);
+  ok('turning back is not a wreck, so the hold comes home', ore === 27, `ore=${ore}`);
+  ok('and the hull is not cut back to the limp home floor',
+    S.hull === S.hullMax, `${S.hull}/${S.hullMax}`);
+  ok('and it is not counted against her as an abort', S.stats.aborts === aborts,
+    `aborts went ${aborts} -> ${S.stats.aborts}`);
 }
 
 /* ---- 8b. ...and flying it properly still pays ---- */

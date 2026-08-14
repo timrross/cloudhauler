@@ -155,7 +155,10 @@ export function stepFlight(dt, t) {
    * there at any point in the run still counts; this only catches a ship that
    * genuinely never made it.
    */
-  if (leg.t >= LEG.maxSeconds) end(true);
+  if (leg.t >= LEG.maxSeconds) {
+    leg.timedOut = true;
+    end(true);
+  }
 }
 
 /* ============================================================
