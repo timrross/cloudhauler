@@ -85,6 +85,16 @@ export const LEG = {
    */
   forwardSpeed: 34,
 
+  /**
+   * What one world unit is worth to the player, for anything that shows a
+   * speed or a distance. The waypoint already calls a unit a metre and reads
+   * the run out in kilometres, so a unit per second is a metre per second and
+   * the speedo reads in km/h off the same assumption. Full ahead is 122 km/h,
+   * which is a believable number for a freight airship and, more to the
+   * point, a number a ten year old has a feel for.
+   */
+  kmhPerUnit: 3.6,
+
   /* ---------- throttle ----------
    *
    * The ship does not move until the pilot asks it to. Holding forward winds
@@ -887,6 +897,71 @@ export const COCKPIT = {
   hullWarnAt: 0.35,
   hullCriticalAt: 0.15,
   holdWarnAt: 0.85,
+
+  /**
+   * The speedo.
+   *
+   * She has a throttle now, so how fast she is actually going is a real
+   * number the pilot is steering by, and until this there was no instrument
+   * anywhere that showed it. It sits outboard of the hold gauge, on the
+   * console's own arc, which keeps the order the same as the flat dials in
+   * the corner: hull, hold, speed.
+   *
+   * `angleScale` is in units of consoleSpreadDeg, so the dial lands on the
+   * outer panel rather than floating between two of them.
+   */
+  speedDial: {
+    angleScale: -1.92,
+    /**
+     * Smaller than the hull and hold gauges, and lifted up the console face.
+     *
+     * Smaller because hull and hold are the two numbers a run is lost on and
+     * this one is not, so the board should not give all three the same weight.
+     * Lifted because out at the edge of a wide field of view the console falls
+     * away below the frame, and at full size the bottom of the face and its
+     * top numeral were cut off by the edge of the screen.
+     */
+    radiusScale: 0.78,
+    lift: 0.052,
+    /**
+     * The amber hold lamp sits in the gap between the hold gauge and the
+     * speedo. Outboard of the speedo it would be off the end of the five
+     * panels the console is actually made of, floating in the cabin.
+     */
+    lampAngleScale: -1.58,
+    /** and rides higher than its opposite number, to clear both bezels */
+    lampLift: 0.05,
+    colour: 0xe8c27a
+  },
+
+  /**
+   * Dial faces.
+   *
+   * Each face is drawn from this rather than from a flag, so a new instrument
+   * is a table entry and not another branch in the painter. `bands` are
+   * [from, to, colour] along the scale, 0 empty to 1 full. `marks` are the
+   * numerals, [value, label], where a null label is filled in by the caller
+   * for a scale that depends on a tuning number.
+   */
+  dialFaces: {
+    hull: {
+      bands: [[0, 0.32, '#7d1d16'], [0.32, 0.55, '#8a6f1c'], [0.55, 1, '#2f5c46']],
+      marks: [[0, '0'], [0.5, '50'], [1, '100']]
+    },
+    hold: {
+      bands: [[0, 0.85, '#2f5c46'], [0.85, 1, '#7d1d16']],
+      marks: [[0, '0'], [0.5, 'HALF'], [1, 'FULL']]
+    },
+    /**
+     * No red on the speedo. Full ahead is where a hauler pilot wants to be,
+     * and a red band at the top would teach exactly the wrong lesson. The
+     * dark band at the bottom is the standing start she has to work out of.
+     */
+    speed: {
+      bands: [[0, 0.12, '#3a3a3a'], [0.12, 1, '#2f5c46']],
+      marks: [[0, '0'], [0.5, null], [1, null]]
+    }
+  },
 
   /**
    * The three stations.

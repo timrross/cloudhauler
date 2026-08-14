@@ -87,7 +87,9 @@ export function stepFlight(dt, t) {
   if (updateBolts(dt)) return;
   updatePuffs(dt, FWD);
 
-  updateCockpit(t, leg, vx);
+  // This module owns the airspeed, so it hands it straight to the instruments
+  // rather than having them import it back and make a cycle of it.
+  updateCockpit(t, leg, vx, throttleFrac());
 
   // The leg ends when the clock runs out, the sky is clear, and the player has
   // had their few seconds of quiet run in. Without that tail the frame that

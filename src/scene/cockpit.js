@@ -51,6 +51,7 @@ const reduceMotion =
 const inst = {
   hullNeedle: null,
   holdNeedle: null,
+  speedNeedle: null,
   hullLamp: null,
   holdLamp: null,
   oreLamps: [],
@@ -365,14 +366,30 @@ function buildConsole(brass, panel, dark) {
     cockpit.add(lip);
   }
 
-  // Two gauges, hull on the left, hold on the right, standing proud of the
-  // panels either side of centre so the forward view stays clear. Angles are
-  // positive to the left, so the hull gauge takes +spread.
-  inst.hullNeedle = addDial(spread, 'HULL', 0xc4342b, true);
-  inst.holdNeedle = addDial(-spread, 'HOLD', 0x7fd1a6, false);
+  // Three gauges, hull on the left, hold on the right, speed outboard of the
+  // hold, standing proud of the panels either side of centre so the forward
+  // view stays clear. Angles are positive to the left, so the hull gauge
+  // takes +spread. Left to right the order is the same as the flat dials in
+  // the corner, hull, hold, speed, so there is one arrangement to learn.
+  inst.hullNeedle = addDial(spread, 'HULL', 0xc4342b, 'hull');
+  inst.holdNeedle = addDial(-spread, 'HOLD', 0x7fd1a6, 'hold');
+
+  // The speedo's scale is derived rather than written down, so tuning the top
+  // speed in data.js repaints the face instead of making it a lie.
+  const SD = COCKPIT.speedDial;
+  const topKmh = Math.round(LEG.forwardSpeed * LEG.kmhPerUnit);
+  inst.speedNeedle = addDial(
+    spread * SD.angleScale, 'SPEED', SD.colour, 'speed',
+    {
+      labels: [String(Math.round(topKmh / 2)), String(topKmh)],
+      radiusScale: SD.radiusScale,
+      lift: SD.lift
+    }
+  );
 
   inst.hullLamp = addLamp(spread * 1.72, 0.02, 0xc4342b, 0.017);
-  inst.holdLamp = addLamp(-spread * 1.72, 0.02, 0xe8c27a, 0.017);
+  // Inboard of its old seat, because the speedo now stands where it sat.
+  inst.holdLamp = addLamp(spread * SD.lampAngleScale, SD.lampLift, 0xe8c27a, 0.017);
 
   // Three ore lamps on the centre panel, one per ore type.
   const oreGeo = new THREE.SphereGeometry(0.014, 8, 6);
@@ -427,13 +444,20 @@ function buildConsole(brass, panel, dark) {
  * @param {number} angle radians on the console arc, positive to the left
  * @param {string} caption stencil label under the spindle
  * @param {number} colour needle colour
- * @param {boolean} danger draw the red arc at the empty end
+ * @param {string} faceKey key into COCKPIT.dialFaces
+ * @param {{labels?:string[], radiusScale?:number, lift?:number}} [opts]
+ *   labels fill in any mark the face leaves null. radiusScale sizes the whole
+ *   instrument, for a secondary gauge that should not shout as loud as the two
+ *   the run depends on. lift raises it up the console face.
  * @returns {THREE.Object3D} the needle pivot, rotated about its own z
  */
-function addDial(angle, caption, colour, danger) {
+function addDial(angle, caption, colour, faceKey, opts) {
+  const o = opts || {};
+  const labels = o.labels;
   const cr = COCKPIT.consoleRadius;
   const tilt = COCKPIT.consoleTilt;
-  const RD = COCKPIT.dialRadius;
+  const RD = COCKPIT.dialRadius * (o.radiusScale === undefined ? 1 : o.radiusScale);
+  const lift = o.lift || 0;
   const v = new THREE.Vector3();
 
   // Stand the gauge 45 mm off the panel face along the panel's own normal.
@@ -444,12 +468,12 @@ function addDial(angle, caption, colour, danger) {
   const g = new THREE.Group();
   g.position.copy(arc(v, angle,
     cr - Math.sin(tilt) * OUT,
-    COCKPIT.consoleY + Math.cos(tilt) * OUT));
+    COCKPIT.consoleY + Math.cos(tilt) * OUT + lift));
   faceEye(g);
   cockpit.add(g);
 
   const { ctx, tex } = canvasTexture(256, 256);
-  const paint = () => drawDialFace(ctx, caption, danger);
+  const paint = () => drawDialFace(ctx, caption, faceKey, labels);
   paint();
   repaints.push(() => { paint(); tex.needsUpdate = true; });
 
@@ -506,11 +530,15 @@ function addDial(angle, caption, colour, danger) {
  * the lower left and full at the lower right, so the drawn scale has to run the
  * same way. For a value v the needle sits at sweep - 2*sweep*v.
  *
+ * The bands and numerals come from COCKPIT.dialFaces rather than from a flag,
+ * so adding an instrument is a table entry instead of another branch here.
+ *
  * @param {CanvasRenderingContext2D} g
  * @param {string} caption
- * @param {boolean} danger
+ * @param {string} faceKey key into COCKPIT.dialFaces
+ * @param {string[]} [labels] fills in any mark whose label is null, in order
  */
-function drawDialFace(g, caption, danger) {
+function drawDialFace(g, caption, faceKey, labels) {
   const C = 128, R = 116;
   const sweep = COCKPIT.needleSweep * DEG;
 
@@ -534,21 +562,15 @@ function drawDialFace(g, caption, danger) {
   g.fillStyle = bg;
   g.beginPath(); g.arc(C, C, R, 0, Math.PI * 2); g.fill();
 
+  const face = COCKPIT.dialFaces[faceKey] || COCKPIT.dialFaces.hull;
+
   // Coloured band on the scale, so the bad end of the gauge is bad on sight.
   g.lineWidth = 13;
   g.lineCap = 'butt';
-  if (danger) {
-    g.strokeStyle = '#7d1d16';
-    g.beginPath(); g.arc(C, C, R - 20, ang(0), ang(0.32)); g.stroke();
-    g.strokeStyle = '#8a6f1c';
-    g.beginPath(); g.arc(C, C, R - 20, ang(0.32), ang(0.55)); g.stroke();
-    g.strokeStyle = '#2f5c46';
-    g.beginPath(); g.arc(C, C, R - 20, ang(0.55), ang(1)); g.stroke();
-  } else {
-    g.strokeStyle = '#2f5c46';
-    g.beginPath(); g.arc(C, C, R - 20, ang(0), ang(0.85)); g.stroke();
-    g.strokeStyle = '#7d1d16';
-    g.beginPath(); g.arc(C, C, R - 20, ang(0.85), ang(1)); g.stroke();
+  for (let i = 0; i < face.bands.length; i++) {
+    const [from, to, colour] = face.bands[i];
+    g.strokeStyle = colour;
+    g.beginPath(); g.arc(C, C, R - 20, ang(from), ang(to)); g.stroke();
   }
 
   // Ticks. Twenty minor, five major.
@@ -567,12 +589,15 @@ function drawDialFace(g, caption, danger) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.font = '600 22px ' + MONO;
-  const marks = danger
-    ? [[0, '0'], [0.5, '50'], [1, '100']]
-    : [[0, '0'], [0.5, 'HALF'], [1, 'FULL']];
-  for (let i = 0; i < marks.length; i++) {
-    const p = at(marks[i][0], R - 52);
-    g.fillText(marks[i][1], p[0], p[1]);
+  // A null label is one the caller supplies, for a scale that reads off a
+  // tuning number rather than off the table.
+  let supplied = 0;
+  for (let i = 0; i < face.marks.length; i++) {
+    const p = at(face.marks[i][0], R - 52);
+    const label = face.marks[i][1] === null
+      ? String((labels && labels[supplied++]) || '')
+      : face.marks[i][1];
+    g.fillText(label, p[0], p[1]);
   }
 
   // Caption below the spindle, and a maker's line above it.
@@ -1580,7 +1605,7 @@ function stepDamageFx(dt) {
  * @param {{t:number,len:number}|null} leg
  * @param {number} vx lateral velocity, for the yoke
  */
-export function updateCockpit(t, leg, vx) {
+export function updateCockpit(t, leg, vx, speedFrac) {
   if (!cockpit) return;
 
   // The caller has no delta to give us, so derive one. Clamped for the same
@@ -1604,8 +1629,13 @@ export function updateCockpit(t, leg, vx) {
   const hullFrac = S.hullMax > 0 ? Math.max(0, Math.min(1, S.hull / S.hullMax)) : 0;
   const holdFrac = S.hold > 0 ? Math.max(0, Math.min(1, oreTotal() / S.hold)) : 0;
 
+  // Airspeed comes from the simulation that owns it rather than being worked
+  // out again here, so the needle can never disagree with the ship.
+  const speed = Math.max(0, Math.min(1, speedFrac || 0));
+
   inst.hullNeedle.rotation.z = sweep - hullFrac * sweep * 2;
   inst.holdNeedle.rotation.z = sweep - holdFrac * sweep * 2;
+  inst.speedNeedle.rotation.z = sweep - speed * sweep * 2;
 
   // Warning lamps. Steady glow when warning, urgent blink when critical.
   let hullGlow = 0;

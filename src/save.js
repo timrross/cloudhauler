@@ -73,10 +73,35 @@ export function validJob(j) {
 let saveTimer = null;
 
 /**
+ * Latched by `stopSaving()`. Nothing may write after that point.
+ *
+ * This exists for exactly one situation: the logbook has been thrown away and
+ * the page is about to reload. Wiping is `clearSave()` followed by a reload,
+ * and a reload fires `pagehide`, whose whole job is to bank the state that is
+ * still sitting in memory. So the wipe was undone a few microseconds after it
+ * happened and the player got their old logbook back, which is the one thing
+ * "start a new logbook" must never do.
+ * @type {boolean}
+ */
+let stopped = false;
+
+/**
+ * Give up saving for the rest of this page's life.
+ *
+ * One way only. The caller is on its way to a reload, and the next page gets
+ * a fresh module with a fresh flag.
+ */
+export function stopSaving() {
+  stopped = true;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+}
+
+/**
  * Request a save. Debounced, so calling it on every deck interaction is fine.
  */
 export function saveGame() {
-  if (!saveAvailable) return;
+  if (!saveAvailable || stopped) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(writeSave, SAVE_DEBOUNCE_MS);
 }
@@ -86,7 +111,7 @@ export function saveGame() {
  * to wait out the debounce.
  */
 export function writeSave() {
-  if (!saveAvailable) return;
+  if (!saveAvailable || stopped) return;
   clearTimeout(saveTimer);
   saveTimer = null;
   try {

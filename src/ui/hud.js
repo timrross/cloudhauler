@@ -47,8 +47,8 @@ function setClass(id, cls, on) {
 
 /** Last written values, so we can skip no-op DOM writes. */
 const last = {
-  hull: -1, hold: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1, legfill: -1,
-  calm: null, damage: null
+  hull: -1, hold: -1, speed: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1,
+  legfill: -1, calm: null, damage: null
 };
 
 /**
@@ -91,8 +91,9 @@ function damageNode() {
  * @param {{t:number,len:number,wave:number,maxWaves:number,active:boolean,
  *          alive:number,total:number,countdown:number,gap:number,
  *          engineDown:number,gunDown:number,boss:Object|null}|null} leg
+ * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1
  */
-export function syncHUD(leg) {
+export function syncHUD(leg, speedFrac) {
   /* ---------- gauges ---------- */
   const hullFrac = S.hullMax > 0 ? S.hull / S.hullMax : 0;
   const hullRounded = Math.round(S.hull);
@@ -119,6 +120,20 @@ export function syncHUD(leg) {
       last.ore[k] = S.ore[k];
       setText('c_' + k, String(S.ore[k]));
     }
+  }
+
+  // Speed. She has a throttle, so this is a number the pilot is flying by and
+  // not just decoration. Rounded to whole km/h before the compare, or the
+  // needle would be rewritten every frame she is spooling up.
+  const speedFrac2 = Math.max(0, Math.min(1, speedFrac || 0));
+  const kmh = Math.round(speedFrac2 * LEG.forwardSpeed * LEG.kmhPerUnit);
+  if (kmh !== last.speed) {
+    last.speed = kmh;
+    setStyle('speedneedle', 'transform', 'rotate(' + (-120 + speedFrac2 * 240) + 'deg)');
+    setText('speednum', String(kmh));
+    // Under way or not is the one thing worth calling out: a pilot wondering
+    // why the dock is not getting closer has usually let go of the throttle.
+    setClass('speedgauge', 'warn', kmh === 0);
   }
 
   if (!leg) return;
@@ -186,6 +201,7 @@ export function syncHUD(leg) {
 export function resetHUD() {
   last.hull = -1;
   last.hold = -1;
+  last.speed = -1;
   last.ore = {};
   last.wavelab = '';
   last.waveval = '';

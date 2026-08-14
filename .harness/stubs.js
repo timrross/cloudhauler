@@ -81,6 +81,7 @@ export function saveGame() {}
 export function writeSave() {}
 export function loadGame() { return false; }
 export function clearSave() {}
+export function stopSaving() {}
 export const saveAvailable = false;
 export function num(v, d) { return Number.isFinite(v) ? v : d; }
 export function intIn(v, lo, hi, d) {

@@ -8,7 +8,7 @@
 import { MAX_DELTA, ORE, GOOD_NAME } from './data.js';
 import { S } from './state.js';
 import { on, emit } from './bus.js';
-import { loadGame, saveGame, writeSave, saveAvailable, clearSave } from './save.js';
+import { loadGame, saveGame, writeSave, saveAvailable, clearSave, stopSaving } from './save.js';
 import { rollJobs, resetFlightWork, sanitiseState } from './economy.js';
 import { initAudio } from './audio.js';
 
@@ -156,11 +156,12 @@ function tick() {
   if (flying) {
     stepFlight(dt, t);
     // stepFlight may have ended the leg, in which case we are no longer flying.
-    if (S.mode === 'flight') syncHUD(currentLeg());
+    if (S.mode === 'flight') syncHUD(currentLeg(), throttleFrac());
   } else {
     idleFloat(t);
     updateIdleCamera(t);
-    updateCockpit(t, null, 0);
+    // Moored, so the speedo reads zero rather than whatever the last leg left.
+    updateCockpit(t, null, 0, 0);
   }
 
   renderer.render(scene, camera);
@@ -263,6 +264,11 @@ function confirmWipe() {
   if (!window.confirm('Start a new logbook? Everything you have earned will be gone.')) return;
   if (!window.confirm('Really start over? This cannot be undone.')) return;
   clearSave();
+  // Nothing may write after this. The reload below fires `pagehide`, and that
+  // handler exists to bank whatever is still in memory, which is the old
+  // logbook we have just thrown away. Without this the wipe undid itself and
+  // the player came back to everything they had asked to be rid of.
+  stopSaving();
   window.location.reload();
 }
 
