@@ -145,6 +145,14 @@ export const LEG = {
    */
   arriveWithin: 34,
   /**
+   * Seconds between touching the berth and the ledger going up.
+   *
+   * Long enough that arriving reads as mooring rather than as the screen
+   * changing under you, short enough that she has not sailed out the far side
+   * before anything happens.
+   */
+  moorSettle: 1.1,
+  /**
    * Seconds after which a leg is called in wherever she happens to be.
    *
    * A pure safety valve. Nothing may leave a child flying forever, and with
@@ -175,20 +183,12 @@ export const LEG = {
   waveWarnAt: 2.5,
   /** hostiles in wave n = base + n */
   waveSizeBase: 2,
+
   /**
-   * Seconds of clear sky between the last wave clearing and the dock.
-   *
-   * Without it the frame that clears the final wave also ends the leg, so
-   * "SKIES CLEAR, RUN IT IN" is followed instantly by the ledger and anything
-   * flying away pops out of existence instead of flying away.
+   * Waves stop being launched once she is this near the dock, so a run cannot
+   * be held open by something that only just arrived.
    */
-  runIn: 3.5,
-  /**
-   * Safety valve. Nothing may hang a leg forever, so once the clock is this
-   * far past the end the run is called in regardless of what is still flying.
-   * Must stay above FOES.hauler.minWindow, or it would cut a boss fight short.
-   */
-  overrun: 18
+  noWavesWithin: 260
 };
 
 /** The box the player may fly inside. */
@@ -1484,11 +1484,9 @@ export const DOCK = {
   /**
    * How far short of the berth the run in stops.
    *
-   * A wave can hold the leg open for LEG.overrun seconds past its own clock,
-   * and a dock frozen at the berth while ore streams past it reads as a place
-   * you are not allowed to reach. So the approach parks the dock short, where
-   * it holds station visibly, and only closes the last stretch when the leg
-   * actually ends.
+   * The dock stands at the place the run is aimed at and she flies up to it,
+   * so it grows on the approach with no code to grow it, and coming at it from
+   * an angle looks like coming at it from an angle.
    */
   holdOff: 40,
   /** seconds to cover that last stretch once the leg ends */
@@ -1571,30 +1569,57 @@ export const SKY = {
   fogDensity: 0.0085,
   domeRadius: 600,
   spinRate: 0.006,
-  cloudCount: 70,
+  cloudCount: 96,
   /**
    * Cloud sprites are full screen alpha blended quads, so on a small screen
    * they are pure fill rate for very little picture. Thinned out where the GPU
    * is small, which is the same place the framebuffer budget bites.
    */
-  cloudCountSmall: 46,
+  cloudCountSmall: 62,
   /** framebuffer pixels below which the thinned count is used */
   smallScreenPixels: 900000,
   cloudScaleMin: 22,
   cloudScaleMax: 77,
-  cloudSpreadX: 160,
-  cloudSpreadY: 70,
-  cloudDepth: 430,
   /**
-   * Cloud stream speed at full ahead, and the drift that is always there.
-   *
-   * The idle figure is weather moving past a ship that is not, so it is the
-   * floor rather than a separate case: parked on the deck or stopped mid leg,
-   * the sky still breathes.
+   * How far around her the cloud deck is kept stocked, measured FLAT, on the
+   * ground track. Clouds are fixed places she flies past, so this is the
+   * radius of the patch of atmosphere that is dressed, not the length of a
+   * conveyor.
    */
-  cloudSpeedFlight: 52,
-  cloudSpeedIdle: 16,
-  cloudRecycleZ: 40,
+  cloudCull: 520,
+
+  /**
+   * THE CLOUD DECKS.
+   *
+   * Weather in a gas giant is layered, not scattered. It settles into decks at
+   * particular depths, each one running away flat to the horizon, and a pilot
+   * reads their altitude off which decks are above them and which are below.
+   * A ball of cloud centred on the cockpit tells you none of that: it looks
+   * the same at every altitude and on every heading, which is exactly the
+   * complaint about it.
+   *
+   * So decks are stacked every `cloudLayerGap` units for ever, and the ones
+   * within `cloudLayerSpan` decks of her get dressed. Climbing through one is
+   * a thing you can see happening.
+   */
+  cloudLayerGap: 300,
+  cloudLayerSpan: 2,
+  /** how much a single cloud may sit off its deck, units */
+  cloudLayerJitter: 24,
+
+  /**
+   * The planet under all of it.
+   *
+   * A deck is a shell around a very large sphere, not a plane, so it sags away
+   * from you as it recedes and the far edge drops below your eye line. That
+   * sag is the only horizon this world has, and it is what tells you level
+   * flight from a shallow dive. Small enough that the curve is visible across
+   * the dressed patch, large enough that the deck still reads as flat
+   * underfoot.
+   */
+  planetRadius: 6500,
+  /** how fast the prevailing wind carries the deck, units per second */
+  windSpeed: 9,
 
   /**
    * Speed streaks: thin bright scratches of vapour whipping past close to the
