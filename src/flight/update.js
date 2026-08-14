@@ -32,7 +32,7 @@ import { emit } from '../bus.js';
 import {
   rocks, foes, bolts, slugs, puffs,
   spawnRock, spawnSlug, spawnBolt, puff, despawn,
-  setRockDanger, pulseRockDanger, setGrabberLatched, pulseHaulerWeak
+  setRockDanger, pulseRockDanger, setGrabberLatched, pulseHaulerWeak, setFoeAiming
 } from '../scene/entities.js';
 import { flyShip } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, resetLook } from '../scene/camera.js';
@@ -467,15 +467,7 @@ function updateFoes(dt, t, FWD) {
     o.position.y += Math.sin(t * FOES.bobRate + u.phase) * FOES.bobAmp * dt;
     o.rotation.z += dt * cfg.spin;
 
-    if (u.kind === 'stinger') {
-      u.cool -= dt;
-      if (u.cool <= 0 && o.position.z < FOES.stinger.fireBeyondZ) {
-        spawnBolt(o, px, py);
-        emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
-        u.cool = FOES.stinger.fireCoolMin +
-          Math.random() * (FOES.stinger.fireCoolMax - FOES.stinger.fireCoolMin);
-      }
-    }
+    if (u.kind === 'stinger') stingerGun(o, u, dt);
 
     if (sweptHitShip(_prev, o.position, SHIP.hitRadius + u.r)) {
       if (u.kind === 'grabber') {
@@ -514,6 +506,52 @@ function updateFoes(dt, t, FWD) {
     }
   }
   return false;
+}
+
+/**
+ * A stinger's gun, which announces itself before it goes off.
+ *
+ * Three things have to be true for a shot to be fair to a ten year old, and
+ * only the third one is about the bolt:
+ *
+ *   1. It is fired from far enough away to leave time to react. Under
+ *      `fireBeyondZ` a stinger holds fire and closes instead.
+ *   2. It is TELEGRAPHED. The eye lights and the ship holds its aim for
+ *      `aimSeconds` before anything leaves the muzzle. A bolt that simply
+ *      appears cannot be dodged however slowly it flies, because by the time
+ *      the player knows about it, it is already on its way.
+ *   3. It travels slowly enough to be got out of the way of.
+ *
+ * The aim is taken at the moment the shot goes, not when the eye lights, so
+ * moving during the wind up is what actually saves you. Standing still and
+ * watching the light is not a dodge.
+ *
+ * @param {THREE.Group} o @param {Object} u its userData @param {number} dt
+ */
+function stingerGun(o, u, dt) {
+  const S_ = FOES.stinger;
+  const inRange = o.position.z < S_.fireBeyondZ;
+
+  if (u.aiming > 0) {
+    // Once it has committed it fires, even if the player has since closed the
+    // range. Cancelling here would make charging straight at a stinger the
+    // safest thing in the game.
+    u.aiming -= dt;
+    if (u.aiming > 0) return;
+    u.aiming = 0;
+    setFoeAiming(o, false);
+    spawnBolt(o, px, py);
+    emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
+    u.cool = S_.fireCoolMin + Math.random() * (S_.fireCoolMax - S_.fireCoolMin);
+    return;
+  }
+
+  u.cool -= dt;
+  if (u.cool > 0 || !inRange) return;
+
+  u.aiming = S_.aimSeconds;
+  setFoeAiming(o, true);
+  emit('foe:aim', { kind: 'stinger', pos: o.position.clone(), seconds: S_.aimSeconds });
 }
 
 /**

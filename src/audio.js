@@ -946,6 +946,28 @@ let spawnStreak = 0;
 let warned = false;
 
 /** Hostile arriving. A cluster climbs in pitch so a wave reads as a swarm. */
+/**
+ * A stinger holding its aim.
+ *
+ * Pitched UP across the whole wind up so it resolves at the shot, and panned
+ * to where the ship is, so a player can tell which side it is coming from
+ * without having found it yet. Low priority: if the mix is busy with a wave
+ * this is allowed to drop, because the eye is still lit either way.
+ * @param {{pos:*, seconds:number}} p
+ */
+function sFoeAim(p) {
+  const C = SFX.foeAim;
+  if (!gate('foeaim', C.cooldown)) return;
+  const dur = p && typeof p.seconds === 'number' && isFinite(p.seconds) ? p.seconds : C.dur;
+  if (!budget(PRI_LOW, dur, 1)) return;
+  tone({
+    type: 'sawtooth', hz: C.hz, to: C.rise, glide: dur,
+    dur, gain: C.gain,
+    filter: 'bandpass', fhz: C.bpHz, q: C.bpQ,
+    pan: panOf(p && p.pos)
+  });
+}
+
 function sFoeSpawn(kind) {
   if (kind === 'hauler') { sHaulerSpawn(); return; }
   const C = SFX.foeSpawn;
@@ -1904,6 +1926,7 @@ function wireBus() {
 
   /* Hostiles */
   on('foe:spawn', p => sFoeSpawn(p && p.kind));
+  on('foe:aim', p => sFoeAim(p));
   on('foe:hit', p => sFoeHit(p));
   on('foe:die', p => sFoeDie(p && p.kind, p && p.pos));
   on('foe:escape', p => sFoeEscape(p && p.kind));

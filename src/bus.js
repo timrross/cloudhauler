@@ -120,6 +120,10 @@ const EMPTY = Object.freeze({});
  *                                                        armour, no damage done
  *   foe:die             { kind, pos }
  *   foe:escape          { kind }
+ *   foe:aim             { kind, pos, seconds }         a stinger has begun its
+ *                       wind up and will fire in `seconds`. The eye is already
+ *                       lit. This is the warning that makes a bolt dodgeable,
+ *                       so anything that helps a player notice it belongs here
  *   bolt:fire           { kind, pos }
  *   grabber:latch       { pos, seconds }                 on the hull, shootable,
  *                                                        seconds until it steals
@@ -153,7 +157,7 @@ export const EVENTS = Object.freeze([
   'wave:warn', 'wave:start', 'wave:clear',
   'gun:fire', 'ship:damage', 'ship:system', 'ship:heal', 'ship:patch', 'ship:abort',
   'rock:mine', 'rock:near', 'rock:crash', 'hold:full',
-  'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'bolt:fire',
+  'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'foe:aim', 'bolt:fire',
   'grabber:latch', 'grabber:steal', 'grabber:shakeoff',
   'ui:click', 'ui:deny', 'ui:craft', 'ui:job', 'ui:buy', 'view:toggle',
   'deliver', 'toast',

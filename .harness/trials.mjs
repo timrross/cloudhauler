@@ -180,6 +180,71 @@ const ok = (name, cond, extra) => {
   }
 }
 
+/* ---- 5b. THE TELEGRAPH: no shot arrives without a warning first ---- */
+{
+  const st = S; hands();
+  setEnd(() => {});
+
+  st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+  U.resetFlight(); L.startLeg();
+  L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+  L.currentLeg().rockTimer = 1e9;
+
+  // One stinger, held at a fixed range well outside its shooting distance so
+  // the only thing under test is the gun.
+  const f = E.spawnFoe('stinger');
+  const HOLD_Z = D.FOES.stinger.fireBeyondZ - 12;
+  f.userData.cool = 0.05;
+
+  let firedAt = -1, aimSeenAt = -1, aimingWhenFired = null;
+  let t = 0;
+  for (let i = 0; i < 600 && firedAt < 0; i++) {
+    f.position.set(0, 0, HOLD_Z);        // pinned, so closing cannot confuse it
+    U.stepFlight(1 / 60, t);
+    t += 1 / 60;
+    if (aimSeenAt < 0 && f.userData.aiming > 0) aimSeenAt = t;
+    if (E.bolts.length > 0) { firedAt = t; aimingWhenFired = f.userData.aiming; }
+  }
+
+  ok('a stinger does eventually shoot', firedAt > 0, `firedAt=${firedAt}`);
+  ok('it lights up before it shoots', aimSeenAt > 0 && aimSeenAt < firedAt,
+    `aim at ${aimSeenAt.toFixed(2)}s, shot at ${firedAt.toFixed(2)}s`);
+  ok('the warning lasts about as long as it claims',
+    Math.abs((firedAt - aimSeenAt) - D.FOES.stinger.aimSeconds) < 0.05,
+    `${(firedAt - aimSeenAt).toFixed(2)}s of warning vs ${D.FOES.stinger.aimSeconds}s`);
+  ok('the wind up is cleared once the shot goes', aimingWhenFired === 0, aimingWhenFired);
+
+  // How long the player has, all in: the wind up plus the bolt's flight.
+  const flight = Math.abs(HOLD_Z) / D.FOES.bolt.speed;
+  ok('a child gets over a second to move', D.FOES.stinger.aimSeconds + flight > 1.2,
+    `${(D.FOES.stinger.aimSeconds + flight).toFixed(2)}s from light to impact`);
+
+  L.endLeg(false);
+}
+
+/* ---- 5c. NO POINT BLANK SHOTS ---- */
+{
+  const st = S; hands();
+  setEnd(() => {});
+
+  st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+  U.resetFlight(); L.startLeg();
+  L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+  L.currentLeg().rockTimer = 1e9;
+
+  // Parked right on top of the ship, where a shot would be undodgeable.
+  const f = E.spawnFoe('stinger');
+  f.userData.cool = 0;
+  let fired = false;
+  for (let i = 0; i < 600 && !fired; i++) {
+    f.position.set(0, 0, D.FOES.stinger.fireBeyondZ + 4);   // inside the bar
+    U.stepFlight(1 / 60, i / 60);
+    if (E.bolts.length > 0) fired = true;
+  }
+  ok('a stinger holds its fire once it is too close to dodge', !fired);
+  L.endLeg(false);
+}
+
 /* ---- 6. POOLING: no geometry or material churn once warm ---- */
 {
   const realGeo = THREE.BufferGeometry;

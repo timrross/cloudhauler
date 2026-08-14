@@ -119,16 +119,52 @@ const boltMat = new THREE.MeshBasicMaterial({ color: 0xff5a3c });
 
 /* ---------- hostiles ---------- */
 
+/*
+ * THE TWO HOSTILES A CHILD HAS TO TELL APART IN A GLANCE
+ *
+ * They are read at speed, small, in fog, against a busy amber sky, and the
+ * player has to know instantly which one is coming and what it wants. So they
+ * are built to be different SILHOUETTES first and detailed objects second:
+ *
+ *   stinger  a lean forward swept dart. Wings back, one lit eye. It shoots.
+ *   grabber  a wide round crab with its arms out in front. It grabs.
+ *
+ * Narrow and pointed against round and many armed, which reads even when both
+ * are twenty pixels across. Everything is shared geometry and shared
+ * materials, so a wave of nine costs nine draw calls' worth of transforms and
+ * nothing else.
+ */
+
 const stingerGeo = {
-  hull: new THREE.ConeGeometry(0.9, 2.4, 8),
-  wing: new THREE.BoxGeometry(3.2, 0.16, 0.7),
-  eye: new THREE.SphereGeometry(0.34, 10, 8)
+  /** the long body, a spike pointed at the player */
+  fuselage: new THREE.ConeGeometry(0.62, 3.0, 7),
+  /** the swept wing panels, a flattened wedge each side */
+  wing: new THREE.ConeGeometry(0.72, 2.6, 4),
+  /** the spine that carries the wings, so it is not a bare cone */
+  spine: new THREE.BoxGeometry(0.34, 0.34, 2.1),
+  /** the gun eye on the nose, which lights before it fires */
+  eye: new THREE.SphereGeometry(0.24, 10, 8),
+  /** the socket the eye sits in, so the lit eye has something to glow against */
+  socket: new THREE.CylinderGeometry(0.42, 0.3, 0.34, 8),
+  /** twin engine bells at the back */
+  bell: new THREE.CylinderGeometry(0.16, 0.28, 0.55, 7),
+  /** and their exhaust glow */
+  flame: new THREE.ConeGeometry(0.17, 0.7, 6)
 };
 
 const grabberGeo = {
-  body: new THREE.SphereGeometry(1.0, 10, 8),
-  ring: new THREE.TorusGeometry(1.5, 0.16, 8, 16),
-  claw: new THREE.ConeGeometry(0.18, 1.2, 6)
+  /** a squat drum rather than a ball, so it reads as machinery */
+  body: new THREE.CylinderGeometry(1.05, 0.8, 1.3, 9),
+  /** the collar the arms are hung off */
+  collar: new THREE.TorusGeometry(1.25, 0.2, 7, 14),
+  /** upper arm, out and forward */
+  arm: new THREE.BoxGeometry(0.22, 0.22, 1.15),
+  /** and the hooked claw on the end of it */
+  claw: new THREE.ConeGeometry(0.26, 0.95, 5),
+  /** a single wide eye, so it is looking at your hold */
+  eye: new THREE.SphereGeometry(0.34, 10, 8),
+  /** the hopper it means to put your ore in */
+  hopper: new THREE.CylinderGeometry(0.62, 0.86, 0.7, 9)
 };
 
 const haulerGeo = {
@@ -141,10 +177,35 @@ const haulerGeo = {
 
 const foeMats = {
   stingerHull: matte(FOES.stinger.colour, FOES.stinger.colour),
-  stingerWing: matte(0x123a38),
+  /**
+   * Dark, but not black. At 0x123a38 the wings were a silhouette with no
+   * shape in them, so the ship read as a teal blob with a slab attached
+   * rather than as something with a nose and a span.
+   */
+  stingerWing: matte(0x1d6b64),
   stingerEye: matte(0xc4342b, 0xc4342b),
+  /**
+   * The eye while the gun is winding up.
+   *
+   * Deliberately the brightest thing a stinger can do. This is the warning
+   * that makes a bolt dodgeable, so it has to carry across a foggy sky at
+   * distance, and it must not look like anything else in the game.
+   */
+  stingerAiming: new THREE.MeshStandardMaterial({
+    color: 0xfff1c4,
+    emissive: FOES.stinger.aimColour,
+    emissiveIntensity: 3.2,
+    roughness: 0.25
+  }),
+  stingerSocket: matte(0x0d2a29),
+  stingerBell: matte(0x0f2f2d),
+  stingerFlame: new THREE.MeshBasicMaterial({
+    color: 0x7fe6d8, transparent: true, opacity: 0.55, depthWrite: false
+  }),
   grabberBody: matte(FOES.grabber.colour, FOES.grabber.colour),
   grabberRing: matte(0x2b1440),
+  grabberEye: matte(0xffb03a, 0xffb03a),
+  grabberHopper: matte(0x24123a),
   claw: matte(0xe8c27a),
   /** claws swap to this while the grabber is latched, so it screams shoot me */
   clawLatched: new THREE.MeshStandardMaterial({
@@ -296,6 +357,12 @@ export function spawnFoe(type) {
     /** its own body radius. Every collision adds SHIP.hitRadius to this. */
     r: cfg.hitRadius,
     cool: FOES.stinger.firstCoolMin + Math.random() * (FOES.stinger.firstCoolMax - FOES.stinger.firstCoolMin),
+    /**
+     * Seconds of held aim left before a stinger's shot, or 0 when it is not
+     * winding up. See `stingerGun` in flight/update.js: this is the warning
+     * that makes a bolt something a child can get out of the way of.
+     */
+    aiming: 0,
     phase: Math.random() * 6.28,
     fleeing: false,
     /**
@@ -318,38 +385,103 @@ export function spawnFoe(type) {
 
 /** @param {THREE.Group} g */
 function buildStinger(g) {
-  const hull = new THREE.Mesh(stingerGeo.hull, foeMats.stingerHull);
-  hull.rotation.x = -Math.PI / 2;
-  g.add(hull);
+  // Nose at -z, which is the way it flies and the way it shoots.
+  const body = new THREE.Mesh(stingerGeo.fuselage, foeMats.stingerHull);
+  body.rotation.x = -Math.PI / 2;
+  g.add(body);
 
-  const wing = new THREE.Mesh(stingerGeo.wing, foeMats.stingerWing);
-  wing.position.z = 0.3;
-  g.add(wing);
+  const spine = new THREE.Mesh(stingerGeo.spine, foeMats.stingerWing);
+  spine.position.z = 0.55;
+  g.add(spine);
+
+  // Wings SWEPT BACK, which is most of the silhouette. Flattened to blades and
+  // tilted so the ship reads as pointed at you from any angle.
+  for (let s = -1; s <= 1; s += 2) {
+    const wing = new THREE.Mesh(stingerGeo.wing, foeMats.stingerWing);
+    // Squashed on its own z, which after the pitch below is the vertical, so
+    // each wing is a blade rather than a spike.
+    wing.scale.set(1, 1, 0.18);
+    wing.position.set(s * 0.66, -0.05, 0.5);
+    // Pitched to lie flat and pointing aft, then splayed outward, so the pair
+    // read as swept wings from the front and as a delta from above.
+    wing.rotation.set(Math.PI / 2, 0, s * -0.5);
+    g.add(wing);
+  }
+
+  const socket = new THREE.Mesh(stingerGeo.socket, foeMats.stingerSocket);
+  socket.rotation.x = Math.PI / 2;
+  socket.position.z = -1.24;
+  g.add(socket);
 
   const eye = new THREE.Mesh(stingerGeo.eye, foeMats.stingerEye);
-  eye.position.z = -1.0;
+  eye.position.z = -1.42;
   g.add(eye);
-  g.userData = { eye };
+
+  // Engines behind, so there is a back as well as a front.
+  const flames = [];
+  for (let s = -1; s <= 1; s += 2) {
+    const bell = new THREE.Mesh(stingerGeo.bell, foeMats.stingerBell);
+    bell.rotation.x = Math.PI / 2;
+    bell.position.set(s * 0.42, 0, 1.42);
+    g.add(bell);
+
+    const flame = new THREE.Mesh(stingerGeo.flame, foeMats.stingerFlame);
+    flame.rotation.x = -Math.PI / 2;
+    flame.position.set(s * 0.42, 0, 1.85);
+    g.add(flame);
+    flames.push(flame);
+  }
+
+  g.userData = { eye, flames };
 }
 
 /** @param {THREE.Group} g */
 function buildGrabber(g) {
-  g.add(new THREE.Mesh(grabberGeo.body, foeMats.grabberBody));
+  const body = new THREE.Mesh(grabberGeo.body, foeMats.grabberBody);
+  body.rotation.x = Math.PI / 2;
+  g.add(body);
 
-  const ring = new THREE.Mesh(grabberGeo.ring, foeMats.grabberRing);
-  ring.rotation.x = Math.PI / 2;
-  g.add(ring);
+  const collar = new THREE.Mesh(grabberGeo.collar, foeMats.grabberRing);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.z = -0.2;
+  g.add(collar);
 
+  // The hopper it means to tip your ore into, hanging off the back.
+  const hopper = new THREE.Mesh(grabberGeo.hopper, foeMats.grabberHopper);
+  hopper.rotation.x = Math.PI / 2;
+  hopper.position.z = 0.95;
+  g.add(hopper);
+
+  // One big eye, looking straight down the line it is coming in on.
+  const eye = new THREE.Mesh(grabberGeo.eye, foeMats.grabberEye);
+  eye.position.z = -0.86;
+  g.add(eye);
+
+  // FOUR ARMS REACHING FORWARD, which is the whole read: this one wants to
+  // take hold of something. Each is an arm out to a shoulder and a hooked
+  // claw beyond it.
+  //
+  // Every claw points straight down the line of travel rather than being
+  // tipped inward. Tipping them read as a spider seen side on, and worse, at
+  // any distance the hooks disappeared into the body's own outline. Pointing
+  // them forward puts four bright spikes out in FRONT of the silhouette,
+  // where they are the first thing that arrives and the first thing seen.
   const claws = [];
   for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + Math.PI / 4;
+    const cx = Math.cos(a), cy = Math.sin(a);
+
+    const arm = new THREE.Mesh(grabberGeo.arm, foeMats.grabberRing);
+    arm.position.set(cx * 1.02, cy * 1.02, -0.75);
+    g.add(arm);
+
     const claw = new THREE.Mesh(grabberGeo.claw, foeMats.claw);
-    const a = i * Math.PI / 2;
-    claw.position.set(Math.cos(a) * 1.0, Math.sin(a) * 1.0, -1.0);
+    claw.position.set(cx * 1.02, cy * 1.02, -1.62);
     claw.rotation.x = -Math.PI / 2;
     g.add(claw);
     claws.push(claw);
   }
-  g.userData = { claws };
+  g.userData = { claws, eye };
 }
 
 /**
@@ -401,6 +533,33 @@ export function setGrabberLatched(g, on) {
   if (!claws) return;
   const mat = on ? foeMats.clawLatched : foeMats.claw;
   for (let i = 0; i < claws.length; i++) claws[i].material = mat;
+}
+
+/**
+ * Light a stinger's eye while it holds its aim.
+ *
+ * This is the warning, and the warning is the whole reason a bolt can be
+ * dodged at all. It is a material swap on one small mesh, so it costs nothing
+ * and cannot be missed: the eye goes from a dull red bead to the brightest
+ * thing in the sky for the six tenths of a second before the shot.
+ *
+ * Checked on KIND rather than on having an eye, because a grabber has one too
+ * and it must never borrow the stinger's "about to shoot you" colour. A wave
+ * is walked as one list and nobody should have to remember which is which.
+ *
+ * @param {THREE.Group} g
+ * @param {boolean} on
+ */
+export function setFoeAiming(g, on) {
+  if (g.userData.kind !== 'stinger') return;
+  const eye = g.userData.eye;
+  if (!eye) return;
+  eye.material = on ? foeMats.stingerAiming : foeMats.stingerEye;
+  // Swells as it charges, so the tell survives being small and far away, but
+  // only by a third. An emissive white sphere blooms far larger than its own
+  // radius, and at 1.7 the charge simply erased the ship behind it: you could
+  // see that SOMETHING was about to fire without being able to see what.
+  eye.scale.setScalar(on ? 1.35 : 1);
 }
 
 /* ============================================================

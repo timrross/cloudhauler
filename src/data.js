@@ -186,9 +186,19 @@ export const SHIP = {
    */
   envelopeY: 2.05,
 
-  /** steering acceleration, units per second squared */
-  accelX: 90,
-  accelY: 70,
+  /**
+   * Steering acceleration, units per second squared.
+   *
+   * With the damping below these settle at a top drift of about a fifth of
+   * the box a second sideways. Nudged up from 90 and 70, because getting out
+   * of the way was the thing that felt impossible: she still has to be a
+   * heavy ship that leans into a turn, but a child who sees a shot coming and
+   * pushes has to be able to actually be somewhere else by the time it
+   * arrives. Shifting clear of a bolt is about two units, which now takes
+   * roughly a third of a second including the time she takes to lean.
+   */
+  accelX: 112,
+  accelY: 88,
   /** per frame velocity retention, applied as a 60fps-normalised damping */
   damping: 0.90,
   /** how hard the ship banks into a turn, visual only */
@@ -388,19 +398,54 @@ export const FOES = {
     track: 0.55,
     /** damage when it rams the ship. The heaviest single blow in the game. */
     ramDamage: 3,
-    /** seconds between shots */
-    fireCoolMin: 1.4,
-    fireCoolMax: 2.6,
-    /** first shot delay */
-    firstCoolMin: 1.2,
-    firstCoolMax: 2.8,
-    /** it will only fire while further out than this z */
-    fireBeyondZ: -20,
+    /**
+     * Seconds between shots.
+     *
+     * Only a little slower than it was. The fix for "they kill you too easily"
+     * is that a shot can now be SEEN COMING and got out of the way of, not
+     * that there are hardly any: a sky where nothing is shooting at you is not
+     * a kinder game, it is a duller one. The wind up below already adds most
+     * of a second to every cycle.
+     */
+    fireCoolMin: 1.8,
+    fireCoolMax: 3.0,
+    /** first shot delay, long enough that a wave never opens with a volley */
+    firstCoolMin: 1.8,
+    firstCoolMax: 3.4,
+    /**
+     * It will only fire while further out than this z.
+     *
+     * A SHOOTING DISTANCE, and the single most important number for whether a
+     * child can dodge. At -20 a stinger could fire from almost on top of the
+     * ship: the bolt had a third of a second to cross, which is less than it
+     * takes to see it, decide, and get the ship moving. Out here the shot has
+     * well over a second in the air, which is time to do something about it.
+     */
+    fireBeyondZ: -48,
+    /**
+     * Seconds a stinger holds its aim before the shot, with its eye lit.
+     *
+     * The telegraph. A bolt that simply appears is not dodgeable no matter how
+     * slowly it travels, because the first thing the player knows about it is
+     * already in flight. This is the beat where the ship says "I am about to
+     * shoot you", and it is what turns getting hit into a mistake rather than
+     * bad luck.
+     */
+    aimSeconds: 0.6,
     /** its own body radius. The collision radius is this plus SHIP.hitRadius */
     hitRadius: 1.5,
     /** how fast it rolls as it comes, radians per second */
     spin: 0.6,
-    colour: 0x4fd1c5
+    colour: 0x4fd1c5,
+    /**
+     * The colour of the eye while it is winding up a shot.
+     *
+     * Nothing else in the game is this colour. Ore is amber, blue and green,
+     * the player's gun is pale green, a latched grabber is yellow, and a
+     * hazard chunk glows red. A stinger about to fire is white hot, so it
+     * cannot be confused with anything worth flying toward.
+     */
+    aimColour: 0xfff4d6
   },
   grabber: {
     /**
@@ -536,7 +581,16 @@ export const FOES = {
   },
 
   bolt: {
-    speed: 62,
+    /**
+     * Slow, on purpose, and slower than the gun the player has.
+     *
+     * A bolt is a thing to be got out of the way of, not a hitscan. At 62 it
+     * crossed the gap faster than a ten year old can react; at 40 it is a
+     * visible object travelling toward you that you have time to answer. It
+     * must also stay well under GUN.slugSpeed so the player's own fire always
+     * reads as the faster thing on screen.
+     */
+    speed: 40,
     /**
      * One plate. Bolts are far and away the commonest thing that hits the
      * ship, about fifteen a leg, so this number more than any other decides
@@ -718,14 +772,18 @@ export const FLIGHT_WORK = {
    * the cheap way to keep a ship alive, or the refit stops being bought and the
    * game loses its one recurring scrip sink.
    *
-   * `perLeg` is the harder limit, and it had to come down with the hull. Ore
-   * is abundant enough that price alone cannot stop a pilot standing at the
-   * bay between waves, so the bay carries a fixed number of kits. Measured
-   * damage is about three plates a leg for a good pilot and six for a poor
-   * one; two kits of two plates is four, so a careful pilot can very nearly
-   * undo a leg and a struggling one cannot. Before this it was nine plates
-   * against six of damage, which meant arriving home at full hull every time
-   * and never buying a refit again.
+   * `perLeg` is the harder limit, and it has to be re-checked every time the
+   * hostiles are retuned. Ore is abundant enough that price alone cannot stop
+   * a pilot standing at the bay between waves, so the bay carries a fixed
+   * number of kits, and that number only means anything against how much
+   * damage a leg actually does.
+   *
+   * Measured now that bolts can be dodged: about two plates a leg for a good
+   * pilot and three for a poor one. One kit of two plates is therefore most
+   * of a good leg and well under a bad one, which is where this is supposed
+   * to sit. Two kits was four plates against three of damage, and a bay that
+   * more than undoes the whole leg is a bay that retires the refit, which is
+   * the game's only recurring reason to want scrip.
    */
   patch: {
     /** which ore the kit is beaten out of */
@@ -736,7 +794,7 @@ export const FLIGHT_WORK = {
     /** seconds between patches, so the pilot is tied up while drifters close */
     cooldown: 1.2,
     /** patch kits carried per leg. Never enough to out-heal a bad run. */
-    perLeg: 2
+    perLeg: 1
   }
 };
 
@@ -1811,6 +1869,19 @@ export const AUDIO = {
     },
 
     /** Hostile arriving. Rising screech. */
+    /**
+     * A stinger winding up a shot.
+     *
+     * The audible half of the telegraph, and the half that works when the
+     * thing about to shoot you is not on screen. A rising whine, because a
+     * pitch climbing toward a point is the one sound shape everybody already
+     * reads as "something is about to happen". It runs for the whole wind up,
+     * so it stops exactly when the bolt leaves.
+     */
+    foeAim: {
+      hz: 300, rise: 1250, dur: 0.6, bpHz: 1900, bpQ: 9, gain: 0.05,
+      cooldown: 0.12
+    },
     foeSpawn: {
       hz: 220, rise: 780, glide: 0.18, dur: 0.22, bpHz: 1500, bpQ: 6, gain: 0.075,
       /** A cluster climbs in pitch, so a wave reads as a swarm not a stutter. */
