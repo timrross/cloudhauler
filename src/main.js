@@ -48,7 +48,9 @@ function boot() {
   initInput();
   setView(S.view);
   // A pure subscriber. It listens to the bus and owns its own mute control.
-  initAudio();
+  // The airspeed is handed to it because the engine note is built on it, and
+  // audio is not allowed to reach into the flight simulation for anything.
+  initAudio({ airspeed: throttleFrac });
 
   wireBus();
   wireScreens();

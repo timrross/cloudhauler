@@ -11,6 +11,14 @@
  * Deleting this file and the one call to `initAudio()` in main.js must leave a
  * working, silent game.
  *
+ * The one thing it needs that the bus cannot give it is a number it has to
+ * read continuously rather than be told about: how fast the ship is actually
+ * going. That is HANDED IN at `initAudio`, not imported. An event per frame
+ * would be a poor way to carry a continuous quantity, and importing the
+ * flight simulation would turn the dependency around and make audio something
+ * gameplay has to think about. If you find yourself wanting another such
+ * number, add it to that options object rather than reaching for an import.
+ *
  * It is also defensive to the point of paranoia. Browsers refuse to start
  * audio before a gesture, some environments have no AudioContext at all, and
  * other people are adding events to the bus while this is being written. A
@@ -671,14 +679,50 @@ function noiseLoop(hz, q, gain) {
  * it uses how fast the pointer is moving rather than where it is, because a
  * ship parked against the edge of the box is not being steered hard, it is
  * just parked, and an engine that sat at full strain there would be wrong.
+ *
+ * MUST MIRROR `readSteering` IN flight/input.js. Watching the hands means
+ * watching the same keys the simulation watches, and when the controls moved
+ * this table did not: W and S became the THROTTLE, and they were still listed
+ * here as climb and dive. Holding W is what you do for an entire leg, so the
+ * engine heard full steering effort from cast off to dock and sat at maximum
+ * strain the whole way, which is the one thing this model exists to avoid.
  */
 const keyState = Object.create(null);
 const STEER_KEYS = {
   a: [-1, 0], arrowleft: [-1, 0],
   d: [1, 0], arrowright: [1, 0],
-  w: [0, 1], arrowup: [0, 1],
-  s: [0, -1], arrowdown: [0, -1]
+  arrowup: [0, 1], r: [0, 1],
+  arrowdown: [0, -1], f: [0, -1]
 };
+
+/**
+ * Where the engine gets the ship's airspeed, as a fraction of full ahead.
+ *
+ * Handed in at boot rather than imported, because this module imports the
+ * bus, the state, the tuning table and the save helper and nothing else, and
+ * reaching into `flight/update.js` for it would make audio a thing gameplay
+ * has to know about. Deleting this file must leave a working, silent game.
+ * @type {(() => number)|null}
+ */
+let airspeedSource = null;
+
+/**
+ * Ask for the airspeed, and never let a bad answer reach the audio graph.
+ * @returns {number} 0 to 1, or NaN when there is nobody to ask
+ */
+function readAirspeed() {
+  if (!airspeedSource) return NaN;
+  try {
+    const v = airspeedSource();
+    return typeof v === 'number' ? v : NaN;
+  } catch (e) {
+    // A source that throws is a source we stop asking. The fallback below
+    // keeps the engine running, and a silent game is not worth an exception
+    // sixteen times a second.
+    airspeedSource = null;
+    return NaN;
+  }
+}
 
 /** Normalised pointer travel accumulated since the last engine tick. */
 let ptrTravelX = 0, ptrTravelY = 0;
@@ -738,10 +782,30 @@ function tickEngine() {
   // Nothing runs on the title screen. You have not boarded the ship yet.
   const boarded = S.mode !== 'title';
 
-  // Throttle: moored on the deck, open under way.
-  const wanted = flying ? 1 : 0;
-  const tau = wanted > throttle ? E.spoolUp : E.spoolDown;
-  throttle += (wanted - throttle) * (1 - Math.exp(-dt / tau));
+  /*
+   * Throttle: her ACTUAL airspeed while flying, not the fact of being in
+   * flight.
+   *
+   * This used to be one when a leg was running and zero otherwise, from
+   * before she had a throttle at all, so casting off wound the engine to
+   * cruise and held it there while the ship sat motionless at the buoy.
+   *
+   * The airspeed is taken raw and not smoothed again. The simulation already
+   * spools her over several seconds and that IS the engine's inertia;
+   * easing it a second time here would leave the sound trailing the speedo by
+   * over a second, which is the same lie in a quieter form. The easing below
+   * is kept for when there is no airspeed to read, which is the deck, the
+   * title, and the moment a leg ends, so the engine dies away rather than
+   * cutting out.
+   */
+  const reported = flying ? readAirspeed() : NaN;
+  if (Number.isFinite(reported)) {
+    throttle = reported < 0 ? 0 : (reported > 1 ? 1 : reported);
+  } else {
+    const wanted = flying ? 1 : 0;
+    const tau = wanted > throttle ? E.spoolUp : E.spoolDown;
+    throttle += (wanted - throttle) * (1 - Math.exp(-dt / tau));
+  }
 
   // Steering effort. Fast to bite, slow to let go, like a real load.
   const k = keyAxes();
@@ -1766,10 +1830,20 @@ function buildMuteButton() {
  * Call once from main.js after the DOM exists. Nothing is created until the
  * player's first gesture, so this is cheap and cannot be blocked by the
  * browser's autoplay policy. Never throws.
+ *
+ * @param {{airspeed?: () => number}} [opts]
+ *   `airspeed` reports how fast she is actually going, as a fraction of full
+ *   ahead. The engine pitches and loads off it. Passed in rather than
+ *   imported so that the dependency runs one way only: audio listens to the
+ *   game, the game never has to know audio is there. Leave it out and the
+ *   engine falls back to being either on or off, which is what it did before
+ *   she had a throttle.
  */
-export function initAudio() {
+export function initAudio(opts) {
   if (booted) return;
   booted = true;
+
+  if (opts && typeof opts.airspeed === 'function') airspeedSource = opts.airspeed;
 
   try {
     buildMuteButton();
