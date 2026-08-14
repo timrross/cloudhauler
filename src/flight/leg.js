@@ -41,7 +41,6 @@ import { oreTotal } from '../state.js';
  * @property {number} holdFullCool seconds before HOLD FULL is worth saying again
  * @property {boolean} holdWasFull was the hold full last time a chunk was shot
  * @property {boolean} rockWarned has the chunk hazard been called out this leg
- * @property {number} runInUntil the leg may not end before this, see LEG.runIn
  * @property {import('three').Group|null} boss the hauler, while one is up
  * @property {boolean} bossReady is the hauler close enough to see and name
  * @property {number} breakOff  the clock at which a hauler disengages
@@ -95,7 +94,6 @@ export function startLeg() {
     holdFullCool: 0,
     holdWasFull: false,
     rockWarned: false,
-    runInUntil: 0,
     boss: null,
     bossReady: false,
     breakOff: Infinity
@@ -189,10 +187,6 @@ export function waveCleared() {
   // of running at one pitch the whole way.
   leg.gap = Math.max(LEG.waveGapMin, LEG.waveGap - leg.wave * LEG.waveGapStep);
   leg.countdown = leg.gap;
-
-  // A few seconds of quiet sky before the dock, so the last wave clearing and
-  // the ledger are not the same frame.
-  leg.runInUntil = leg.t + LEG.runIn;
 
   emit('wave:clear', { wave: leg.wave, last: leg.wave >= leg.maxWaves });
 }

@@ -122,20 +122,23 @@ export function stepFlight(dt, t) {
   // is a fact about the run and stays true even if she sails on past.
   if (leg.toGo <= LEG.arriveWithin && leg.arrivedAt < 0) leg.arrivedAt = leg.t;
 
-  if (leg.arrivedAt >= 0) {
-    // Parked at the berth with a clear sky and her quiet run in behind her.
-    // Without that tail the frame that clears the last wave is also the frame
-    // that ends the leg, so the toast and the ledger land together and
-    // anything flying away vanishes instead of flying away.
-    if (leg.toGo <= LEG.arriveWithin && !leg.active && leg.t >= leg.runInUntil) {
-      end(false);
-      return;
-    }
-    // Or she has been there and is now doing something else. Checked OUTSIDE
-    // the distance test on purpose: it used to sit inside it, so sailing
-    // straight through the berth disarmed the valve on the way past and the
-    // run had no way left to finish.
-    if (leg.t >= leg.arrivedAt + LEG.overrun) { end(false); return; }
+  /*
+   * GETTING THERE IS ARRIVING. Nothing else has a vote.
+   *
+   * Mooring used to wait for a clear sky and for the quiet tail after the last
+   * wave. There is nearly always a wave up when she reaches the berth, so in
+   * practice neither condition was met, the run fell through to a safety valve
+   * eighteen seconds later, and what a player saw was flying straight through
+   * their own destination and on into empty sky while nothing happened.
+   *
+   * A short settle so the ledger does not land in the same frame as the dock,
+   * and then she is moored. Measured from the moment she first touched the
+   * berth, not from where she is now, so flying through at speed still docks
+   * her rather than needing a second pass.
+   */
+  if (leg.arrivedAt >= 0 && leg.t >= leg.arrivedAt + LEG.moorSettle) {
+    end(false);
+    return;
   }
 
   // Nothing may leave a child flying forever. She can point the nose at open
@@ -415,7 +418,9 @@ function streamOre(dt) {
 
 function scheduleWaves(dt) {
   // No wave may be launched once the dock is in reach, or the run cannot end.
-  if (leg.active || leg.wave >= leg.maxWaves || leg.toGo <= LEG.arriveWithin) return;
+  // Nothing new is launched once the dock is close. A wave that arrives with
+  // her would be spawning hostiles into the berth she is about to moor in.
+  if (leg.active || leg.wave >= leg.maxWaves || leg.toGo <= LEG.noWavesWithin) return;
 
   const before = leg.countdown;
   leg.countdown -= dt;
