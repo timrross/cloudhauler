@@ -607,8 +607,10 @@ function updateFoes(dt, t) {
  * Three things have to be true for a shot to be fair to a ten year old, and
  * only the third one is about the bolt:
  *
- *   1. It is fired from far enough away to leave time to react. Under
- *      `fireBeyondZ` a stinger holds fire and closes instead.
+ *   1. It is fired from far enough away to leave time to react. Inside
+ *      `fireFromRange` a stinger holds fire and closes instead.
+ *   0. Its nose is ON her. The gun points where the ship flies, so one that
+ *      has been flown past has to come about before it can shoot at all.
  *   2. It is TELEGRAPHED. The eye lights and the ship holds its aim for
  *      `aimSeconds` before anything leaves the muzzle. A bolt that simply
  *      appears cannot be dodged however slowly it flies, because by the time
@@ -623,24 +625,45 @@ function updateFoes(dt, t) {
  */
 function stingerGun(o, u, dt) {
   const S_ = FOES.stinger;
-  const inRange = o.position.z < S_.fireBeyondZ;
 
   if (u.aiming > 0) {
-    // Once it has committed it fires, even if the player has since closed the
-    // range. Cancelling here would make charging straight at a stinger the
-    // safest thing in the game.
+    // Once it has committed it fires, wherever the nose has ended up by then.
+    // Cancelling would make charging straight at a stinger the safest thing in
+    // the game, and it is also what lets a hard turn beat a shot: the bolt
+    // still goes, it just goes where the drifter was pointing.
     u.aiming -= dt;
     if (u.aiming > 0) return;
     u.aiming = 0;
     setFoeAiming(o, false);
-    spawnBolt(o, shipPos);
+    spawnBolt(o, u.dir);
     emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
     u.cool = S_.fireCoolMin + Math.random() * (S_.fireCoolMax - S_.fireCoolMin);
     return;
   }
 
   u.cool -= dt;
-  if (u.cool > 0 || !inRange) return;
+  if (u.cool > 0) return;
+
+  /*
+   * It may only start a shot when its nose is ACTUALLY ON HER, and from far
+   * enough out to be dodged.
+   *
+   * The gun points where the ship flies. So a drifter that has been flown past
+   * has to come about before it can do anything at all, and the time that
+   * takes is the time she has to get away. Crossing its bow is now an evasion
+   * in itself, which is the whole reason to be able to steer.
+   *
+   * The range test used to read `o.position.z < -48`, which was a distance
+   * back when the ship sat at the origin. Out in an open sky it is a world
+   * coordinate: fifty units down the axis and it was true of every hostile
+   * alive, so the rule against point blank shots had quietly stopped existing.
+   */
+  _rel.copy(shipPos).sub(o.position);
+  const range = _rel.length();
+  if (range < S_.fireFromRange) return;
+
+  _rel.divideScalar(range);
+  if (u.dir.dot(_rel) < Math.cos(S_.aimCone)) return;
 
   u.aiming = S_.aimSeconds;
   setFoeAiming(o, true);
@@ -722,6 +745,10 @@ function updateHauler(o, dt, t) {
     .addScaledVector(shipUp, Math.sin(t * H.driftRate * H.driftRateY * Math.PI * 2 + u.phase) * H.driftY);
   o.position.lerp(_v, Math.min(1, H.approachRate * dt));
   o.lookAt(shipPos);
+  // A hauler is a gun platform: it holds station and keeps its broadside on
+  // her, so its heading IS the bearing to her. It still fires along that
+  // heading like everything else, it simply never has to hunt for it.
+  u.dir.copy(shipPos).sub(o.position).normalize();
 
   const range = o.position.distanceTo(shipPos);
   // The wave bar only calls it out once it is close enough to see. The fog is
@@ -736,7 +763,7 @@ function updateHauler(o, dt, t) {
 
   u.cool -= dt;
   if (u.cool <= 0) {
-    for (let s = 0; s < H.salvo; s++) spawnBolt(o, shipPos, H.salvoSpread);
+    for (let s = 0; s < H.salvo; s++) spawnBolt(o, u.dir, H.salvoSpread);
     emit('bolt:fire', { kind: 'hauler', pos: o.position.clone() });
     u.cool = H.fireCoolMin + Math.random() * (H.fireCoolMax - H.fireCoolMin);
   }

@@ -194,7 +194,10 @@ const ok = (name, cond, extra) => {
   // One stinger, held at a fixed range well outside its shooting distance so
   // the only thing under test is the gun.
   const f = E.spawnFoe('stinger');
-  const HOLD_Z = D.FOES.stinger.fireBeyondZ - 12;
+  // Held out beyond its shooting distance, dead ahead, so the only thing
+  // under test is the gun. Distances now, not world z.
+  const HOLD_RANGE = D.FOES.stinger.fireFromRange + 12;
+  const HOLD_Z = -HOLD_RANGE;
   f.userData.cool = 0.05;
 
   let firedAt = -1, aimSeenAt = -1, aimingWhenFired = null;
@@ -216,7 +219,7 @@ const ok = (name, cond, extra) => {
   ok('the wind up is cleared once the shot goes', aimingWhenFired === 0, aimingWhenFired);
 
   // How long the player has, all in: the wind up plus the bolt's flight.
-  const flight = Math.abs(HOLD_Z) / D.FOES.bolt.speed;
+  const flight = HOLD_RANGE / D.FOES.bolt.speed;
   ok('a child gets over a second to move', D.FOES.stinger.aimSeconds + flight > 1.2,
     `${(D.FOES.stinger.aimSeconds + flight).toFixed(2)}s from light to impact`);
 
@@ -238,12 +241,55 @@ const ok = (name, cond, extra) => {
   f.userData.cool = 0;
   let fired = false;
   for (let i = 0; i < 600 && !fired; i++) {
-    f.position.set(0, 0, D.FOES.stinger.fireBeyondZ + 4);   // inside the bar
+    f.position.set(0, 0, -(D.FOES.stinger.fireFromRange - 10));   // inside the bar
     U.stepFlight(1 / 60, i / 60);
     if (E.bolts.length > 0) fired = true;
   }
   ok('a stinger holds its fire once it is too close to dodge', !fired);
   L.endLeg(false);
+}
+
+/* ---- 5d. A GUN HAS TO BE BROUGHT TO BEAR ---- */
+{
+  const st = S; hands();
+  setEnd(() => {});
+
+  const R = D.FOES.stinger.fireFromRange + 30;
+
+  /**
+   * Hold a stinger at a fixed spot with a fixed heading and see whether it
+   * can get a shot away inside eight seconds.
+   * @param {number[]} dir the way its nose points
+   */
+  const tryToShoot = (dir) => {
+    st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+    U.resetFlight(); L.startLeg();
+    L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+    L.currentLeg().rockTimer = 1e9;
+    for (const b of [...E.bolts]) E.despawn(b);
+    E.bolts.length = 0;
+
+    const f = E.spawnFoe('stinger');
+    f.userData.cool = 0.05;
+    let fired = false;
+    for (let i = 0; i < 480 && !fired; i++) {
+      // Pinned in place and pointing where we say, every frame, so its own
+      // steering cannot quietly bring the nose round during the test.
+      f.position.set(0, 0, -R);
+      f.userData.dir.set(dir[0], dir[1], dir[2]).normalize();
+      U.stepFlight(1 / 60, i / 60);
+      if (E.bolts.length > 0) fired = true;
+    }
+    L.endLeg(false);
+    return fired;
+  };
+
+  // Nose on her: it shoots, which is the control.
+  ok('a stinger pointed at her can shoot', tryToShoot([0, 0, 1]));
+  // Flown past: its gun points across her and it can do nothing until it turns.
+  ok('one pointing across her cannot', !tryToShoot([1, 0, 0]));
+  // And one pointing away is harmless.
+  ok('one pointing away from her cannot', !tryToShoot([0, 0, -1]));
 }
 
 /* ---- 6. POOLING: no geometry or material churn once warm ---- */

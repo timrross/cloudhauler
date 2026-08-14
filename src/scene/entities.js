@@ -661,7 +661,20 @@ export function spawnSlug(x, y, z, dir) {
  * @param {number} px @param {number} py
  * @param {number} [spread] units of aim scatter, for a fanned salvo
  */
-export function spawnBolt(from, at, spread) {
+/**
+ * Fire a bolt ALONG A HEADING, not at a target.
+ *
+ * The gun is bolted to the hostile pointing forward. It shoots where that
+ * ship is flying and nowhere else, so hitting anything is a matter of having
+ * come round onto it first. Passing a bolt a destination instead let a
+ * drifter shoot sideways out of its own hull at whatever it liked, which made
+ * flying past one no safer than flying at it.
+ *
+ * @param {THREE.Object3D} from the thing shooting
+ * @param {THREE.Vector3} dir its heading, in world space
+ * @param {number} [spread] jitter on the heading, radians, for a salvo
+ */
+export function spawnBolt(from, dir, spread) {
   const m = takeProjectile(boltPool, boltGeo, boltMat);
   const u = m.userData;
   const s = spread || 0;
@@ -669,13 +682,13 @@ export function spawnBolt(from, at, spread) {
   m.position.copy(from.position);
   u.prev.copy(from.position);
   u.travelled = 0;
-  // Aimed at where she IS, with a little scatter on a salvo. Once it is away
-  // it keeps that heading, which is what makes moving worth doing.
-  u.dir.set(
-    at.x + (Math.random() - 0.5) * s - from.position.x,
-    at.y + (Math.random() - 0.5) * s - from.position.y,
-    at.z + (Math.random() - 0.5) * s - from.position.z
-  ).normalize();
+  u.dir.copy(dir);
+  if (s) {
+    u.dir.x += (Math.random() - 0.5) * s;
+    u.dir.y += (Math.random() - 0.5) * s;
+    u.dir.z += (Math.random() - 0.5) * s;
+  }
+  u.dir.normalize();
 
   world.add(m);
   bolts.push(m);

@@ -511,7 +511,19 @@ export const FOES = {
      * takes to see it, decide, and get the ship moving. Out here the shot has
      * well over a second in the air, which is time to do something about it.
      */
-    fireBeyondZ: -48,
+    fireFromRange: 48,
+    /**
+     * How far off its own nose a stinger can still shoot, in radians.
+     *
+     * A GUN IS SOMETHING YOU BRING TO BEAR. It is bolted to the ship pointing
+     * forward, so it fires where the ship is flying and nowhere else. Fly past
+     * one and it cannot simply swivel a turret after you: it has to come about
+     * first, and coming about takes it time you can use.
+     *
+     * About twelve degrees, which is tight enough that crossing its bow is a
+     * real evasion and loose enough that it does not have to be perfect.
+     */
+    aimCone: 0.21,
     /**
      * Seconds a stinger holds its aim before the shot, with its eye lit.
      *
@@ -649,8 +661,12 @@ export const FOES = {
     fireCoolMax: 2.8,
     /** bolts per salvo, fanned out */
     salvo: 2,
-    /** how wide the fan scatters, in world units at the ship */
-    salvoSpread: 7,
+    /**
+     * How wide the fan scatters, as a jitter on the heading rather than a
+     * spread measured at the ship. Bolts leave along the barrel now, so a
+     * scatter is an angle, not a distance.
+     */
+    salvoSpread: 0.06,
     /** body radius, for the clang test */
     hitRadius: 4.6,
     /** where the drive pod sits on the body */
