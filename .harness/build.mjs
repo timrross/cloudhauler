@@ -24,7 +24,19 @@ const RENDER_STUBS = ['setup.js', 'ship.js', 'camera.js', 'cockpit.js', 'sky.js'
  */
 const BUNDLES = [
   { out: 'sim.bundle.mjs', stubs: RENDER_STUBS.concat('save.js') },
-  { out: 'check.bundle.mjs', stubs: RENDER_STUBS }
+  { out: 'check.bundle.mjs', stubs: RENDER_STUBS },
+  /*
+   * The sky, for real.
+   *
+   * Everything else stubs sky.js because it builds textures, so for a long
+   * time nothing outside a browser ever loaded the module at all. An edit once
+   * deleted one of its functions outright and both the bundler and the whole
+   * trial suite stayed green, because neither of them had any reason to look
+   * at it. Nothing in it needs a GPU, only a 2D canvas, and `skycheck.mjs`
+   * hands it one of those.
+   */
+  { out: 'sky.bundle.mjs', stubs: RENDER_STUBS.filter(f => f !== 'sky.js').concat('save.js'),
+    entry: '.harness/skyentry.js' }
 ];
 
 /**
@@ -83,9 +95,9 @@ if (missing.length) {
   process.exit(1);
 }
 
-for (const { out, stubs } of BUNDLES) {
+for (const { out, stubs, entry } of BUNDLES) {
   await esbuild.build({
-    entryPoints: [path.join(ROOT, '.harness/sim.js')],
+    entryPoints: [path.join(ROOT, entry || '.harness/sim.js')],
     bundle: true,
     format: 'esm',
     platform: 'node',

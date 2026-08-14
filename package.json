@@ -9,7 +9,8 @@
     "check": "node .harness/build.mjs && node .harness/check.mjs",
     "trials": "node .harness/build.mjs && node .harness/trials.mjs",
     "soak": "node .harness/build.mjs && node .harness/run.mjs 300",
-    "verify": "npm run check && npm run trials && npm run soak"
+    "verify": "npm run check && npm run sky && npm run trials && npm run soak",
+    "sky": "node .harness/build.mjs && node .harness/skycheck.mjs"
   },
   "keywords": [],
   "author": "",

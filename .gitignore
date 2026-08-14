@@ -3,3 +3,4 @@ node_modules/
 dist/
 .harness/sim.bundle.mjs
 .harness/check.bundle.mjs
+.harness/sky.bundle.mjs
