@@ -15,6 +15,26 @@
 import * as THREE from 'three';
 import { ORE, ORE_KEYS, ROCKS, FOES, FX, SHIP } from '../data.js';
 import { world, matte } from './setup.js';
+import { shipPos, shipFwd, shipRight, shipUp } from '../flight/pose.js';
+
+/** Scratch for placing things around the ship. Never allocated in a loop. */
+const _at = new THREE.Vector3();
+
+/**
+ * A point out in the atmosphere, measured from the ship in her own frame.
+ * Spawning has to be relative to her because she can be anywhere, but what it
+ * produces is a WORLD position, fixed from the moment it is made.
+ * @param {number} ahead units off the nose
+ * @param {number} right units off the beam
+ * @param {number} up units above her
+ * @returns {THREE.Vector3} shared scratch, copy it if you keep it
+ */
+function about(ahead, right, up) {
+  return _at.copy(shipPos)
+    .addScaledVector(shipFwd, ahead)
+    .addScaledVector(shipRight, right)
+    .addScaledVector(shipUp, up);
+}
 
 /** @type {THREE.Mesh[]} */ export const rocks = [];
 /** @type {THREE.Group[]} */ export const foes = [];
@@ -252,19 +272,19 @@ export function pulseHaulerWeak(t, frac) {
  * @param {number} [x] @param {number} [y] @param {number} [z]
  * @returns {THREE.Mesh}
  */
-export function spawnRock(x, y, z) {
-  const key = ORE_KEYS[(Math.random() * ORE_KEYS.length) | 0];
+export function spawnRock(x, y, z, ore) {
+  const key = ore && ORE[ore] ? ore : ORE_KEYS[(Math.random() * ORE_KEYS.length) | 0];
   const r = ROCKS.radiusMin + Math.random() * (ROCKS.radiusMax - ROCKS.radiusMin);
 
   const m = new THREE.Mesh(rockGeos[(Math.random() * rockGeos.length) | 0], rockMats[key]);
   m.scale.setScalar(r);
 
   if (x === undefined) {
-    m.position.set(
+    m.position.copy(about(
+      -(ROCKS.fieldNear + Math.random() * (ROCKS.fieldRadius - ROCKS.fieldNear)),
       (Math.random() - 0.5) * ROCKS.spreadX,
-      (Math.random() - 0.5) * ROCKS.spreadY,
-      ROCKS.spawnZ - Math.random() * ROCKS.spawnZJitter
-    );
+      (Math.random() - 0.5) * ROCKS.spreadY
+    ));
   } else {
     m.position.set(x, y, z);
   }
@@ -327,28 +347,33 @@ export function spawnFoe(type) {
   if (type === 'hauler') {
     // A hauler arrives dead ahead and close, so it emerges from the fog
     // rather than crossing four seconds of opaque cloud unseen.
-    g.position.set(
+    g.position.copy(about(
+      -FOES.hauler.spawnZ,
       (Math.random() - 0.5) * FOES.hauler.spreadX,
-      (Math.random() - 0.5) * FOES.hauler.spreadY,
-      FOES.hauler.spawnZ
-    );
+      (Math.random() - 0.5) * FOES.hauler.spreadY
+    ));
   } else if (type === 'grabber') {
     // Grabbers enter from the flank, out past the edge of the steering box.
     // Down the middle they fly straight into the player's own line of fire,
     // which is why not one of them used to survive the approach.
     const side = Math.random() < 0.5 ? -1 : 1;
-    g.position.set(
+    g.position.copy(about(
+      -(FOES.spawnZ + Math.random() * FOES.spawnZJitter),
       side * (FOES.spreadX / 2 - Math.random() * FOES.grabber.entryInsetX),
-      (Math.random() - 0.5) * FOES.spreadY,
-      FOES.spawnZ - Math.random() * FOES.spawnZJitter
-    );
+      (Math.random() - 0.5) * FOES.spreadY
+    ));
   } else {
-    g.position.set(
+    g.position.copy(about(
+      -(FOES.spawnZ + Math.random() * FOES.spawnZJitter),
       (Math.random() - 0.5) * FOES.spreadX,
-      (Math.random() - 0.5) * FOES.spreadY,
-      FOES.spawnZ - Math.random() * FOES.spawnZJitter
-    );
+      (Math.random() - 0.5) * FOES.spreadY
+    ));
   }
+
+  // Aimed at her at birth, then it has to steer for itself.
+  const born = new THREE.Vector3().copy(shipPos).sub(g.position);
+  if (born.lengthSq() < 1e-6) born.set(0, 0, -1);
+  born.normalize();
 
   Object.assign(g.userData, {
     kind: type,
@@ -363,6 +388,12 @@ export function spawnFoe(type) {
      * that makes a bolt something a child can get out of the way of.
      */
     aiming: 0,
+    /**
+     * The way it is actually flying, as opposed to the way the ship happens
+     * to be. It steers this toward her at its own limited rate, so a drifter
+     * has momentum and can be thrown wide by a hard turn.
+     */
+    dir: born,
     phase: Math.random() * 6.28,
     fleeing: false,
     /**
@@ -630,17 +661,20 @@ export function spawnSlug(x, y, z, dir) {
  * @param {number} px @param {number} py
  * @param {number} [spread] units of aim scatter, for a fanned salvo
  */
-export function spawnBolt(from, px, py, spread) {
+export function spawnBolt(from, at, spread) {
   const m = takeProjectile(boltPool, boltGeo, boltMat);
   const u = m.userData;
   const s = spread || 0;
 
   m.position.copy(from.position);
   u.prev.copy(from.position);
+  u.travelled = 0;
+  // Aimed at where she IS, with a little scatter on a salvo. Once it is away
+  // it keeps that heading, which is what makes moving worth doing.
   u.dir.set(
-    px + (Math.random() - 0.5) * s - from.position.x,
-    py + (Math.random() - 0.5) * s - from.position.y,
-    6 - from.position.z
+    at.x + (Math.random() - 0.5) * s - from.position.x,
+    at.y + (Math.random() - 0.5) * s - from.position.y,
+    at.z + (Math.random() - 0.5) * s - from.position.z
   ).normalize();
 
   world.add(m);

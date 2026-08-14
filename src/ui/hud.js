@@ -193,7 +193,11 @@ export function syncHUD(leg, speedFrac) {
     setClass('wavetrack', 'calm', calm);
   }
 
-  const legPct = Math.min(100, (leg.dist / LEG.distance) * 100);
+  // How much of the run is behind her, by how near the dock is rather than by
+  // ground covered, so turning away genuinely winds this back.
+  const legPct = leg.startToGo > 0
+    ? Math.max(0, Math.min(100, (1 - leg.toGo / leg.startToGo) * 100))
+    : 0;
   if (Math.abs(legPct - last.legfill) > 0.3) {
     last.legfill = legPct;
     setStyle('legfill', 'width', legPct + '%');

@@ -28,14 +28,23 @@ export function flyShip() {}
 export function setExteriorVisible() {}
 
 // camera.js
-const FWD = new THREE.Vector3(0, 0, -1);
+import { shipFwd } from '../src/flight/pose.js';
 export function setView() {}
 export function toggleView() { return 'cockpit'; }
 export function viewBlend() { return 1; }
 export function adaptFov(baseFov) { return baseFov; }
 export function resetLook() { lookLock = null; }
 export function headYaw() { return 0; }
-export function lookDirection() { return FWD; }
+/**
+ * Where the pilot is looking, which headless means straight down the nose.
+ *
+ * This used to answer world -z, which was the same thing back when the ship
+ * could only ever point that way. She can point anywhere now, so a constant
+ * here sent every shot the bot fired off along a fixed bearing regardless of
+ * her heading, and a harness that cannot hit anything reports a game that
+ * cannot mine.
+ */
+export function lookDirection() { return shipFwd; }
 export function updateFlightCamera() {}
 export function updateIdleCamera() {}
 

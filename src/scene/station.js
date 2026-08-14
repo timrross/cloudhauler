@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { DOCK, LEG } from '../data.js';
 import { scene } from './setup.js';
+import { shipPos } from '../flight/pose.js';
 import { S } from '../state.js';
 import { on, emit } from '../bus.js';
 import { currentLeg } from '../flight/leg.js';
@@ -45,15 +46,6 @@ const reduceMotion =
   typeof window !== 'undefined' && window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
     : false;
-
-/**
- * How far out the dock is first placed, so it arrives exactly on the buzzer.
- *
- * The same number as the ground left when it appears, which is what makes it
- * hold station against the weather: she closes it at exactly the rate she
- * covers the ground, whatever the throttle is doing.
- */
-const RUN_IN = DOCK.approachDistance;
 
 /**
  * Build the dock. Call once at boot. It sits hidden until a leg needs it.
@@ -387,7 +379,7 @@ export function updateStation(t) {
  * @param {{dist:number}} leg
  */
 function runIn(leg) {
-  const left = LEG.distance - leg.dist;
+  const left = leg.toGo;
   if (left > DOCK.approachDistance) {
     if (phase !== 'away') { phase = 'away'; station.visible = false; }
     return;
@@ -404,11 +396,10 @@ function runIn(leg) {
     emit('dock:approach', { station: name });
   }
 
-  // The dock closes at exactly the rate she covers the ground, so it sits
-  // still against the clouds and the ore and simply grows. Clamped at the
-  // berth, because a wave can hold the leg open after the ground has run out.
-  const run = THREE.MathUtils.clamp(left / DOCK.approachDistance, 0, 1);
-  station.position.set(DOCK.moor.x, DOCK.moor.y, DOCK.moor.z - RUN_IN * run);
+  // It IS somewhere. The dock stands at the place this leg is aimed at and she
+  // flies up to it, so it grows on the approach with no code to grow it, and
+  // coming at it from an angle looks like coming at it from an angle.
+  station.position.copy(leg.dest);
 }
 
 /* ============================================================
@@ -430,7 +421,8 @@ on('leg:end', result => {
 
   phase = 'moor';
   station.visible = true;
-  station.position.set(DOCK.moor.x, DOCK.moor.y, DOCK.moor.z);
+  // Left exactly where it is. She flew to it, so it is already the right
+  // distance off her bow, and moving it now would undo the arrival.
   parts.lines.visible = true;
   emit('dock:moor', { station: result && result.station ? result.station : boardName });
 });

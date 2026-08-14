@@ -218,7 +218,9 @@ group('The tab closes mid flight');
   // Fly, and stop dead partway with the leg still standing, writing the way
   // `pagehide` does. Nothing gets to tidy up, which is the point.
   let banked = null;
-  const stopAfter = 12;                       // seconds of flight, then the tab goes
+  // Long enough to have actually mined something. Ore is in pockets off the
+  // line now, so twelve seconds of flight could pass without meeting one.
+  const stopAfter = 34;                       // seconds of flight, then the tab goes
   const mission = { good: 'coil', qty: 1, station: 'Low Hollow', pay: 71 };
   const res = flyLeg({
     seed: 4242, dtMode: 'slow', runs: 1, hullMax: 999, hold: D.START.hold,
@@ -226,7 +228,7 @@ group('The tab closes mid flight');
     onFrame: (leg) => {
       if (banked !== null || leg.t < stopAfter) return false;
       SAVE.writeSave();                       // the tab going away, mid leg
-      banked = { ore: { ...S.ore }, dist: leg.dist, wave: leg.wave };
+      banked = { ore: { ...S.ore }, covered: leg.startToGo - leg.toGo, wave: leg.wave };
       return true;
     }
   });
@@ -237,11 +239,12 @@ group('The tab closes mid flight');
   ok('the leg was interrupted rather than finished', res.stopped && banked !== null, res);
   ok('ore was mined before the tab closed', minedInFlight > 0, banked && banked.ore);
   ok('the leg really was still in the air', sim.L.currentLeg() !== null &&
-    banked.dist > 0, { leg: !!sim.L.currentLeg(), dist: banked && banked.dist });
+    banked.covered > 0, { leg: !!sim.L.currentLeg(), covered: banked && banked.covered });
 
   const blob = JSON.parse(store.get(D.SAVE_KEY));
   ok('nothing about the leg reached storage',
-    !('leg' in blob) && !('dist' in blob) && !('wave' in blob) && !('engineDown' in blob),
+    !('leg' in blob) && !('toGo' in blob) && !('dest' in blob) &&
+    !('wave' in blob) && !('engineDown' in blob),
     Object.keys(blob));
 
   // A real reopen: a module graph that has never had a leg, reading that blob.

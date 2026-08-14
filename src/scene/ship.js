@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { SHIP, COCKPIT } from '../data.js';
 import { scene, matte } from './setup.js';
+import { shipPos, shipQuat } from '../flight/pose.js';
 import { S } from '../state.js';
 import { on } from '../bus.js';
 
@@ -198,6 +199,7 @@ export function idleFloat(t) {
   ship.position.set(0, Math.sin(t * 0.8) * 0.25, 0);
   ship.rotation.set(0, 0, Math.sin(t * 0.6) * 0.05);
   shipGroup.position.set(0, 0, 0);
+  shipGroup.quaternion.identity();
 }
 
 /**
@@ -206,10 +208,13 @@ export function idleFloat(t) {
  * @param {number} vx @param {number} vy
  * @param {number} t elapsed seconds
  */
-export function flyShip(px, py, vx, vy, t) {
-  ship.position.set(px, py + Math.sin(t * SHIP.bobRate) * SHIP.bobAmp, 0);
-  ship.rotation.z = -vx * SHIP.bankPerVx;
-  ship.rotation.x = vy * SHIP.pitchPerVy;
+export function flyShip(bank, tilt, t) {
+  // The anchor carries her through the world; the hull leans and bobs inside
+  // it. Keeping the two apart means the lean never leaks into her heading.
+  shipGroup.position.copy(shipPos);
+  shipGroup.quaternion.copy(shipQuat);
+  ship.position.set(0, Math.sin(t * SHIP.bobRate) * SHIP.bobAmp, 0);
+  ship.rotation.set(tilt, 0, bank);
 }
 
 /**

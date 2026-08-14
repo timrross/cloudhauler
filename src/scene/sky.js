@@ -15,7 +15,22 @@
 import * as THREE from 'three';
 import { SKY } from '../data.js';
 import { scene, framebufferPixels } from './setup.js';
+import { shipPos, shipQuat } from '../flight/pose.js';
 
+/**
+ * Everything in this file hangs off one group that rides the ship.
+ *
+ * The sky is not a PLACE. The dome, the sun, the cloud deck and the vapour are
+ * the atmosphere she is inside, and an atmosphere is everywhere. Ore and docks
+ * are fixed points in the world and stay where they were put; weather is not,
+ * so it travels with her, and the whole of it costs one transform a frame.
+ *
+ * The rig takes her heading as well as her position, so the cloud deck always
+ * streams toward her and the vapour always runs down the line she is flying,
+ * whichever way she has turned.
+ * @type {THREE.Group|null}
+ */
+let rig = null;
 let giant = null;
 /** @type {THREE.Sprite[]} */
 const clouds = [];
@@ -122,8 +137,11 @@ function seedStreak(i, spread) {
 
 /** Build the sky. Call once. */
 export function buildSky() {
+  rig = new THREE.Group();
+  scene.add(rig);
+
   giant = makeGiant();
-  scene.add(giant);
+  rig.add(giant);
 
   const sun = new THREE.Sprite(new THREE.SpriteMaterial({
     map: sunTexture(),
@@ -136,7 +154,7 @@ export function buildSky() {
   sun.scale.set(SKY.sunSize, SKY.sunSize, 1);
   sun.position.set(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z);
   sun.renderOrder = -2;
-  scene.add(sun);
+  rig.add(sun);
 
   const tex = cloudTexture();
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false });
@@ -152,7 +170,7 @@ export function buildSky() {
       (Math.random() - 0.5) * SKY.cloudSpreadY,
       -Math.random() * SKY.cloudDepth
     );
-    scene.add(s);
+    rig.add(s);
     clouds.push(s);
   }
 
@@ -172,7 +190,7 @@ export function buildSky() {
     fog: false
   }));
   streaks.frustumCulled = false;
-  scene.add(streaks);
+  rig.add(streaks);
 }
 
 /**
@@ -186,6 +204,10 @@ export function buildSky() {
  *   what puts vapour on it.
  */
 export function updateSky(dt, flying, speedFrac) {
+  if (rig) {
+    rig.position.copy(shipPos);
+    rig.quaternion.copy(shipQuat);
+  }
   if (giant) giant.rotation.y += dt * SKY.spinRate;
 
   const frac = flying ? Math.max(0, Math.min(1, speedFrac || 0)) : 0;

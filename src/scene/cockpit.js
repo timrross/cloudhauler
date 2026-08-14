@@ -720,35 +720,44 @@ function drawHud(station, remaining, progress) {
   const GLASS = '#8ff0bd';
   const DIM = 'rgba(143,240,189,0.35)';
 
-  g.font = '600 20px ' + MONO;
+  /*
+   * SMALL. This is a readout, not a headline.
+   *
+   * It was set at 38 and filled the middle of the glass, which is the one
+   * place a pilot has to be able to see through: a name in letters that size
+   * competes with the drifter behind it. Cut to two thirds, and the labels
+   * with it, so the whole plate reads as etched into the canopy rather than
+   * projected onto it.
+   */
+  g.font = '600 14px ' + MONO;
   g.fillStyle = DIM;
   g.textBaseline = 'alphabetic';
-  g.fillText('DESTINATION', 62, 34);
+  g.fillText('DESTINATION', 50, 30);
 
   // The lit destination lamp.
   g.beginPath();
-  g.arc(34, 27, 11, 0, Math.PI * 2);
+  g.arc(30, 24, 7, 0, Math.PI * 2);
   g.fillStyle = GLASS;
   g.fill();
   g.beginPath();
-  g.arc(34, 27, 17, 0, Math.PI * 2);
+  g.arc(30, 24, 11, 0, Math.PI * 2);
   g.strokeStyle = DIM;
-  g.lineWidth = 2;
+  g.lineWidth = 1.5;
   g.stroke();
 
-  g.font = '600 38px ' + STENCIL;
+  g.font = '600 25px ' + STENCIL;
   g.fillStyle = GLASS;
-  g.fillText(String(station).toUpperCase(), 60, 76);
+  g.fillText(String(station).toUpperCase(), 48, 66);
 
   // Distance to run, right aligned.
   g.textAlign = 'right';
-  g.font = '600 20px ' + MONO;
+  g.font = '600 14px ' + MONO;
   g.fillStyle = DIM;
-  g.fillText('TO RUN', 496, 34);
+  g.fillText('TO RUN', 496, 30);
 
-  g.font = '600 38px ' + STENCIL;
+  g.font = '600 25px ' + STENCIL;
   g.fillStyle = GLASS;
-  g.fillText(formatDistance(remaining), 496, 76);
+  g.fillText(formatDistance(remaining), 496, 66);
   g.textAlign = 'left';
 
   // Progress rule along the bottom.
@@ -779,10 +788,18 @@ function updateHud(leg) {
   if (!hud.ctx) return;
 
   const station = S.mission ? S.mission.station : 'HOME BUOY';
-  const progress = leg ? Math.max(0, Math.min(1, leg.dist / LEG.distance)) : 0;
-  // The run is measured in ground covered, so what is left is simply what has
-  // not been flown yet. A pilot who stops watches this number stop with them.
-  const remaining = LEG.distance * (1 - progress);
+  /*
+   * HOW FAR THE DOCK IS. Not how much ground is left to cover.
+   *
+   * The dock is a place, so this is the distance between two points, and it
+   * counts UP when she turns away from it. That is the whole point of a
+   * destination readout on a ship that can go anywhere: it has to be able to
+   * tell you that you are making things worse.
+   */
+  const remaining = leg ? leg.toGo : 0;
+  const progress = leg && leg.startToGo > 0
+    ? Math.max(0, Math.min(1, 1 - leg.toGo / leg.startToGo))
+    : 0;
 
   const text = station + '|' + formatDistance(remaining);
   if (text === hud.lastText) return;
@@ -1030,6 +1047,12 @@ function buildRepairRig(st, bench, brass, dark) {
 }
 
 /**
+ * Room for the word on a station sign: the plate inside its border, less the
+ * arrow and a margin the other side.
+ */
+const SIGN_TEXT_W = 182;
+
+/**
  * A small stencil sign on the console coaming with an arrow, pointing at a
  * station off to one side.
  * @param {number} yaw radians
@@ -1051,7 +1074,16 @@ function addSign(yaw, text, dir) {
     g.strokeRect(4, 4, 248, 78);
 
     g.fillStyle = '#e8c27a';
-    g.font = '600 30px ' + STENCIL;
+    /*
+     * Sized to FIT, not written down and hoped for.
+     *
+     * The plate is 256 wide with a border at 252 and an arrow taking 28 of
+     * it, which leaves 182 for the word. "WORKBENCH" set at a fixed 30 comes
+     * to about 190, so the longest label in the game ran straight out through
+     * its own frame and off the edge of the sign. Anything that has to sit
+     * inside a box has to be measured against the box.
+     */
+    fitFont(g, text, 30, STENCIL, SIGN_TEXT_W);
     g.textBaseline = 'middle';
     g.textAlign = dir < 0 ? 'left' : 'right';
     g.fillText(text, dir < 0 ? 62 : 194, 45);
@@ -1683,7 +1715,8 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   }
 
   // Leg progress.
-  const prog = leg ? Math.max(0.001, Math.min(1, leg.dist / LEG.distance)) : 0.001;
+  const prog = leg && leg.startToGo > 0
+    ? Math.max(0.001, Math.min(1, 1 - leg.toGo / leg.startToGo)) : 0.001;
   inst.legBar.scale.x = prog * 0.30;
   inst.legBar.position.x = -0.15 + (prog * 0.30) / 2;
 

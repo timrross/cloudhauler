@@ -680,7 +680,8 @@ function noiseLoop(hz, q, gain) {
  * ship parked against the edge of the box is not being steered hard, it is
  * just parked, and an engine that sat at full strain there would be wrong.
  *
- * MUST MIRROR `readSteering` IN flight/input.js. Watching the hands means
+ * MUST MIRROR `readSteering` IN flight/input.js. A and D swing the nose, W
+ * and S bring it up and down, and the arrows are the throttle. Watching the hands means
  * watching the same keys the simulation watches, and when the controls moved
  * this table did not: W and S became the THROTTLE, and they were still listed
  * here as climb and dive. Holding W is what you do for an entire leg, so the
@@ -691,8 +692,7 @@ const keyState = Object.create(null);
 const STEER_KEYS = {
   a: [-1, 0], arrowleft: [-1, 0],
   d: [1, 0], arrowright: [1, 0],
-  arrowup: [0, 1], r: [0, 1],
-  arrowdown: [0, -1], f: [0, -1]
+  w: [0, 1], s: [0, -1]
 };
 
 /**

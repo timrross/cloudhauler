@@ -35,16 +35,30 @@ async function build() {
 
   let html = readFileSync(resolve(root, 'index.html'), 'utf8');
 
+  /*
+   * Both of these insert through a FUNCTION, not a string.
+   *
+   * A replacement string is not literal text: `$&`, `$'` and a dollar backtick
+   * are substitution patterns inside it. A minified bundle is seven hundred
+   * kilobytes of dense punctuation and will sooner or later contain one, and
+   * when it does the "replacement" splices a copy of the surrounding HTML into
+   * the middle of the script. That is exactly what happened here: the page
+   * came out with the dev import map and the module tag pasted back in halfway
+   * through the minified three.js, which then tripped the guard below.
+   *
+   * A function's return value is used verbatim, so this cannot happen.
+   */
+
   // Inline the stylesheet.
   html = html.replace(
     /<link rel="stylesheet" href="\.\/src\/style\.css">/,
-    '<style>\n' + css + '\n</style>'
+    () => '<style>\n' + css + '\n</style>'
   );
 
   // Replace the dev import map and module tag with the bundle.
   html = html.replace(
     /<!-- Dev entry[\s\S]*?<script type="module" src="\.\/src\/main\.js"><\/script>/,
-    '<script>\n' + js + '\n</script>'
+    () => '<script>\n' + js + '\n</script>'
   );
 
   if (html.includes('src/main.js') || html.includes('src/style.css')) {

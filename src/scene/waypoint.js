@@ -15,9 +15,13 @@
 
 import * as THREE from 'three';
 import { LEG, WAYPOINT } from '../data.js';
-import { scene } from './setup.js';
+import { scene, camera } from './setup.js';
+
+/** Scratch for the bearing to the dock. */
+const _dir = new THREE.Vector3();
 import { S } from '../state.js';
 import { currentLeg } from '../flight/leg.js';
+import { shipPos } from '../flight/pose.js';
 
 /** @type {THREE.Group|null} */
 let mark = null;
@@ -156,21 +160,25 @@ export function updateWaypoint(t) {
   const leg = currentLeg();
   if (!leg || S.mode !== 'flight') { mark.visible = false; return; }
 
-  const remaining = Math.max(0, LEG.distance - leg.dist);
+  const remaining = leg.toGo;
 
-  // The dock sits dead ahead. Held at arm's length until the real distance
-  // falls inside that, then it closes for real, so the last stretch is the
-  // marker genuinely coming at you rather than a number ticking down.
-  const z = -Math.min(remaining, WAYPOINT.holdAt);
-  mark.position.set(0, WAYPOINT.height, z);
+  // Out along the REAL bearing to the dock, held at arm's length while it is
+  // far off so it stays a readable size, then closing for the last stretch.
+  // She can point anywhere, so this is a direction in the world and not a
+  // spot on the z axis: turn away and it slides off the glass and behind her,
+  // which is exactly what being lost should look like.
+  _dir.copy(leg.dest).sub(shipPos);
+  if (_dir.lengthSq() < 1e-6) _dir.set(0, 0, -1);
+  _dir.normalize();
+  mark.position.copy(shipPos).addScaledVector(_dir, Math.min(remaining, WAYPOINT.holdAt));
+  mark.position.y += WAYPOINT.height;
   mark.visible = true;
 
-  // Face the camera without a lookAt: the ring and brackets are flat, and the
-  // world only ever rotates about y here, so this is enough and it is free.
-  mark.quaternion.identity();
+  // Square on to the pilot wherever she is looking.
+  mark.quaternion.copy(camera.quaternion);
 
   // Brackets close in as the dock nears, and the whole marker swells a little.
-  const near = 1 - Math.min(1, remaining / LEG.distance);
+  const near = 1 - Math.min(1, remaining / Math.max(1, leg.startToGo));
   const spread = WAYPOINT.armSpreadFar + (WAYPOINT.armSpreadNear - WAYPOINT.armSpreadFar) * near;
   for (let i = 0; i < arms.length; i++) {
     const a = i * Math.PI / 2;

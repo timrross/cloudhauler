@@ -18,6 +18,7 @@ const U = await import('../src/flight/update.js');
 const E = await import('../src/scene/entities.js');
 const I = await import('../src/flight/input.js');
 const { world } = await import('../src/scene/setup.js');
+const P = await import('../src/flight/pose.js');
 
 I.initInput();
 
@@ -28,7 +29,7 @@ function reset() { for (const k of Object.keys(M)) delete M[k]; }
 
 const EV = ['grabber:latch', 'grabber:steal', 'grabber:shakeoff', 'foe:spawn', 'foe:die',
   'foe:escape', 'rock:crash', 'rock:near', 'ship:damage', 'ship:system', 'wave:start',
-  'wave:clear', 'hold:full', 'foe:hit', 'ship:abort'];
+  'wave:clear', 'hold:full', 'foe:hit', 'ship:abort', 'rock:mine', 'gun:fire'];
 for (const e of EV) on(e, p => {
   bump('ev:' + e);
   if (e === 'foe:spawn') bump('spawn:' + p.kind);
@@ -44,33 +45,66 @@ U.setLegEndHandler(crashed => { ended = crashed; });
 
 /* ---- a bot that plays roughly like a child: chase the nearest thing, hold fire ---- */
 function bot(rng, skill) {
-  let best = null, bd = 1e9;
-  for (const f of E.foes) {
-    if (f.userData.fleeing) continue;
-    const d = -f.position.z; if (d > 0 && d < bd) { bd = d; best = f; }
-  }
-  if (!best) for (const r of E.rocks) {
-    const d = -r.position.z; if (d > 0 && d < bd) { bd = d; best = r; }
-  }
   const keys = I.keys;
-  keys.a = keys.d = keys.arrowup = keys.arrowdown = false;
+  keys.a = keys.d = keys.w = keys.s = false;
 
-  // Full ahead for the whole leg. W and S are the throttle now, and the run in
-  // is measured in distance, so a bot that never opens the throttle simply
-  // hovers until the frame cap and reports a leg that never happened.
-  keys.w = true;
-  keys.s = false;
+  // Full ahead the whole way. A leg ends by ARRIVING now, so a bot that never
+  // opens up just hangs in the sky until the safety valve.
+  keys.arrowup = true;
+  keys.arrowdown = false;
 
-  // skill 1 tracks perfectly, lower values wander and hesitate like a child.
-  const slop = (1 - skill) * 9;
-  if (best && rng() < 0.35 + skill * 0.65) {
-    const tx = best.position.x + (rng() - 0.5) * slop;
-    const ty = best.position.y + (rng() - 0.5) * slop;
-    if (tx - U.px > 0.6) keys.d = true;
-    else if (tx - U.px < -0.6) keys.a = true;
-    if (ty - U.py > 0.4) keys.arrowup = true;
-    else if (ty - U.py < -0.4) keys.arrowdown = true;
+  /*
+   * SHE FLIES TO THE DOCK. That is the whole job, and it is what the old bot
+   * got for free when the only thing a ship could do was go forward. On a
+   * helm it has to be steered for, so the bearing to the destination is the
+   * thing the bot answers, and shooting is opportunistic on top of it.
+   */
+  const L = currentLeg();
+  if (!L) return;
+
+  /*
+   * Where it is going. The dock by default, but ore pockets now sit OFF the
+   * nose on purpose, so a bot that only ever flew the straight line mined
+   * nothing at all and reported an empty hold as if the field were broken.
+   * A pilot detours; so does this. Only for ore that is roughly ahead and not
+   * far, so it never wanders off and forgets the run.
+   */
+  let mark = L.dest;
+  if (S.hold > 0) {
+    let best = null, bd = 1e9;
+    for (const r of E.rocks) {
+      const d = r.position.distanceTo(P.shipPos);
+      if (d > bd || d > 260) continue;
+      const off = r.position.clone().sub(P.shipPos);
+      if (off.dot(P.shipFwd) <= 0) continue;          // behind her
+      bd = d; best = r;
+    }
+    if (best) { mark = best.position; M.botChoseRock = (M.botChoseRock||0)+1; }
   }
+
+  M.botFrames = (M.botFrames||0)+1;
+  const aim = mark.clone().sub(P.shipPos);
+  const ahead = Math.max(1, aim.dot(P.shipFwd));
+  // skill 1 flies it straight, lower values wander like a child.
+  const slop = (1 - skill) * 0.35 * aim.length();
+  const right = aim.dot(P.shipRight) + (rng() - 0.5) * slop;
+  const up = aim.dot(P.shipUp) + (rng() - 0.5) * slop;
+
+  // A swings the nose to port, D to starboard, so a mark off the starboard
+  // bow wants D. Getting this backwards flies her away from the dock.
+  // Tighter when lining up a chunk than when merely heading for the dock: the
+  // dock is a barn door and a chunk is not.
+  const tol = mark === L.dest ? 0.05 : 0.02;
+  // Lead with the turn she already has on, or a bang bang helm on a ship with
+  // momentum simply oscillates across the mark and never settles on it.
+  const lead = 0.22;
+  const rightErr = right / ahead + U.vx * lead;
+  const upErr = up / ahead - U.vy * lead;
+  if (rightErr > tol) keys.d = true;
+  else if (rightErr < -tol) keys.a = true;
+  if (upErr > tol) keys.w = true;
+  else if (upErr < -tol) keys.s = true;
+
   keys[' '] = rng() < 0.4 + skill * 0.5;
 }
 
@@ -136,7 +170,7 @@ export function flyLeg(o) {
     // the exact case that made the crate steal dangerous.
     if (o.drainOre) for (const k of D.ORE_KEYS) S.ore[k] = 0;
     if (o.fire !== false) bot(rng, o.skill === undefined ? 1 : o.skill);
-    else { I.keys[' '] = false; I.keys.w = true; }   // still flies, just holds fire
+    else { I.keys[' '] = false; I.keys.arrowup = true; }   // still flies, holds fire
 
     const L = currentLeg();
     if (L && L.boss && trace.bossOn < 0) trace.bossOn = L.t;
@@ -175,6 +209,11 @@ export const KEYS = I.keys;
  * which is what the soaks want. In the `check` bundle it is the real module,
  * sharing this exact `S`, which is what makes a save test worth running.
  */
+/** The ship's real pose, so a diagnostic reads the SAME instance the sim
+ *  drives. Importing pose.js separately gets a second copy whose ship never
+ *  moves, which quietly invalidates every measurement taken from it. */
+export const POSE = P;
+
 export const SAVE = await import('../src/save.js');
 export const ECON = await import('../src/economy.js');
 export { resetState };

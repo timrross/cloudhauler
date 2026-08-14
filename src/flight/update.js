@@ -1,9 +1,13 @@
 /**
  * Per frame flight simulation and collision.
  *
- * The player never actually moves along z. The world streams toward them at
- * `LEG.forwardSpeed` while they steer inside a box. That keeps collision cheap
- * and the camera predictable.
+ * SHE FLIES THROUGH A WORLD THAT STAYS PUT. Ore, drifters and the dock sit at
+ * fixed coordinates in the atmosphere; the ship has a position and a heading
+ * and moves among them. See flight/pose.js for why it is that way round.
+ *
+ * The helm swings the nose, A and D for yaw and W and S for pitch, and the
+ * throttle sends her wherever it is pointing. Nothing clamps where she may
+ * go: off the straight line to the dock is a real place with real ore in it.
  *
  * Every meaningful moment is emitted on the bus. Gameplay code here does not
  * play sounds or spawn effects beyond the base particle burst, it reports what
@@ -24,7 +28,7 @@
 
 import * as THREE from 'three';
 import {
-  LEG, BOUNDS, SHIP, GUN, ROCKS, FOES, COLLISION, ORE, FX, CAMERA
+  LEG, SHIP, GUN, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA
 } from '../data.js';
 import { S, holdFree } from '../state.js';
 import { stealableGood } from '../economy.js';
@@ -39,9 +43,20 @@ import { updateFlightCamera, lookDirection, resetLook } from '../scene/camera.js
 import { updateCockpit, stationActive } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
 import { readSteering, readFire, readLook, readThrottle } from './input.js';
+import { shipPos, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip } from './pose.js';
 
-/** Player position and velocity inside the steering box. */
-export let px = 0, py = 0, vx = 0, vy = 0;
+/**
+ * How fast she is swinging: yaw and pitch, radians per second.
+ *
+ * These were a sideways drift when she was pinned in a box. They are turn
+ * rates now, and they keep their names because the hull, the camera and the
+ * yoke all read them to lean into a turn, which is exactly what they describe.
+ */
+export let vx = 0, vy = 0;
+
+/** Scratch, reused every frame so the loop never allocates. */
+const _rel = new THREE.Vector3();
+const _v = new THREE.Vector3();
 
 /** Airspeed, units per second. She starts and ends every leg stopped. */
 let speed = 0;
@@ -56,9 +71,10 @@ export function setLegEndHandler(fn) { onEnd = fn; }
 
 /** Reset the player to the centre of the box. Called on cast off. */
 export function resetFlight() {
-  px = py = vx = vy = 0;
+  vx = vy = 0;
   speed = 0;
   fireCool = 0;
+  resetPose();
   resetLook();
 }
 
@@ -72,40 +88,60 @@ export function stepFlight(dt, t) {
   leg.t += dt;
 
   updateThrottle(dt);
-  const FWD = speed * dt;
-  leg.dist += FWD;
-
   updateSystems(dt);
   steer(dt, t);
+
+  // She turns, then flies along where she is now pointing.
+  turnShip(vx * dt, vy * dt);
+  advanceShip(speed * dt);
+
+  // The dock is a place. How far it is now is simply how far apart the two
+  // points are, which is why turning away from it makes it further off with
+  // no code anywhere to say so.
+  leg.toGo = shipPos.distanceTo(leg.dest);
+
   fire(dt);
   streamOre(dt);
   scheduleWaves(dt);
 
-  if (updateRocks(dt, FWD, t)) return;
-  if (updateFoes(dt, t, FWD)) return;
+  if (updateRocks(dt, t)) return;
+  if (updateFoes(dt, t)) return;
   updateSlugs(dt);
   if (updateBolts(dt)) return;
-  updatePuffs(dt, FWD);
+  updatePuffs(dt);
 
   // This module owns the airspeed, so it hands it straight to the instruments
   // rather than having them import it back and make a cycle of it.
   updateCockpit(t, leg, vx, throttleFrac());
 
-  // The leg ends when the clock runs out, the sky is clear, and the player has
+  // The leg ends when she is at the dock, the sky is clear, and the player has
   // had their few seconds of quiet run in. Without that tail the frame that
   // clears the last wave is also the frame that ends the leg, so the toast and
   // the ledger land together and anything flying away vanishes instead.
-  //
-  // The overrun is a safety valve: nothing, not a station keeping hauler and
-  // not a bug, is allowed to leave a child flying forever.
-  if (leg.dist >= LEG.distance) {
-    // Stamp the moment she covered the ground, so the run in and the safety
-    // valve are both measured from arriving rather than from cast off. A
-    // pilot who dawdled for two minutes still gets their quiet approach.
-    if (leg.arrivedAt < 0) leg.arrivedAt = leg.t;
-    if (!leg.active && leg.t >= leg.runInUntil) { end(false); return; }
+  // First time she reaches the berth, note when. Latched: having been there
+  // is a fact about the run and stays true even if she sails on past.
+  if (leg.toGo <= LEG.arriveWithin && leg.arrivedAt < 0) leg.arrivedAt = leg.t;
+
+  if (leg.arrivedAt >= 0) {
+    // Parked at the berth with a clear sky and her quiet run in behind her.
+    // Without that tail the frame that clears the last wave is also the frame
+    // that ends the leg, so the toast and the ledger land together and
+    // anything flying away vanishes instead of flying away.
+    if (leg.toGo <= LEG.arriveWithin && !leg.active && leg.t >= leg.runInUntil) {
+      end(false);
+      return;
+    }
+    // Or she has been there and is now doing something else. Checked OUTSIDE
+    // the distance test on purpose: it used to sit inside it, so sailing
+    // straight through the berth disarmed the valve on the way past and the
+    // run had no way left to finish.
     if (leg.t >= leg.arrivedAt + LEG.overrun) { end(false); return; }
   }
+
+  // Nothing may leave a child flying forever. She can point the nose at open
+  // sky and never arrive, so the run is called in wherever she is once this
+  // runs out.
+  if (leg.t >= LEG.maxSeconds) end(false);
 }
 
 /* ============================================================
@@ -260,32 +296,28 @@ export function damage(n, source, pos) {
    ============================================================ */
 
 function steer(dt, t) {
-  const { ax, ay } = readSteering(px, py);
+  const { ax, ay } = readSteering();
   const look = readLook();
 
-  // A coughing engine does not stop the ship, it makes it heavy. The player
-  // can still fly, they just cannot dart, which is legible the instant they
-  // try to dodge something.
+  // A coughing engine does not stop the ship, it makes her heavy. The player
+  // can still fly, they just cannot swing her about, which is legible the
+  // instant they try to come round onto something.
   const thrust = leg.engineDown > 0 ? SHIP.engineSteerFactor : 1;
 
-  vx += ax * SHIP.accelX * thrust * dt;
-  vy += ay * SHIP.accelY * thrust * dt;
+  // A and D swing the nose, W and S bring it up and down. The helm asks for a
+  // RATE of turn, the way a rudder does, and she carries it a little way past
+  // the key coming up.
+  vx += ax * SHIP.yawAccel * thrust * dt;
+  vy += ay * SHIP.pitchAccel * thrust * dt;
 
-  // Damping is expressed per 60fps frame, so normalise it to the real step.
-  const damp = Math.pow(SHIP.damping, dt * 60);
+  const damp = Math.pow(SHIP.turnDamping, dt * 60);
   vx *= damp;
   vy *= damp;
 
-  px += vx * dt;
-  py += vy * dt;
-
-  if (px < -BOUNDS.x) { px = -BOUNDS.x; vx = 0; }
-  if (px > BOUNDS.x) { px = BOUNDS.x; vx = 0; }
-  if (py < -BOUNDS.y) { py = -BOUNDS.y; vy = 0; }
-  if (py > BOUNDS.y) { py = BOUNDS.y; vy = 0; }
-
-  flyShip(px, py, vx, vy, t);
-  updateFlightCamera(dt, t, px, py, vx, vy, look);
+  // How far she leans into it. From inside a cockpit with no horizon to speak
+  // of, the lean is the only thing that makes a turn read as a turn.
+  flyShip(-vx * SHIP.bankPerYaw, vy * SHIP.tiltPerPitch, t);
+  updateFlightCamera(dt, t, vx, vy, look);
 }
 
 const _aim = new THREE.Vector3();
@@ -293,8 +325,6 @@ const _aim = new THREE.Vector3();
 function fire(dt) {
   fireCool -= dt;
   // Hands off the gun while the pilot is turned round working a bench.
-  // That is the cost of leaving the controls, and it is what makes
-  // choosing the moment to craft or patch an actual decision.
   if (stationActive()) return;
   if (!readFire() || fireCool > 0) return;
 
@@ -302,8 +332,7 @@ function fire(dt) {
     GUN.minCooldown,
     GUN.baseCooldown - (S.gunLevel - 1) * GUN.cooldownPerLevel
   );
-  // A jammed gun still fires, it just labours. Taking the gun away entirely
-  // would leave a child with nothing to do but wait.
+  // A jammed gun still fires, it just labours.
   if (leg.gunDown > 0) rate *= GUN.jamFactor;
   fireCool = rate;
 
@@ -312,37 +341,81 @@ function fire(dt) {
   if (S.view === 'cockpit' && CAMERA.look.fireAlongLook) {
     _aim.copy(lookDirection());
   } else {
-    _aim.set(0, 0, -1);
+    _aim.copy(shipFwd);
   }
 
-  // Start the slug just clear of the nose so it is never spawned inside
-  // the ship's own geometry.
-  const mx = px + GUN.muzzle.x + _aim.x * GUN.muzzleStandoff;
-  const my = py + GUN.muzzle.y + _aim.y * GUN.muzzleStandoff;
-  const mz = GUN.muzzle.z + _aim.z * GUN.muzzleStandoffZ;
-
-  spawnSlug(mx, my, mz, _aim);
-  emit('gun:fire', { x: mx, y: my, z: mz, level: S.gunLevel, jammed: leg.gunDown > 0 });
+  // Clear of her own nose, in world coordinates like everything else.
+  _v.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
+  spawnSlug(_v.x, _v.y, _v.z, _aim);
+  emit('gun:fire', { x: _v.x, y: _v.y, z: _v.z, level: S.gunLevel, jammed: leg.gunDown > 0 });
 }
 
 /* ============================================================
    SPAWNING
    ============================================================ */
 
+/**
+ * Keep the atmosphere around her stocked with ore.
+ *
+ * ORE IS EVERYWHERE, not in a corridor. She can go anywhere, so a field that
+ * only seeded itself ahead of the nose would punish the one thing free flight
+ * is for: leaving the straight line to go and get something. Chunks are laid
+ * down all around her instead, out to `ROCKS.fieldRadius`, so turning off at
+ * an angle finds fresh ore rather than empty sky.
+ *
+ * They arrive in POCKETS of a single ore. An even scatter of every type would
+ * make one direction as good as any other, and then there is nothing to
+ * choose; a pocket of aetherite off the port bow is a reason to go there.
+ */
 function streamOre(dt) {
-  // New ore arrives because the ship is flying into it. Parked, the field
-  // she is already in is all there is, which is why the cap matters.
-  if (speed <= 0 || rocks.length >= ROCKS.maxLive) return;
+  if (rocks.length >= ROCKS.maxLive) return;
   leg.rockTimer -= dt;
-  if (leg.rockTimer <= 0) {
-    spawnRock();
-    leg.rockTimer = ROCKS.spawnMin + Math.random() * (ROCKS.spawnMax - ROCKS.spawnMin);
+  if (leg.rockTimer > 0) return;
+
+  /*
+   * Ore comes in POCKETS, and a pocket is a place.
+   *
+   * Scattering chunks evenly through the sky sounds like an open world and
+   * plays like an empty one: spread thinly over a sphere a couple of hundred
+   * units across, the odds of any one of them passing close enough to shoot
+   * are almost nil, and a leg can be flown end to end without mining a thing.
+   *
+   * So the field lays down CLUMPS. A pocket centre is chosen out ahead of her,
+   * off to one side or the other, and a handful of chunks of one ore go down
+   * around it. That gives a clump you can see from a distance, tell the type
+   * of by its colour, and decide whether it is worth turning for, which is
+   * the whole point of being able to turn.
+   */
+  if (leg.pocketLeft <= 0) {
+    leg.pocketOre = ORE_KEYS[(Math.random() * ORE_KEYS.length) | 0];
+    leg.pocketLeft = ROCKS.pocketMin +
+      ((Math.random() * (ROCKS.pocketMax - ROCKS.pocketMin + 1)) | 0);
+
+    // Out in front, but off the nose by up to `pocketSpreadAngle`, so most
+    // pockets are a short detour rather than something she flies through
+    // without steering.
+    const yaw = (Math.random() - 0.5) * 2 * ROCKS.pocketSpreadAngle;
+    const pitch = (Math.random() - 0.5) * ROCKS.pocketSpreadAngle;
+    const dist = ROCKS.fieldNear + Math.random() * (ROCKS.fieldRadius - ROCKS.fieldNear);
+    leg.pocketAt.copy(shipPos)
+      .addScaledVector(shipFwd, Math.cos(yaw) * dist)
+      .addScaledVector(shipRight, Math.sin(yaw) * dist)
+      .addScaledVector(shipUp, Math.sin(pitch) * dist);
   }
+  leg.pocketLeft--;
+
+  _v.copy(leg.pocketAt).set(
+    leg.pocketAt.x + (Math.random() - 0.5) * ROCKS.pocketSpread,
+    leg.pocketAt.y + (Math.random() - 0.5) * ROCKS.pocketSpread,
+    leg.pocketAt.z + (Math.random() - 0.5) * ROCKS.pocketSpread
+  );
+  spawnRock(_v.x, _v.y, _v.z, leg.pocketOre);
+  leg.rockTimer = ROCKS.spawnMin + Math.random() * (ROCKS.spawnMax - ROCKS.spawnMin);
 }
 
 function scheduleWaves(dt) {
   // No wave may be launched once the dock is in reach, or the run cannot end.
-  if (leg.active || leg.wave >= leg.maxWaves || leg.dist >= LEG.distance) return;
+  if (leg.active || leg.wave >= leg.maxWaves || leg.toGo <= LEG.arriveWithin) return;
 
   const before = leg.countdown;
   leg.countdown -= dt;
@@ -362,31 +435,34 @@ const _prev = new THREE.Vector3();
 const _hitPos = new THREE.Vector3();
 
 /** @returns {boolean} true if the leg ended and the frame must bail out */
-function updateRocks(dt, FWD, t) {
+function updateRocks(dt, t) {
   pulseRockDanger(t);
 
   for (let i = rocks.length - 1; i >= 0; i--) {
     const o = rocks[i];
     const u = o.userData;
 
-    _prev.copy(o.position);
-    o.position.z += FWD;
+    // A chunk of rock hanging in an atmosphere does not go anywhere. It only
+    // turns, and she flies past it. Everything below is about her, not it.
     o.rotation.x += u.spin.x * dt;
     o.rotation.y += u.spin.y * dt;
 
-    if (o.position.z > ROCKS.despawnZ) {
+    _rel.copy(o.position).sub(shipPos);
+    const range = _rel.length();
+
+    // Out of the world she is in. Dropped in ANY direction, because there is
+    // no longer a behind for things to fall off the back of.
+    if (range > ROCKS.cullRadius) {
       despawn(o); rocks.splice(i, 1);
       continue;
     }
 
-    // A chunk that is lined up with the ship lights up. Chunks do not move in
-    // x or y, so this tracks live as the player steers, which turns it into an
-    // instruction rather than a warning: get out of the way.
-    const dx = o.position.x - px;
-    const dy = o.position.y - py;
-    const onLine = o.position.z > ROCKS.warnZ &&
-      o.position.z < COLLISION.slabFar &&
-      (dx * dx + dy * dy) < u.warnR * u.warnR;
+    // A chunk she is actually going to hit lights up. Judged on where she
+    // will be rather than where she is: near enough, in front of her, and
+    // close to the line she is flying.
+    const closing = _rel.dot(shipFwd);
+    const offLine = Math.sqrt(Math.max(0, range * range - closing * closing));
+    const onLine = closing > 0 && closing < ROCKS.warnRange && offLine < u.warnR;
     setRockDanger(o, onLine);
 
     if (onLine && !leg.rockWarned) {
@@ -394,11 +470,8 @@ function updateRocks(dt, FWD, t) {
       emit('rock:near', { ore: u.ore, pos: o.position.clone() });
     }
 
-    if (sweptHitShip(_prev, o.position, u.hitR)) {
-      // The hull shoulders through a cluster. Without this a single bad drift
-      // through three chunks costs a third of the ship.
+    if (range < u.hitR) {
       const bites = leg.rockGrace <= 0;
-
       _hitPos.copy(o.position);
       puff(o.position, ORE[u.ore].col, FX.puffRockCrash);
       emit('rock:crash', { ore: u.ore, pos: o.position.clone(), damaged: bites });
@@ -414,17 +487,23 @@ function updateRocks(dt, FWD, t) {
 }
 
 /** @returns {boolean} true if the leg ended */
-function updateFoes(dt, t, FWD) {
+function updateFoes(dt, t) {
   for (let i = foes.length - 1; i >= 0; i--) {
     const o = foes[i];
     const u = o.userData;
     const cfg = FOES[u.kind];
 
     if (u.fleeing) {
-      o.position.z += FOES.fleeSpeed * dt;
-      o.position.y += FOES.fleeRise * dt;
+      // Away from her, whichever way that is, and up. Dropped once it is out
+      // of the world she can see rather than once it is behind her, because
+      // there is no behind any more.
+      _rel.copy(o.position).sub(shipPos);
+      if (_rel.lengthSq() < 1e-6) _rel.copy(shipFwd).negate();
+      _rel.normalize();
+      o.position.addScaledVector(_rel, FOES.fleeSpeed * dt);
+      o.position.addScaledVector(shipUp, FOES.fleeRise * dt);
       o.rotation.z += dt * FOES.fleeSpin;
-      if (o.position.z > FOES.despawnZ + FOES.fleeDespawnPad) {
+      if (o.position.distanceTo(shipPos) > FOES.cullRadius) {
         despawn(o); foes.splice(i, 1);
       }
       continue;
@@ -443,29 +522,41 @@ function updateFoes(dt, t, FWD) {
 
     _prev.copy(o.position);
 
-    // Closing is the player's motion plus the hostile's own engines, floored
-    // so a stopped ship is still something they can reach.
-    o.position.z += Math.max(speed * cfg.closeSpeed, cfg.minClose || 0) * dt;
+    /*
+     * It flies its own heading and TURNS toward her at a limited rate.
+     *
+     * Not straight at her. A thing that simply moves along the bearing to the
+     * ship every frame is a homing missile: it cannot be dodged, only
+     * outrun, and measured that way it latched on nine times out of ten and
+     * rammed her constantly. Giving it a heading it has to steer means a hard
+     * turn genuinely throws it wide and it has to come round again, which is
+     * the whole reason to have a helm.
+     */
+    _rel.copy(shipPos).sub(o.position);
+    const range = _rel.length();
+    if (range > 1e-4) _rel.divideScalar(range);
+    u.dir.lerp(_rel, Math.min(1, cfg.track * dt)).normalize();
+
+    const close = Math.max(speed * cfg.closeSpeed, cfg.minClose || 0);
+    o.position.addScaledVector(u.dir, close * dt);
 
     if (u.kind === 'grabber') {
-      // It comes in from the flank and only turns for the ship late, weaving
-      // as it comes. Flying straight at the player from the moment it spawns
-      // is flying straight down the barrel, which is why the latch below never
-      // used to happen: every grabber died on the approach.
+      // It weaves across her line on the way in rather than coming straight
+      // down the barrel, which is why it survives the approach at all. The
+      // weave is across her beam, and it shrinks once the thing commits.
       const G = FOES.grabber;
-      const closing = o.position.z > G.trackFromZ;
-      const weave = Math.sin(t * G.weaveRate + u.phase) * G.weaveAmp;
-      const aimX = closing ? px + weave * G.weaveCloseScale : px + weave;
-      const pull = closing ? G.track : G.track * G.trackFarScale;
-      o.position.x += (aimX - o.position.x) * pull * dt;
-      o.position.y += (py - o.position.y) * G.track * dt;
-    } else {
-      o.position.x += (px - o.position.x) * cfg.track * dt;
-      o.position.y += (py - o.position.y) * cfg.track * dt;
+      const committed = range < G.commitRange;
+      const amp = G.weaveAmp * (committed ? G.weaveCloseScale : 1);
+      o.position.addScaledVector(shipRight, Math.cos(t * G.weaveRate + u.phase) * amp * dt);
     }
 
-    o.position.y += Math.sin(t * FOES.bobRate + u.phase) * FOES.bobAmp * dt;
+    // The gentle wallow everything out here flies with.
+    o.position.addScaledVector(shipUp, Math.sin(t * FOES.bobRate + u.phase) * FOES.bobAmp * dt);
     o.rotation.z += dt * cfg.spin;
+
+    // Point it the way it is going, so a drifter has a nose.
+    _v.copy(o.position).add(u.dir);
+    o.lookAt(_v);
 
     if (u.kind === 'stinger') stingerGun(o, u, dt);
 
@@ -477,7 +568,7 @@ function updateFoes(dt, t, FWD) {
         // approach armour never carries into the window it is meant to create.
         u.latched = FOES.grabber.latchSeconds;
         u.hp = Math.min(u.hp, FOES.grabber.latchHp);
-        u.latchAngle = Math.atan2(o.position.y - py, o.position.x - px);
+        u.latchAngle = Math.random() * Math.PI * 2;
         setGrabberLatched(o, true);
         emit('grabber:latch', {
           pos: o.position.clone(),
@@ -498,7 +589,9 @@ function updateFoes(dt, t, FWD) {
       continue;
     }
 
-    if (o.position.z > FOES.despawnZ) {
+    // Lost her. In an open sky that means it has fallen a long way behind or
+    // been left standing, not that it crossed a line.
+    if (o.position.distanceTo(shipPos) > FOES.cullRadius) {
       despawn(o); foes.splice(i, 1);
       leg.alive--;
       emit('foe:escape', { kind: u.kind });
@@ -540,7 +633,7 @@ function stingerGun(o, u, dt) {
     if (u.aiming > 0) return;
     u.aiming = 0;
     setFoeAiming(o, false);
-    spawnBolt(o, px, py);
+    spawnBolt(o, shipPos);
     emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
     u.cool = S_.fireCoolMin + Math.random() * (S_.fireCoolMax - S_.fireCoolMin);
     return;
@@ -570,11 +663,12 @@ function updateLatched(o, dt) {
   const G = FOES.grabber;
 
   u.latched -= dt;
-  o.position.set(
-    px + Math.cos(u.latchAngle) * G.latchRadius,
-    py + Math.sin(u.latchAngle) * G.latchRadius,
-    G.latchZ
-  );
+  // Clinging just off the nose, in HER frame, so it stays there through every
+  // turn she makes trying to shake it.
+  o.position.copy(shipPos)
+    .addScaledVector(shipFwd, -G.latchZ)
+    .addScaledVector(shipRight, Math.cos(u.latchAngle) * G.latchRadius)
+    .addScaledVector(shipUp, Math.sin(u.latchAngle) * G.latchRadius);
   o.rotation.z += dt * G.latchSpin;
 
   if (u.latched > 0) return false;
@@ -622,15 +716,18 @@ function updateHauler(o, dt, t) {
     return false;
   }
 
-  o.position.z += (H.holdZ - o.position.z) * H.approachRate * dt;
-  o.position.x = u.baseX + Math.sin(t * H.driftRate * Math.PI * 2 + u.phase) * H.driftX;
-  o.position.y = u.baseY +
-    Math.sin(t * H.driftRate * H.driftRateY * Math.PI * 2 + u.phase) * H.driftY;
+  // It parks itself off her bow and wallows there, wherever she goes.
+  _v.copy(shipPos).addScaledVector(shipFwd, -H.holdZ)
+    .addScaledVector(shipRight, Math.sin(t * H.driftRate * Math.PI * 2 + u.phase) * H.driftX)
+    .addScaledVector(shipUp, Math.sin(t * H.driftRate * H.driftRateY * Math.PI * 2 + u.phase) * H.driftY);
+  o.position.lerp(_v, Math.min(1, H.approachRate * dt));
+  o.lookAt(shipPos);
 
+  const range = o.position.distanceTo(shipPos);
   // The wave bar only calls it out once it is close enough to see. The fog is
-  // opaque well before the spawn point, so announcing it any earlier points
-  // the player at a wall of cloud.
-  if (!leg.bossReady && o.position.z > H.onStationZ) leg.bossReady = true;
+  // opaque well before it arrives, so announcing it any earlier points the
+  // player at a wall of cloud.
+  if (!leg.bossReady && range < -H.onStationZ) leg.bossReady = true;
 
   // Cached once a frame so every slug can test against it without walking the
   // scene graph again.
@@ -639,7 +736,7 @@ function updateHauler(o, dt, t) {
 
   u.cool -= dt;
   if (u.cool <= 0) {
-    for (let s = 0; s < H.salvo; s++) spawnBolt(o, px, py, H.salvoSpread);
+    for (let s = 0; s < H.salvo; s++) spawnBolt(o, shipPos, H.salvoSpread);
     emit('bolt:fire', { kind: 'hauler', pos: o.position.clone() });
     u.cool = H.fireCoolMin + Math.random() * (H.fireCoolMax - H.fireCoolMin);
   }
@@ -680,7 +777,8 @@ function updateSlugs(dt) {
     let hitRock = -1, hitRockT = 2;
     for (let j = rocks.length - 1; j >= 0; j--) {
       const r = rocks[j];
-      const rad = r.userData.r + GUN.slugRockPad;
+      // The bite opens up with range. See GUN.slugSpreadPerUnit.
+      const rad = r.userData.r + GUN.slugRockPad + u.travelled * GUN.slugSpreadPerUnit;
       if (segDistSq(u.prev, o.position, r.position) < rad * rad && segT < hitRockT) {
         hitRockT = segT;
         hitRock = j;
@@ -789,7 +887,8 @@ function updateBolts(dt) {
     u.prev.copy(o.position);
     o.position.addScaledVector(u.dir, step);
 
-    if (o.position.z > FOES.bolt.despawnZ || o.position.z < FOES.bolt.maxRangeZ) {
+    u.travelled += step;
+    if (u.travelled > FOES.bolt.range) {
       despawn(o); bolts.splice(i, 1);
       continue;
     }
@@ -806,7 +905,7 @@ function updateBolts(dt) {
   return false;
 }
 
-function updatePuffs(dt, FWD) {
+function updatePuffs(dt) {
   for (let i = puffs.length - 1; i >= 0; i--) {
     const o = puffs[i];
     const u = o.userData;
@@ -821,7 +920,7 @@ function updatePuffs(dt, FWD) {
     for (let k = 0; k < n; k += 3) {
       arr[k] += vel[k] * dt;
       arr[k + 1] += vel[k + 1] * dt;
-      arr[k + 2] += vel[k + 2] * dt + FWD;
+      arr[k + 2] += vel[k + 2] * dt;
     }
     pos.needsUpdate = true;
     o.material.opacity = Math.max(0, u.life / FX.puffLife);
@@ -865,49 +964,24 @@ function segDistSq(a, b, p) {
 /**
  * Does a moving hazard touch the ship this frame.
  *
- * The ship is modelled as a vertical column at (px, py) spanning the collision
- * slab in z, and the hazard as the segment it covered this frame rather than
- * the point it happened to land on. The segment is clipped to the slab first,
- * then the closest approach in x and y decides the hit.
+ * The ship is a sphere at a point, and the hazard is the SEGMENT it covered
+ * this frame rather than the spot it happened to land on, which is what stops
+ * a fast bolt stepping straight over her between two frames.
  *
- * This is what stops a fast bolt or a fast slug from stepping straight over
- * the player between two frames.
+ * This used to clip the hazard's path to a slab of z either side of her and
+ * then measure in two dimensions, because she could only ever be somewhere
+ * along one axis and the slab made the test cheap. She can be anywhere now,
+ * and pointing anywhere, so an axis aligned box around her is meaningless.
+ * A sphere has no orientation to be wrong about, and it is both simpler and
+ * cheaper than the thing it replaces.
  *
  * @param {THREE.Vector3} prev where it was
  * @param {THREE.Vector3} pos  where it is
- * @param {number} rad
- * @param {number} [scale] squared radius scale, defaults to COLLISION.forgiveness
+ * @param {number} rad combined radius of the ship and the hazard
  * @returns {boolean}
  */
-export function sweptHitShip(prev, pos, rad, scale) {
-  const dz = pos.z - prev.z;
-  let t0 = 0, t1 = 1;
-
-  if (Math.abs(dz) < 1e-6) {
-    if (prev.z < COLLISION.slabNear || prev.z > COLLISION.slabFar) return false;
-  } else {
-    let ta = (COLLISION.slabNear - prev.z) / dz;
-    let tb = (COLLISION.slabFar - prev.z) / dz;
-    if (ta > tb) { const swap = ta; ta = tb; tb = swap; }
-    t0 = ta > 0 ? ta : 0;
-    t1 = tb < 1 ? tb : 1;
-    if (t0 > t1) return false;
-  }
-
-  const ax = prev.x + (pos.x - prev.x) * t0;
-  const ay = prev.y + (pos.y - prev.y) * t0;
-  const bx = prev.x + (pos.x - prev.x) * t1;
-  const by = prev.y + (pos.y - prev.y) * t1;
-
-  const abx = bx - ax, aby = by - ay;
-  const denom = abx * abx + aby * aby;
-  let t = denom > 1e-9 ? ((px - ax) * abx + (py - ay) * aby) / denom : 0;
-  if (t < 0) t = 0; else if (t > 1) t = 1;
-
-  const cx = ax + abx * t - px;
-  const cy = ay + aby * t - py;
-  const s = scale === undefined ? COLLISION.forgiveness : scale;
-  return (cx * cx + cy * cy) < rad * rad * s;
+export function sweptHitShip(prev, pos, rad) {
+  return segDistSq(prev, pos, shipPos) < rad * rad;
 }
 
 /* ============================================================

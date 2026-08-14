@@ -26,7 +26,7 @@
 import * as THREE from 'three';
 import { emit } from '../bus.js';
 import { S } from '../state.js';
-import { BOUNDS, CAMERA, SHIP } from '../data.js';
+import { CAMERA, SHIP } from '../data.js';
 
 const DEG = Math.PI / 180;
 
@@ -224,23 +224,28 @@ export function clearPointerAim() {
  * @param {number} py current ship y
  * @returns {{ax:number, ay:number}} each in -1..1
  */
-export function readSteering(px, py) {
+export function readSteering() {
   let ax = 0, ay = 0;
-  if (keys['a'] || keys['arrowleft']) ax -= 1;
-  if (keys['d'] || keys['arrowright']) ax += 1;
 
-  // Climb and dive. W and S are the throttle now, so height moves to the
-  // arrows, with R and F for anyone whose hand is already on the left of
-  // the keyboard.
-  if (keys['arrowup'] || keys['r']) ay += 1;
-  if (keys['arrowdown'] || keys['f']) ay -= 1;
+  // A and D swing the nose. W and S bring it up and down. She is flown like a
+  // ship now, not slid about like a counter on a board: these ask for a rate
+  // of TURN, and the throttle decides what that heading is worth.
+  if (keys['a'] || keys['arrowleft']) ax += 1;
+  if (keys['d'] || keys['arrowright']) ax -= 1;
+  if (keys['w']) ay += 1;
+  if (keys['s']) ay -= 1;
 
   // Keys pressed this frame already revoked the pointer's claim on keydown.
   // This guard only covers the frame in which both arrive at once.
+  //
+  // How far the pointer sits from the middle IS the helm, rather than a point
+  // in a box to be chased. There is no box, so there is nothing to converge
+  // on: hold it over and she keeps coming round, which is what a pointer
+  // ought to mean on a ship that can go anywhere.
   if (pointerAim && ax === 0 && ay === 0) {
     const g = SHIP.pointerSteerGain;
-    ax = THREE.MathUtils.clamp((pointerAim.x * BOUNDS.x - px) * g, -1, 1);
-    ay = THREE.MathUtils.clamp((pointerAim.y * BOUNDS.y - py) * g, -1, 1);
+    ax = THREE.MathUtils.clamp(-pointerAim.x * g, -1, 1);
+    ay = THREE.MathUtils.clamp(pointerAim.y * g, -1, 1);
   }
 
   // Written into a module scratch rather than returned fresh. This is read
@@ -259,8 +264,10 @@ export function readThrottle() {
   // Touch has no keys, so a finger on the glass means ahead. A child dragging
   // to steer expects to be going somewhere while they do it.
   if (touchActive && pointerDown) return 1;
-  const ahead = keys['w'] ? 1 : 0;
-  const brake = keys['s'] ? 1 : 0;
+  // The arrows are the engine room. W and S are the helm now, so the throttle
+  // moved to its own hand: up for ahead, down to take the way off her.
+  const ahead = (keys['arrowup'] || keys['shift']) ? 1 : 0;
+  const brake = (keys['arrowdown'] || keys['control']) ? 1 : 0;
   return ahead - brake;
 }
 

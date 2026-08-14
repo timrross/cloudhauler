@@ -135,6 +135,24 @@ export const LEG = {
 
   /** how far the whole run is, units. At full throttle that is about 78s. */
   distance: LEG_TOP_SPEED * LEG_SECONDS,
+  /**
+   * How near the berth counts as arriving, in units.
+   *
+   * The run is no longer "cover this much ground", it is "get to that place".
+   * She flies where she likes now, so ground covered says nothing about
+   * whether she is any closer. Generous, because a ten year old should not
+   * have to thread a needle to finish a run.
+   */
+  arriveWithin: 34,
+  /**
+   * Seconds after which a leg is called in wherever she happens to be.
+   *
+   * A pure safety valve. Nothing may leave a child flying forever, and with
+   * an open sky it is genuinely possible to point the nose at nothing and
+   * never arrive. Long enough that only someone who has stopped trying to get
+   * anywhere will ever meet it.
+   */
+  maxSeconds: 420,
   /** seconds of held forward to go from a standstill to full speed */
   spoolUpSeconds: 4.5,
   /** seconds to coast from full speed back to a standstill */
@@ -187,23 +205,35 @@ export const SHIP = {
   envelopeY: 2.05,
 
   /**
-   * Steering acceleration, units per second squared.
+   * How hard she answers the helm, in radians per second squared.
    *
-   * With the damping below these settle at a top drift of about a fifth of
-   * the box a second sideways. Nudged up from 90 and 70, because getting out
-   * of the way was the thing that felt impossible: she still has to be a
-   * heavy ship that leans into a turn, but a child who sees a shot coming and
-   * pushes has to be able to actually be somewhere else by the time it
-   * arrives. Shifting clear of a bolt is about two units, which now takes
-   * roughly a third of a second including the time she takes to lean.
+   * SHE TURNS, she does not slide. A and D swing the nose left and right, W
+   * and S bring it up and down, and the throttle sends her wherever it is
+   * pointing. Steering is an angular acceleration now rather than a sideways
+   * shove, and these decide whether a heavy ship feels heavy or feels stuck.
+   *
+   * With the damping below, yaw settles at about fifty degrees a second held
+   * hard over: brisk enough to come round onto a new bearing, not so brisk
+   * that she pirouettes. Pitch is deliberately lazier, because a gas bag does
+   * not stand on its nose.
    */
-  accelX: 112,
-  accelY: 88,
+  yawAccel: 5.2,
+  pitchAccel: 3.4,
+  /**
+   * Per frame retention on the turn rates, 60fps normalised, exactly as
+   * `damping` is for speed. Lower is heavier. She has to carry a turn a
+   * little past the key coming up, or the helm feels like a switch rather
+   * than a rudder.
+   */
+  turnDamping: 0.88,
   /** per frame velocity retention, applied as a 60fps-normalised damping */
   damping: 0.90,
-  /** how hard the ship banks into a turn, visual only */
-  bankPerVx: 0.012,
-  pitchPerVy: 0.006,
+  /**
+   * How far she leans into it. From inside a cockpit with no horizon to speak
+   * of, the lean is most of what makes a turn read as a turn at all.
+   */
+  bankPerYaw: 0.42,
+  tiltPerPitch: 0.3,
   /** idle bob, slow and shallow so the ship feels heavy rather than bouncy */
   bobAmp: 0.055,
   bobRate: 1.15,
@@ -300,8 +330,31 @@ export const GUN = {
    */
   muzzleStandoff: 2.4,
   muzzleStandoffZ: 0.6,
-  /** slug hit radius against a rock, added to the rock radius */
-  slugRockPad: 0.8,
+  /**
+   * Slug hit radius against a chunk, added to the chunk's own radius.
+   *
+   * Generous, and it has to be. She is aimed by swinging a heavy nose now
+   * rather than sliding sideways in a lane, so lining a chunk up is a real
+   * piece of flying: at a hundred units, half a degree of heading is a unit
+   * of miss. At 0.8 a ten year old could fly a whole leg without hitting one
+   * thing they aimed at.
+   */
+  slugRockPad: 2.4,
+  /**
+   * How much wider the harvest gun's bite gets with every unit it travels.
+   *
+   * A scatter, and the reason it exists is that she is aimed by swinging a
+   * heavy nose now rather than by sliding sideways in a lane. At a hundred
+   * units, lining a chunk up inside a couple of units means holding heading
+   * to under two degrees while the ship is still coming round. Measured, a
+   * good pilot's shots were passing within nine or ten units of the chunk
+   * they were aimed at and scoring nothing at all.
+   *
+   * So the harvest gun throws grit rather than a rifle round: tight up close,
+   * forgiving out at range, which is exactly the right way round for a tool
+   * meant to break rocks up. Hostiles are unaffected, they have to be aimed at.
+   */
+  slugSpreadPerUnit: 0.11,
   /** slug hit radius against a hostile */
   slugFoeRadius: 2.1,
   /** slug hit radius against a hauler's exposed weak point */
@@ -354,7 +407,44 @@ export const ROCKS = {
    * radius and the ship sailed through things it had visibly struck.
    */
   /** a chunk nearer than this starts checking whether it is on a collision line */
-  warnZ: -80,
+  warnRange: 80,
+  /**
+   * The ore field she flies through.
+   *
+   * Chunks are laid down all round her out to `fieldRadius` and dropped once
+   * they fall outside `cullRadius`, so the atmosphere is stocked in every
+   * direction and a detour finds ore rather than nothing. `aheadShare` is how
+   * much of it is seeded in front, because flying straight should still meet
+   * plenty without the sides being bare.
+   */
+  /*
+   * Pockets are laid down CLOSE, because aiming is done by swinging a nose.
+   *
+   * They were seeded out at a hundred and up to three hundred units, which
+   * looked right on paper and was unplayable: at that range holding the
+   * heading to within a chunk's width means flying to a degree or two while
+   * the ship is still coming round, and measured, a good pilot fired two
+   * hundred and sixty shots at ore and hit nothing whatever. Close in, the
+   * same angular error is worth a couple of units instead of ten, and
+   * lining a chunk up is a nudge of the helm rather than a feat.
+   */
+  fieldNear: 55,
+  fieldRadius: 155,
+  cullRadius: 260,
+  aheadShare: 0.72,
+  /** chunks laid down before the field moves on to another pocket */
+  pocketMin: 5,
+  pocketMax: 9,
+  /** how tightly a pocket clumps, units either side of its centre */
+  pocketSpread: 26,
+  /**
+   * How far off the nose a pocket may sit, radians.
+   *
+   * A pocket has to be far enough off the straight line that going for it is
+   * a decision, and near enough that it is a nudge of the helm rather than an
+   * expedition. About twenty five degrees either side.
+   */
+  pocketSpreadAngle: 0.3,
   /**
    * The hazard glow radius, as a multiple of the chunk's own collision radius.
    *
@@ -461,11 +551,8 @@ export const FOES = {
     latchHp: 2,
     closeSpeed: 2.0,
     track: 1.1,
-    /**
-     * It only starts steering for the ship once it is this close, so the first
-     * half of the dive comes in from the flank rather than down the sightline.
-     */
-    trackFromZ: -120,
+    /** inside this range it has committed and stops weaving wide */
+    commitRange: 120,
     /** how much of its steering it uses before then, so the run in is lazy */
     trackFarScale: 0.25,
     /** how wide it enters, and how hard it weaves on the way in */
@@ -600,10 +687,13 @@ export const FOES = {
     /** its own radius. The collision radius is this plus SHIP.hitRadius */
     hitRadius: 0.4,
     despawnZ: 25,
-    maxRangeZ: -320
+    /** how far a bolt flies before it fizzles, units */
+    range: 320
   },
   /** hostiles that fly past without being shot despawn here */
   despawnZ: 30,
+  /** and anything this far from her has genuinely lost her */
+  cullRadius: 420,
   /** how a beaten or disengaging hostile clears out, units per second */
   fleeSpeed: 140,
   fleeRise: 20,

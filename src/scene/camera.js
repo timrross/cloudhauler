@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { CAMERA } from '../data.js';
 import { camera } from './setup.js';
+import { shipPos, shipQuat, shipFwd, shipUp } from '../flight/pose.js';
 import { ship, setExteriorVisible } from './ship.js';
 import { setCockpitVisible } from './cockpit.js';
 import { S } from '../state.js';
@@ -27,6 +28,9 @@ const rigChase = new THREE.Camera();
 const eyeLocal = new THREE.Vector3();
 const eyeWorld = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
+/** The pilot's head, turned within the ship rather than within the world. */
+const _head = new THREE.Euler(0, 0, 0, 'YXZ');
+const _headQ = new THREE.Quaternion();
 const forward = new THREE.Vector3();
 
 /** 0 means fully chase, 1 means fully cockpit. */
@@ -169,7 +173,7 @@ export function lookDirection() {
  * @param {number} vy  ship vertical velocity
  * @param {{yaw:number, pitch:number}} look target head angles, radians
  */
-export function updateFlightCamera(dt, t, px, py, vx, vy, look) {
+export function updateFlightCamera(dt, t, vx, vy, look) {
   // Ease the blend toward its target.
   if (blend !== blendTarget) {
     const step = dt / CAMERA.switchBlend;
@@ -186,13 +190,19 @@ export function updateFlightCamera(dt, t, px, py, vx, vy, look) {
   yaw += ((free ? look.yaw : lookLock) - yaw) * k;
   pitch += ((free ? look.pitch : 0) - pitch) * k;
 
-  // The hull must be up to date before we read its matrix.
-  ship.updateMatrixWorld(true);
-
   /* ---------- cockpit rig ---------- */
   const ck = CAMERA.cockpit;
-  eyeLocal.set(ck.offset.x, ck.offset.y, ck.offset.z);
-  eyeWorld.copy(eyeLocal).applyMatrix4(ship.matrixWorld);
+  /*
+   * The eye is worked out from the POSE, not from the hull's world matrix.
+   *
+   * A matrix is only brought up to date when the scene is drawn, so reading
+   * one here gets wherever the ship was on the previous frame. That was
+   * harmless when she never moved. Now that she does, it put the pilot's head
+   * where the ship used to be, several hundred units astern, and the cockpit
+   * view showed the cabin from outside like a diagram of itself.
+   */
+  eyeLocal.set(ck.offset.x, ck.offset.y, ck.offset.z).applyQuaternion(shipQuat);
+  eyeWorld.copy(shipPos).add(eyeLocal);
 
   // Head sway under acceleration, and a light engine vibration.
   eyeWorld.x += -vx * ck.swayX + Math.sin(t * ck.shakeRate) * ck.shakeAmp;
@@ -208,19 +218,27 @@ export function updateFlightCamera(dt, t, px, py, vx, vy, look) {
   }
 
   rigCockpit.position.copy(eyeWorld);
-  // YXZ is the standard first person order: yaw about world up, then pitch,
-  // then a little roll so the horizon leans with the ship.
-  rigCockpit.rotation.set(
+  // The head turns WITHIN the ship, so her heading comes first and the pilot
+  // looking about is applied on top of it. Setting this as a world rotation
+  // would have the pilot staring at a fixed compass bearing while the ship
+  // turned underneath them.
+  _head.set(
     pitch + (kick > 0 ? Math.sin(t * CAMERA.cockpit.damageKickRate * 0.8) * kick : 0),
     yaw,
     ship.rotation.z * ck.leanScale,
     'YXZ'
   );
+  rigCockpit.quaternion.copy(shipQuat).multiply(_headQ.setFromEuler(_head));
 
   /* ---------- chase rig ---------- */
   const ch = CAMERA.chase;
-  rigChase.position.set(px * ch.followX, py * ch.followY + ch.height, ch.distance);
-  lookAt.set(px * ch.aimX, py * ch.aimY, ch.aimZ);
+  // Astern of her and a little above, wherever she is and whichever way she
+  // is pointing, looking at the hull rather than at a fixed spot in the sky.
+  rigChase.position.copy(shipPos)
+    .addScaledVector(shipFwd, -ch.distance)
+    .addScaledVector(shipUp, ch.height);
+  lookAt.copy(shipPos).addScaledVector(shipFwd, -ch.aimZ);
+  rigChase.up.copy(shipUp);
   rigChase.lookAt(lookAt);
 
   /* ---------- blend ---------- */

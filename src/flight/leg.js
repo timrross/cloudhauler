@@ -9,6 +9,7 @@
  * fact about this flight and must never survive into the save.
  */
 
+import { Vector3 } from 'three';
 import { LEG, FOES, ABORT, ORE_KEYS, ORE, GOOD_NAME } from '../data.js';
 import { S } from '../state.js';
 import { emit } from '../bus.js';
@@ -20,7 +21,9 @@ import { oreTotal } from '../state.js';
 /**
  * @typedef {Object} Leg
  * @property {number} t          elapsed seconds
- * @property {number} dist       ground covered so far, units
+ * @property {import('three').Vector3} dest  where the dock is, in the world
+ * @property {number} toGo       how far away it is, units
+ * @property {number} startToGo  how far it was at cast off
  * @property {number} wave       waves started so far
  * @property {number} maxWaves
  * @property {number} countdown  seconds to the next wave
@@ -56,12 +59,25 @@ export function currentLeg() { return leg; }
 export function startLeg() {
   leg = {
     t: 0,
-    /** Ground covered so far, units. The run in is measured in distance,
-     *  because speed is the pilot's business now and sitting still must not
-     *  bring the dock any closer. */
-    dist: 0,
-    /** leg.t at which the ground was covered, or -1 while still out there. */
+    /**
+     * WHERE THE DOCK IS. A fixed point in the atmosphere, dead ahead of the
+     * buoy at the full run distance, that does not move for anybody.
+     *
+     * The leg used to be a tally of ground covered, which worked only while
+     * she could do nothing but go forward. She flies where she likes now, so
+     * ground covered says nothing: a mile sideways is a mile covered and no
+     * nearer. Distance to a place is the honest measure, and it is the one
+     * thing that makes turning back mean something.
+     */
+    dest: new Vector3(0, 0, -LEG.distance),
+    toGo: LEG.distance,
+    startToGo: LEG.distance,
+    /** leg.t at which she first reached the berth, or -1 while still out. */
     arrivedAt: -1,
+    /** The ore pocket the field is currently laying down, and where it is. */
+    pocketOre: null,
+    pocketLeft: 0,
+    pocketAt: new Vector3(),
     wave: 0,
     maxWaves: LEG.maxWaves,
     countdown: LEG.firstWaveGap,
@@ -110,7 +126,7 @@ function bossWave(wave) {
   if (S.runs < FOES.hauler.fromRun) return false;
   // Enough ground left that the fight is not happening on the dock's doorstep.
   // Measured in distance, because a hovering pilot has all the time they like.
-  return LEG.distance - leg.dist >= FOES.hauler.minWindow * LEG.forwardSpeed;
+  return leg.toGo >= FOES.hauler.minWindow * LEG.forwardSpeed;
 }
 
 /** Send in the next wave. */
