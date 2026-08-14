@@ -155,10 +155,12 @@ export const LEG = {
   /**
    * Seconds after which a leg is called in wherever she happens to be.
    *
-   * A pure safety valve. Nothing may leave a child flying forever, and with
-   * an open sky it is genuinely possible to point the nose at nothing and
-   * never arrive. Long enough that only someone who has stopped trying to get
-   * anywhere will ever meet it.
+   * A pure safety valve, and it ends the run as a TURN BACK rather than as a
+   * delivery. Nothing may leave a child flying forever, and with an open sky
+   * it is genuinely possible to point the nose at nothing and never arrive,
+   * but never arriving must not pay the same as arriving. Long enough that
+   * only someone who has stopped trying to get anywhere will ever meet it: a
+   * run flown straight takes about eighty seconds.
    */
   maxSeconds: 420,
   /** seconds of held forward to go from a standstill to full speed */

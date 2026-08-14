@@ -141,10 +141,21 @@ export function stepFlight(dt, t) {
     return;
   }
 
-  // Nothing may leave a child flying forever. She can point the nose at open
-  // sky and never arrive, so the run is called in wherever she is once this
-  // runs out.
-  if (leg.t >= LEG.maxSeconds) end(false);
+  /*
+   * Nothing may leave a child flying forever. She can point the nose at open
+   * sky and never arrive, so the run is called in wherever she is once this
+   * runs out.
+   *
+   * Called in as a TURN BACK, not as a delivery. This used to end the leg the
+   * same way arriving does, which paid the contract in full, closed it, and
+   * counted the run, all without the ship ever having gone near the berth. A
+   * player who flew away from the dock for seven minutes got exactly what a
+   * player who flew to it got, which makes the destination scenery. Since
+   * `arrivedAt` is latched the moment she first touches the berth, having been
+   * there at any point in the run still counts; this only catches a ship that
+   * genuinely never made it.
+   */
+  if (leg.t >= LEG.maxSeconds) end(true);
 }
 
 /* ============================================================
