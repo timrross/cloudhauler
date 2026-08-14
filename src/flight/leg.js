@@ -20,7 +20,7 @@ import { oreTotal } from '../state.js';
 /**
  * @typedef {Object} Leg
  * @property {number} t          elapsed seconds
- * @property {number} len        total seconds
+ * @property {number} dist       ground covered so far, units
  * @property {number} wave       waves started so far
  * @property {number} maxWaves
  * @property {number} countdown  seconds to the next wave
@@ -62,7 +62,6 @@ export function startLeg() {
     dist: 0,
     /** leg.t at which the ground was covered, or -1 while still out there. */
     arrivedAt: -1,
-    len: LEG.length,
     wave: 0,
     maxWaves: LEG.maxWaves,
     countdown: LEG.firstWaveGap,

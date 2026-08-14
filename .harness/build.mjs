@@ -2,9 +2,30 @@ import * as esbuild from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const ROOT = path.resolve('/Users/tim/Documents/Workspace/cloudhauler');
+import { fileURLToPath } from 'node:url';
+
+/** The repo, found from this file rather than written down, so a clone works. */
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STUB = path.join(ROOT, '.harness/stubs.js');
-const STUBBED = ['setup.js', 'ship.js', 'camera.js', 'cockpit.js', 'save.js', 'sky.js', 'station.js'];
+
+/** Everything that needs a GPU or a real screen. */
+const RENDER_STUBS = ['setup.js', 'ship.js', 'camera.js', 'cockpit.js', 'sky.js', 'station.js'];
+
+/**
+ * Two bundles, from the same entry, differing only in whether persistence is
+ * real.
+ *
+ * `sim` stubs save.js, because the trials and the soaks fly thousands of legs
+ * and have no business touching storage. `check` keeps the real save.js, which
+ * is the whole point of `npm run check`: it has to exercise the module that
+ * actually writes the logbook, sharing one `state.js` with the gameplay that
+ * fills it in. Stubbing save.js and then claiming to have verified saving is
+ * how you end up with a green suite and a broken game.
+ */
+const BUNDLES = [
+  { out: 'sim.bundle.mjs', stubs: RENDER_STUBS.concat('save.js') },
+  { out: 'check.bundle.mjs', stubs: RENDER_STUBS }
+];
 
 /**
  * Split a declarator list on its top level commas, so `a = [], b = 1` gives
@@ -52,7 +73,7 @@ async function exportsOf(file) {
  */
 const stubbed = await exportsOf(STUB);
 const missing = [];
-for (const f of STUBBED) {
+for (const f of RENDER_STUBS.concat('save.js')) {
   const real = await exportsOf(path.join(ROOT, f === 'save.js' ? 'src/save.js' : `src/scene/${f}`));
   for (const name of real) if (!stubbed.has(name)) missing.push(`${f}: ${name}`);
 }
@@ -62,20 +83,22 @@ if (missing.length) {
   process.exit(1);
 }
 
-await esbuild.build({
-  entryPoints: [path.join(ROOT, '.harness/sim.js')],
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  outfile: path.join(ROOT, '.harness/sim.bundle.mjs'),
-  plugins: [{
-    name: 'stub',
-    setup(b) {
-      b.onResolve({ filter: /\.js$/ }, args => {
-        if (STUBBED.includes(path.basename(args.path))) return { path: STUB };
-        return null;
-      });
-    }
-  }]
-});
-console.log('built');
+for (const { out, stubs } of BUNDLES) {
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, '.harness/sim.js')],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: path.join(ROOT, '.harness', out),
+    plugins: [{
+      name: 'stub',
+      setup(b) {
+        b.onResolve({ filter: /\.js$/ }, args => {
+          if (stubs.includes(path.basename(args.path))) return { path: STUB };
+          return null;
+        });
+      }
+    }]
+  });
+}
+console.log('built ' + BUNDLES.map(b => b.out).join(' and '));

@@ -773,7 +773,7 @@ function formatDistance(m) {
  * Repaint the projection only when the words would actually change.
  * A canvas upload every frame is the kind of thing that quietly costs you
  * ten frames a second on a phone.
- * @param {{t:number,len:number}|null} leg
+ * @param {{t:number,dist:number}|null} leg
  */
 function updateHud(leg) {
   if (!hud.ctx) return;
@@ -1629,7 +1629,7 @@ function stepDamageFx(dt) {
  * churn and no allocation. Canvases are repainted only when their words change.
  *
  * @param {number} t elapsed seconds
- * @param {{t:number,len:number}|null} leg
+ * @param {{t:number,dist:number}|null} leg
  * @param {number} vx lateral velocity, for the yoke
  * @param {number} [speedFrac] airspeed as a fraction of full ahead, for the
  *   speedo. Passed in by the simulation that owns it rather than imported

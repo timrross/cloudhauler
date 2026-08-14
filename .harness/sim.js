@@ -85,8 +85,16 @@ function mulberry(a) {
 
 /**
  * Fly one leg.
+ *
+ * `onFrame` is called after every simulated frame with the live leg, and
+ * returning true stops flying there. With `keepLeg` the leg is then left
+ * standing rather than torn down, which is how the check imitates a tab
+ * closing in mid air: the ore is in `S`, the leg is still live, and nothing
+ * has had a chance to tidy up.
+ *
  * @param {{seed:number, dtMode:string, runs:number, hullMax:number, hold:number,
- *          gunLevel:number, ore:number, fire:boolean, view:string}} o
+ *          gunLevel:number, ore:number, fire:boolean, view:string,
+ *          onFrame:function, keepLeg:boolean}} o
  */
 export function flyLeg(o) {
   const rng = mulberry(o.seed);
@@ -114,7 +122,7 @@ export function flyLeg(o) {
   startLeg();
   ended = null;
 
-  let t = 0, frames = 0;
+  let t = 0, frames = 0, stopped = false;
   const trace = { bossOn: -1, bossReady: -1, bossGone: -1, litFrames: 0, rockFrames: 0 };
 
   while (ended === null && frames < 20000) {
@@ -140,12 +148,18 @@ export function flyLeg(o) {
 
     const L2 = currentLeg();
     if (trace.bossOn >= 0 && trace.bossGone < 0 && (!L2 || !L2.boss)) trace.bossGone = L2 ? L2.t : t;
+
+    if (o.onFrame && L2 && o.onFrame(L2) === true) { stopped = true; break; }
   }
 
   const missionShort = sailedWithMission && S.goods[S.mission.good] < S.mission.qty;
-  const res = endLeg(!!ended);
+  // Left standing on purpose when the caller asked to stop mid air.
+  const res = (stopped && o.keepLeg) ? null : endLeg(!!ended);
   Math.random = realRandom;
-  return { crashed: !!ended, frames, secs: t, trace, kids: world.children.length, res, missionShort };
+  return {
+    crashed: !!ended, stopped, frames, secs: t, trace,
+    kids: world.children.length, res, missionShort
+  };
 }
 
 const BUS = { on, emit };
@@ -153,3 +167,14 @@ export { reset, world, E, D, S, U, BUS };
 export const L = await import('../src/flight/leg.js');
 export function setEnd(fn) { U.setLegEndHandler(fn); }
 export const KEYS = I.keys;
+
+/**
+ * Persistence and the economy, for `check.mjs`.
+ *
+ * In the `sim` bundle SAVE resolves to the stub and every call is a no-op,
+ * which is what the soaks want. In the `check` bundle it is the real module,
+ * sharing this exact `S`, which is what makes a save test worth running.
+ */
+export const SAVE = await import('../src/save.js');
+export const ECON = await import('../src/economy.js');
+export { resetState };

@@ -314,6 +314,14 @@ Ordered. Each item is intended to be a single Claude Code session.
 
 ## 8. Acceptance criteria for P0
 
+**These are automated. Run `npm run check`.** It exits 0 for pass and 1 for fail, prints a line per assertion, and needs no browser.
+
+It runs the real `save.js`, `state.js`, `economy.js` and the real flight simulation against a controllable `localStorage`, with only the renderer stubbed, all sharing one `S`. A leg is genuinely flown, ore is genuinely mined by shooting chunks, and a contract is genuinely delivered before anything is asserted about what survives. Where a case is about something that happens at import time, such as the `saveAvailable` probe, or about state that cannot survive a page load, such as the leg, it loads a second copy of the module graph so the reload is real rather than simulated.
+
+`npm run verify` runs that plus the gameplay trials and a 300 leg soak.
+
+The list below is the source of truth for what those cases assert.
+
 - Play a leg, collect ore, deliver, reload the browser, and the scrip, ore, goods, hull, hold, gun level, and accepted mission are all exactly as they were.
 - Close the tab mid flight, reopen, and the ore mined so far is banked while the leg itself is gone.
 - Manually corrupt the localStorage value to `{{{` and reload. The game boots into a fresh state without an error in the console.

@@ -46,8 +46,14 @@ const reduceMotion =
     ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
     : false;
 
-/** How far out the dock is first placed, so it arrives exactly on the buzzer. */
-const RUN_IN = DOCK.approachSeconds * LEG.forwardSpeed;
+/**
+ * How far out the dock is first placed, so it arrives exactly on the buzzer.
+ *
+ * The same number as the ground left when it appears, which is what makes it
+ * hold station against the weather: she closes it at exactly the rate she
+ * covers the ground, whatever the throttle is doing.
+ */
+const RUN_IN = DOCK.approachDistance;
 
 /**
  * Build the dock. Call once at boot. It sits hidden until a leg needs it.
@@ -371,11 +377,18 @@ export function updateStation(t) {
 
 /**
  * Place the dock for a frame of the run in.
- * @param {{t:number, len:number}} leg
+ *
+ * Measured in GROUND LEFT, not time left. Everything else about a leg has
+ * been measured that way since she got a throttle, and a dock that went on
+ * reading the clock appeared on schedule for a pilot who was still miles
+ * away, then sat parked at the berth while the marker in the sky insisted
+ * the place was a kilometre off.
+ *
+ * @param {{dist:number}} leg
  */
 function runIn(leg) {
-  const left = leg.len - leg.t;
-  if (left > DOCK.approachSeconds) {
+  const left = LEG.distance - leg.dist;
+  if (left > DOCK.approachDistance) {
     if (phase !== 'away') { phase = 'away'; station.visible = false; }
     return;
   }
@@ -391,10 +404,10 @@ function runIn(leg) {
     emit('dock:approach', { station: name });
   }
 
-  // The dock closes at exactly the world stream speed, so it sits still against
-  // the clouds and the ore and simply grows. Clamped at the berth, because a
-  // wave can hold the leg open past its own clock.
-  const run = THREE.MathUtils.clamp(left / DOCK.approachSeconds, 0, 1);
+  // The dock closes at exactly the rate she covers the ground, so it sits
+  // still against the clouds and the ore and simply grows. Clamped at the
+  // berth, because a wave can hold the leg open after the ground has run out.
+  const run = THREE.MathUtils.clamp(left / DOCK.approachDistance, 0, 1);
   station.position.set(DOCK.moor.x, DOCK.moor.y, DOCK.moor.z - RUN_IN * run);
 }
 

@@ -2,3 +2,4 @@ node_modules/
 .DS_Store
 dist/
 .harness/sim.bundle.mjs
+.harness/check.bundle.mjs

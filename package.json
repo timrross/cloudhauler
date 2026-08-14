@@ -3,9 +3,13 @@
   "version": "0.2.0",
   "description": "Cloud Hauler, a browser arcade game in the clouds of a gas giant.",
   "scripts": {
-    "dev": "python3 -m http.server 8765",
+    "dev": "node .harness/serve.mjs",
     "build": "node build.js",
-    "watch": "node build.js --watch"
+    "watch": "node build.js --watch",
+    "check": "node .harness/build.mjs && node .harness/check.mjs",
+    "trials": "node .harness/build.mjs && node .harness/trials.mjs",
+    "soak": "node .harness/build.mjs && node .harness/run.mjs 300",
+    "verify": "npm run check && npm run trials && npm run soak"
   },
   "keywords": [],
   "author": "",

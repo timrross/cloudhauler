@@ -88,7 +88,7 @@ function damageNode() {
 }
 
 /**
- * @param {{t:number,len:number,wave:number,maxWaves:number,active:boolean,
+ * @param {{t:number,dist:number,wave:number,maxWaves:number,active:boolean,
  *          alive:number,total:number,countdown:number,gap:number,
  *          engineDown:number,gunDown:number,boss:Object|null}|null} leg
  * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1

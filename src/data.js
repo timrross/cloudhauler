@@ -83,23 +83,33 @@ export const START = {
    THE FLIGHT LEG
    ============================================================ */
 
+/**
+ * The two numbers the whole leg is built out of, named so the derivations
+ * below can be read rather than decoded. They are not exported: the leg is
+ * measured in DISTANCE, and `LEG.distance` is the thing gameplay reads.
+ */
+const LEG_SECONDS = 78;
+const LEG_TOP_SPEED = 34;
+
 export const LEG = {
   /**
-   * Seconds of flight from home buoy to dock.
+   * Seconds the run takes at full ahead, which is what the distance below is
+   * derived from. Nothing in the game measures a leg in seconds any more, so
+   * this is a design intent rather than a clock.
    *
-   * This has to be long enough to actually contain the wave schedule below.
-   * A hostile needs about ten seconds to cross from its spawn to the player,
-   * so four waves plus their gaps do not fit into seventy seconds and the leg
+   * It has to be long enough to actually contain the wave schedule below. A
+   * hostile needs about ten seconds to cross from its spawn to the player, so
+   * four waves plus their gaps do not fit into seventy seconds and the leg
    * used to silently overrun its own progress bar.
    */
-  length: 78,
+  length: LEG_SECONDS,
   /**
    * Top speed, units per second, reached only at full throttle.
    *
    * This is an airship, not a jet. It should feel like a heavy thing pushing
    * through cloud, with time to look around and pick a target.
    */
-  forwardSpeed: 34,
+  forwardSpeed: LEG_TOP_SPEED,
 
   /**
    * What one world unit is worth to the player, for anything that shows a
@@ -124,7 +134,7 @@ export const LEG = {
    */
 
   /** how far the whole run is, units. At full throttle that is about 78s. */
-  distance: 34 * 78,
+  distance: LEG_TOP_SPEED * LEG_SECONDS,
   /** seconds of held forward to go from a standstill to full speed */
   spoolUpSeconds: 4.5,
   /** seconds to coast from full speed back to a standstill */
@@ -1292,8 +1302,21 @@ export const COCKPIT = {
  * the moored view.
  */
 export const DOCK = {
-  /** seconds before the end of the leg that the dock is put into the world */
-  approachSeconds: 10,
+  /**
+   * How much ground is left when the dock is put into the world, in units.
+   *
+   * A DISTANCE, not a countdown. The leg has been measured in distance since
+   * she got a throttle, and this was the last thing still reading the clock:
+   * a pilot who dawdled ran the clock down while the dock was still a long
+   * way off by distance, so it appeared and parked at the berth while the
+   * waypoint was still calling it a kilometre out.
+   *
+   * Because it is a distance, and the dock closes it as she covers it, the
+   * dock now holds still against the clouds at ANY throttle, which is what
+   * the run in was always supposed to look like. About ten seconds at full
+   * ahead.
+   */
+  approachDistance: 340,
   /**
    * How far short of the berth the run in stops.
    *
