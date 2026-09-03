@@ -28,12 +28,33 @@ const MOORED_BG =
  * @param {{crashed:boolean, rows:Array<[string,string]>, delivered:boolean, station:string|null}} result
  */
 export function renderArrival(result) {
-  if (result.crashed) {
+  const moored = 'MOORED AT ' + (result.station ? result.station.toUpperCase() : 'DOCK');
+
+  if (result.turnedBack) {
+    /*
+     * Ran out of daylight. Not a wreck, and it must not be dressed as one:
+     * the hold and the hull both came home, and the only thing lost is the
+     * delivery.
+     */
+    $('a_title').textContent = 'TURNED BACK';
+    $('a_eyebrow').textContent = 'NEVER REACHED '
+      + (result.station ? result.station.toUpperCase() : 'THE BERTH');
+  } else if (result.crashed) {
     $('a_title').textContent = 'LIMPED HOME';
     $('a_eyebrow').textContent = 'EMERGENCY BALLAST DROP';
+  } else if (result.delivered) {
+    $('a_title').textContent = 'CARGO SIGNED FOR';
+    $('a_eyebrow').textContent = moored;
   } else {
-    $('a_title').textContent = result.delivered ? 'CARGO SIGNED FOR' : 'ARRIVED EMPTY';
-    $('a_eyebrow').textContent = 'MOORED AT ' + (result.station ? result.station.toUpperCase() : 'DOCK');
+    /*
+     * EMPTY MEANS EMPTY. Missing the contract crate is not the same as coming
+     * home with nothing, and calling both of them ARRIVED EMPTY put that
+     * headline directly above a ledger reading "Ore in the hold 24 / 24".
+     * A child who has just filled the hold has not arrived empty and should
+     * not be told they have.
+     */
+    $('a_title').textContent = result.oreAboard > 0 ? 'ORE ABOARD' : 'ARRIVED EMPTY';
+    $('a_eyebrow').textContent = moored;
   }
 
   $('a_ledger').innerHTML = result.rows.map(

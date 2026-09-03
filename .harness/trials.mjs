@@ -388,6 +388,30 @@ const ok = (name, cond, extra) => {
     S.hull === S.hullMax, `${S.hull}/${S.hullMax}`);
   ok('and it is not counted against her as an abort', S.stats.aborts === aborts,
     `aborts went ${aborts} -> ${S.stats.aborts}`);
+  // The screen only has the result object to go on, so the flag has to reach it.
+  ok('and the arrival screen is told, so it can say so',
+    wandered.res && wandered.res.turnedBack === true);
+}
+
+/* ---- 8c. THE LEDGER MUST NOT CONTRADICT ITSELF ---- */
+{
+  reset();
+  /*
+   * A full hold and no contract crate. The screen titled this ARRIVED EMPTY,
+   * directly above its own line reading "Ore in the hold 24 / 24". Missing the
+   * crate is not the same as coming home with nothing, and a child who has
+   * just filled the hold should not be told they arrived empty.
+   */
+  const full = flyLeg({
+    seed: 99001, dtMode: 'slow', ore: 8,
+    goods: { valve: 0 },
+    mission: { good: 'coil', qty: 1, station: 'Brass Pillar', pay: 99 }
+  });
+  ok('a leg flown with a full hold and no crate still moors', full.crashed === false);
+  ok('it is not a delivery', full.res.delivered === false);
+  ok('but the screen is told there is ore aboard, so it cannot say EMPTY',
+    full.res.oreAboard > 0, `oreAboard=${full.res.oreAboard}`);
+  ok('and it is not a turn back either', full.res.turnedBack === false);
 }
 
 /* ---- 8b. ...and flying it properly still pays ---- */

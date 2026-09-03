@@ -267,7 +267,19 @@ export function endLeg(crashed) {
     rows.push(['Hull', S.hull + ' / ' + S.hullMax]);
   }
 
-  const result = { crashed, rows, delivered, pay, station: S.mission ? S.mission.station : null };
+  const result = {
+    crashed, rows, delivered, pay,
+    station: S.mission ? S.mission.station : null,
+    /*
+     * Passed out so the arrival screen can title the run honestly. Without
+     * these the screen had only `delivered` to go on and titled every
+     * undelivered run ARRIVED EMPTY, over a ledger that said the hold was
+     * full, and titled a turn back LIMPED HOME under an EMERGENCY BALLAST DROP
+     * that never happened.
+     */
+    turnedBack,
+    oreAboard: oreTotal()
+  };
 
   // The mission is only cleared once the ledger has read it, and a delivery
   // puts a fresh board of contracts up.

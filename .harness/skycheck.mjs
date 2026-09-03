@@ -21,6 +21,17 @@ const ok = (name, cond, extra) => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
 };
 
+/*
+ * The sky hangs on the EYE, so a check that moves the ship without moving the
+ * camera is not simulating flight, it is simulating the ship leaving the
+ * camera behind. In the air the two travel together, so `place` moves both and
+ * `eye` is what every distance here is measured from.
+ */
+const cam = Sky.camera;
+const place = (x, y, z) => { P.shipPos.set(x, y, z); if (cam) cam.position.set(x, y, z); };
+const eye = () => (cam ? cam.position : P.shipPos);
+const flat = (o, e) => Math.hypot(o.position.x - e.x, o.position.z - e.z);
+
 /* ---- it builds at all ---- */
 let threw = null;
 try { buildSky(); } catch (e) { threw = e; }
@@ -38,7 +49,7 @@ ok('every cloud carries its own material, so it can be faded alone',
 
 /* ---- clouds are PLACES: flying past one must not carry it along ---- */
 {
-  P.resetPose();
+  P.resetPose(); place(0, 0, 0);
   updateSky(0, true, 1);
   /*
    * WORLD positions, not local ones. A cloud's local position is meaningless
@@ -51,11 +62,14 @@ ok('every cloud carries its own material, so it can be faded alone',
   scene.updateMatrixWorld(true);
   const before = weather.children.map(wp);
   // Flown, not teleported: short steps, well inside the jump threshold.
-  const from = P.shipPos.clone();
+  const from = eye().clone();
   const step = D.SKY.cloudCull * 0.2;
-  for (let i = 0; i < 4; i++) { P.shipPos.z -= step; updateSky(1 / 60, true, 1); }
+  for (let i = 0; i < 4; i++) {
+    place(P.shipPos.x, P.shipPos.y, P.shipPos.z - step);
+    updateSky(1 / 60, true, 1);
+  }
   scene.updateMatrixWorld(true);
-  const shipMoved = P.shipPos.clone().sub(from);
+  const shipMoved = eye().clone().sub(from);
 
   /*
    * Carried is not the same as merely moved. A cloud that falls out of range
@@ -77,7 +91,7 @@ ok('every cloud carries its own material, so it can be faded alone',
 
 /* ---- the deck is layered, not a ball ---- */
 {
-  P.resetPose();
+  P.resetPose(); place(0, 0, 0);
   for (let i = 0; i < 3; i++) updateSky(1 / 60, true, 1);
   const drop = (x, z) => (x * x + z * z) / (2 * D.SKY.planetRadius);
   const offDeck = weather.children.map(c => {
@@ -95,13 +109,12 @@ ok('every cloud carries its own material, so it can be faded alone',
 
 /* ---- being PUT somewhere re-lays the deck, being flown does not ---- */
 {
-  P.resetPose();
+  P.resetPose(); place(0, 0, 0);
   updateSky(1 / 60, true, 1);
   const half = D.SKY.cloudCull * 0.5;
-  const nearCount = () => weather.children.filter(c =>
-    Math.hypot(c.position.x - P.shipPos.x, c.position.z - P.shipPos.z) < half).length;
+  const nearCount = () => weather.children.filter(c => flat(c, eye()) < half).length;
 
-  P.shipPos.set(0, 0, -4000);        // castoff: a jump, not a flight
+  place(0, 0, -4000);                // castoff: a jump, not a flight
   updateSky(1 / 60, true, 1);
   ok('a ship put somewhere new gets weather around her at once', nearCount() > 5,
     `${nearCount()} clouds inside half the dressed radius`);
@@ -109,22 +122,21 @@ ok('every cloud carries its own material, so it can be faded alone',
 
 /* ---- and it stays stocked over a whole leg ---- */
 {
-  P.resetPose();
+  P.resetPose(); place(0, 0, 0);
   const half = D.SKY.cloudCull * 0.5;
   let worst = 1e9;
   for (let i = 0; i < 6000; i++) {
     P.advanceShip(1.2);
+    if (cam) cam.position.copy(P.shipPos);   // the eye rides with her
     updateSky(1 / 60, true, 1);
     if (i % 200 === 0) {
-      const n = weather.children.filter(c =>
-        Math.hypot(c.position.x - P.shipPos.x, c.position.z - P.shipPos.z) < half).length;
+      const n = weather.children.filter(c => flat(c, eye()) < half).length;
       if (n < worst) worst = n;
     }
   }
   ok('the deck stays stocked for a whole leg of flying', worst > 4,
     `thinnest sample ${worst} clouds`);
-  const far = weather.children.filter(c =>
-    Math.hypot(c.position.x - P.shipPos.x, c.position.z - P.shipPos.z) > D.SKY.cloudCull + 1);
+  const far = weather.children.filter(c => flat(c, eye()) > D.SKY.cloudCull + 1);
   ok('and nothing is left stranded outside the cull radius', far.length === 0,
     `${far.length} stranded`);
 }
@@ -132,8 +144,7 @@ ok('every cloud carries its own material, so it can be faded alone',
 /* ---- aerial perspective: further away is fainter ---- */
 {
   const pairs = weather.children
-    .map(c => ({ d: Math.hypot(c.position.x - P.shipPos.x, c.position.z - P.shipPos.z),
-      o: c.material.opacity }))
+    .map(c => ({ d: flat(c, eye()), o: c.material.opacity }))
     .sort((a, b) => a.d - b.d);
   const nearThird = pairs.slice(2, Math.floor(pairs.length / 3));
   const farThird = pairs.slice(Math.floor(pairs.length * 2 / 3));
@@ -147,15 +158,41 @@ ok('every cloud carries its own material, so it can be faded alone',
   const rig = giant.parent;
   P.resetPose();
   P.turnShip(1.1, 0.4);
-  P.shipPos.set(120, -30, -900);
+  place(120, -30, -900);
   updateSky(1 / 60, true, 1);
-  ok('the backdrop sits on the ship', rig.position.distanceTo(P.shipPos) < 1e-6);
+  ok('the backdrop sits on the eye', rig.position.distanceTo(eye()) < 1e-6);
   const q = rig.quaternion;
   ok('and never takes her heading, so turning changes the view',
     Math.abs(q.x) < 1e-6 && Math.abs(q.y) < 1e-6 && Math.abs(q.z) < 1e-6,
     `[${q.x.toFixed(3)}, ${q.y.toFixed(3)}, ${q.z.toFixed(3)}]`);
   ok('the deck is not parented to her either', weather.position.lengthSq() === 0
     && weather.quaternion.x === 0 && weather.quaternion.y === 0 && weather.quaternion.z === 0);
+}
+
+/* ---- the sky is hung on the EYE, or the dock screen goes black ---- */
+{
+  /*
+   * At the dock the moored scene is staged at the world origin while the
+   * flight pose is left wherever the last leg finished. Centred on the ship
+   * the dome went with it, the camera was left outside a six hundred unit
+   * sphere drawn on its back faces, and the arrival screen came up black.
+   */
+  P.resetPose();
+  P.shipPos.set(0, 0, -2656);          // moored, a whole leg from the origin
+  if (cam) cam.position.set(0, 3, 14); // the idle camera, staged at the origin
+  updateSky(1 / 60, false, 0);
+
+  const rig = giant.parent;
+  ok('the backdrop follows the eye, not the hull',
+    rig.position.distanceTo(eye()) < 1e-6,
+    `rig ${rig.position.toArray().map(Math.round)} vs eye ${eye().toArray().map(Math.round)}`);
+  ok('so the viewer is inside the dome and the sky is not black',
+    rig.position.distanceTo(eye()) < D.SKY.domeRadius);
+
+  const half = D.SKY.cloudCull * 0.5;
+  const nearEye = weather.children.filter(c => flat(c, eye()) < half).length;
+  ok('and there is weather around the dock too', nearEye > 3,
+    `${nearEye} clouds near the eye`);
 }
 
 console.log(fails === 0 ? '\nSKY OK' : `\n${fails} SKY CHECK(S) FAILED`);

@@ -8,12 +8,12 @@
  * gameplay-visible module that no check ever loaded.
  */
 import * as THREE from 'three';
-import { scene } from '../src/scene/setup.js';
+import { scene, camera } from '../src/scene/setup.js';
 import * as P from '../src/flight/pose.js';
 import * as D from '../src/data.js';
 import { buildSky, updateSky } from '../src/scene/sky.js';
 
-export { THREE, scene, P, D, buildSky, updateSky };
+export { THREE, scene, camera, P, D, buildSky, updateSky };
 
 /** Every sprite in the scene that is not parented to a rig that moves. */
 export function weatherRig() {

@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import { SKY } from '../data.js';
-import { scene, framebufferPixels } from './setup.js';
+import { scene, camera, framebufferPixels } from './setup.js';
 import { shipPos, shipQuat } from '../flight/pose.js';
 
 /**
@@ -47,6 +47,29 @@ let vapour = null;
 let giant = null;
 /** @type {THREE.Sprite[]} */
 const clouds = [];
+
+/**
+ * WHERE THE EYE IS, refreshed once a frame.
+ *
+ * The sky is hung on the viewer, not on the hull, and the difference only
+ * shows up when the two part company. They do exactly that at the dock: the
+ * moored scene is staged at the world origin while the flight pose is left
+ * wherever the last leg finished, thousands of units away. Centred on the ship
+ * the dome went with it, the camera was left outside a six hundred unit sphere
+ * drawn on its back faces, and the arrival screen came up against pure black.
+ *
+ * A sky dome is conceptually at infinity, so the eye is the only sensible
+ * thing to centre it on, and the deck is dressed around the eye for the same
+ * reason: what is worth drawing is what someone can see.
+ * @type {THREE.Vector3}
+ */
+const EYE = new THREE.Vector3();
+
+/** Read the eye for this frame, falling back to the hull before there is one. */
+function syncEye() {
+  if (camera && camera.position) EYE.copy(camera.position);
+  else EYE.copy(shipPos);
+}
 
 /**
  * Where she was last frame, or null before the first one.
@@ -285,9 +308,9 @@ function shellDrop(x, z) {
   return (x * x + z * z) / (2 * SKY.planetRadius);
 }
 
-/** Her height above the local shell rather than above the world origin. */
-function shipAltitude() {
-  return shipPos.y + shellDrop(shipPos.x, shipPos.z);
+/** The eye's height above the local shell rather than above the world origin. */
+function eyeAltitude() {
+  return EYE.y + shellDrop(EYE.x, EYE.z);
 }
 
 /**
@@ -324,12 +347,12 @@ function seedCloud(cl, anywhere) {
     ? Math.sqrt(Math.random()) * SKY.cloudCull
     : SKY.cloudCull * (0.86 + Math.random() * 0.12);
   const a = Math.random() * Math.PI * 2;
-  const x = shipPos.x + Math.cos(a) * r;
-  const z = shipPos.z + Math.sin(a) * r;
+  const x = EYE.x + Math.cos(a) * r;
+  const z = EYE.z + Math.sin(a) * r;
 
   // Which deck. They are stacked for ever, so there is always one above her
   // and one below wherever she has got to.
-  const here = Math.round(shipAltitude() / SKY.cloudLayerGap);
+  const here = Math.round(eyeAltitude() / SKY.cloudLayerGap);
   const span = SKY.cloudLayerSpan;
   const deck = here + Math.round((Math.random() * 2 - 1) * span);
   const alt = deck * SKY.cloudLayerGap
@@ -409,6 +432,7 @@ export function buildSky() {
   scene.add(weather);
   scene.add(vapour);
 
+  syncEye();
   giant = makeGiant();
   backdrop.add(giant);
 
@@ -479,9 +503,11 @@ export function buildSky() {
  *   what puts vapour on it.
  */
 export function updateSky(dt, flying, speedFrac) {
-  // The far distance keeps her company but never turns with her. The cloud
-  // deck is left exactly where it is: `weather` is never touched.
-  if (backdrop) backdrop.position.copy(shipPos);
+  syncEye();
+
+  // The far distance keeps the VIEWER company but never turns with her. The
+  // cloud deck is left exactly where it is: `weather` is never touched.
+  if (backdrop) backdrop.position.copy(EYE);
 
   /*
    * A JUMP, not a flight.
@@ -499,12 +525,12 @@ export function updateSky(dt, flying, speedFrac) {
    * so there is no call site to forget the next time something moves her.
    */
   if (lastPos === null) {
-    lastPos = shipPos.clone();
+    lastPos = EYE.clone();
   } else {
-    if (lastPos.distanceToSquared(shipPos) > SKY.cloudCull * SKY.cloudCull) {
+    if (lastPos.distanceToSquared(EYE) > SKY.cloudCull * SKY.cloudCull) {
       for (let i = 0; i < clouds.length; i++) seedCloud(clouds[i], true);
     }
-    lastPos.copy(shipPos);
+    lastPos.copy(EYE);
   }
   // Her own slipstream does both.
   if (vapour) {
@@ -543,10 +569,10 @@ export function updateSky(dt, flying, speedFrac) {
      * her she has room above her; culling on range alone would throw away the
      * decks and keep only a doughnut of cloud at her own altitude.
      */
-    const dx = cl.position.x - shipPos.x;
-    const dz = cl.position.z - shipPos.z;
+    const dx = cl.position.x - EYE.x;
+    const dz = cl.position.z - EYE.z;
     const off = Math.abs(cl.position.y + shellDrop(cl.position.x, cl.position.z)
-                         - shipAltitude());
+                         - eyeAltitude());
     if (dx * dx + dz * dz > SKY.cloudCull * SKY.cloudCull ||
         off > (SKY.cloudLayerSpan + 1) * SKY.cloudLayerGap) {
       seedCloud(cl, false);
