@@ -12,6 +12,7 @@ export let world = new THREE.Group();
 export let scene = new THREE.Scene();
 export let camera = new THREE.PerspectiveCamera();
 export let renderer = null;
+export let skyTier = 'full';
 export function initScene() { return { renderer, scene, camera, world }; }
 export function framebufferPixels() { return 1280 * 720; }
 export function matte(col, emis) {
@@ -78,6 +79,7 @@ export function activeStation() { return STATION_IDS[selected]; }
 // sky.js
 export function buildSky() {}
 export function updateSky() {}
+export function skyDebug() { return null; }
 
 // station.js
 export let station = null;

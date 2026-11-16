@@ -547,6 +547,8 @@ function panOf(pos) {
 let engFund = null, engBody = null, engClatter = null, engClatterBand = null;
 let engHiss = null, engGrind = null, engChugLfo = null, engChugDepth = null;
 let engChug = null, engLow = null, engLevel = null, engPan = null;
+/** The wind over the hull: a band of noise and its level. */
+let windBand = null, windLevel = null;
 
 /** True while the drive is knocked out, so the bed misfires. */
 let engineFault = false;
@@ -649,6 +651,51 @@ function buildEngine() {
   const jitter = () => Math.random() * Math.max(0.01, noiseBuf.duration - 0.05);
   if (engGrind) engGrind.start(t, jitter());
   if (engHiss) engHiss.start(t, jitter());
+
+  buildWind(t, jitter);
+}
+
+/**
+ * The wind over the hull.
+ *
+ * Kept OUT of the chug. Everything else in the bed goes through it, because
+ * everything else is the engine and the engine fires in strokes. Air does
+ * not: wind chopped at the firing rate would just be more exhaust. So this
+ * joins after the engine's own filter and level, straight onto the bus, where
+ * it still ducks under a hit with the rest of the bed.
+ *
+ * Silent until the ticker gives it a speed.
+ *
+ * @param {number} t context time to start at
+ * @param {function():number} jitter a random offset into the noise buffer
+ */
+function buildWind(t, jitter) {
+  if (!noiseBuf) return;
+  const W = AUDIO.engine.wind;
+
+  windBand = ctx.createBiquadFilter();
+  windBand.type = 'bandpass';
+  windBand.frequency.value = safeHz(W.hzStill);
+  windBand.Q.value = W.q;
+
+  windLevel = ctx.createGain();
+  windLevel.gain.value = 0;
+
+  windBand.connect(windLevel);
+  windLevel.connect(engineBus);
+
+  // Two copies of the one buffer at unrelated rates. A single loop of a
+  // second and a half of noise has a repeat you can hear once it is the only
+  // thing in a band; two that never line up do not.
+  const rates = [1, W.secondRate];
+  for (let i = 0; i < rates.length; i++) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    src.playbackRate.value = rates[i];
+    src.connect(windBand);
+    src.start(t, jitter());
+  }
 }
 
 /**
@@ -852,6 +899,17 @@ function tickEngine() {
       t, E.chugGlide, E.epsilonGain);
 
     if (engPan) setSmooth(engPan.pan, 'pan', lean * E.pan, t, E.panSmooth, E.epsilonPan);
+
+    // The wind follows her way through the air and nothing else. Moored, or
+    // stopped dead in the sky, there is none.
+    if (windLevel) {
+      const W = E.wind;
+      const air = flying ? throttle : 0;
+      setSmooth(windLevel.gain, 'wind', Math.pow(air, W.curve) * W.gain,
+        t, W.glide, E.epsilonGain);
+      setSmooth(windBand.frequency, 'windHz',
+        safeHz(W.hzStill + air * (W.hzFull - W.hzStill)), t, W.glide, E.epsilonHz);
+    }
   } catch (e) {
     // A context that has gone away mid-tick. Stop trying to drive it.
     stopTicker();

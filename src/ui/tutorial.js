@@ -109,16 +109,16 @@ const LESSONS = [
   {
     id: 'steer',
     where: 'flight',
-    text: 'Hold W for ahead. She is heavy, so give her a moment.',
+    text: 'Hold the up arrow for ahead. She is heavy, so give her a moment.',
     touch: 'Hold a finger on the glass for ahead, and drag to steer.',
-    keys: ['W'],
+    keys: ['\u25B2'],
     doneOnInput: 'throttle',
     reward: 'Under way.'
   },
   {
     id: 'steerturn',
     where: 'flight',
-    text: 'A and D to steer. Arrows to climb and dive. S to slow her down.',
+    text: 'A and D to steer. W and S to climb and dive. Down arrow to slow her down.',
     touch: 'Drag anywhere to steer.',
     keys: ['A', 'D'],
     doneOnInput: 'steer',
@@ -389,6 +389,10 @@ function syncGauges() {
   if (!el) return;
   const keep = viewBlend() < 0.85 || isActive();
   el.classList.toggle('stowed', !keep);
+  // The compass goes the same way for the same reason: the cabin has its own
+  // on the glass. No lesson points at it, so it does not wait for the training.
+  const compass = document.getElementById('compass');
+  if (compass) compass.classList.toggle('stowed', viewBlend() >= 0.85);
 }
 
 /** Pending settle check, so a rapid double toggle does not stack timers. */
@@ -957,9 +961,17 @@ function viewport(key, fallback) {
 
 /* ---------- the hands ---------- */
 
-// W and S are the throttle now, so they teach a different lesson to the rest.
-const THROTTLE_KEYS = ['w', 's'];
-const STEER_KEYS = ['a', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'r', 'f'];
+/*
+ * These have to be the keys flight/input.js actually reads, or the lesson is
+ * taught on a lie. They once had W and S down as the throttle after the helm
+ * had taken them, so "Hold W for ahead" was ticked off by a key that only
+ * lifted her nose and a child was told "Under way" at a dead stop.
+ *
+ * The up and down arrows and shift are the engine room. Everything that
+ * swings the nose is the helm.
+ */
+const THROTTLE_KEYS = ['arrowup', 'arrowdown', 'shift'];
+const STEER_KEYS = ['w', 'a', 's', 'd', 'arrowleft', 'arrowright'];
 
 /** How far the mouse has travelled since the look lesson appeared, in screens. */
 let lookTravel = 0;

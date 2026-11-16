@@ -19,6 +19,12 @@ const E = await import('../src/scene/entities.js');
 const I = await import('../src/flight/input.js');
 const { world } = await import('../src/scene/setup.js');
 const P = await import('../src/flight/pose.js');
+/*
+ * The copy of three the GAME is using. The bundle inlines its own, so a check
+ * that imports 'three' for itself is holding a different set of classes and
+ * anything it patches on them is never called by the modules under test.
+ */
+export const THREE = await import('three');
 
 I.initInput();
 
@@ -237,6 +243,8 @@ export const KEYS = I.keys;
  *  drives. Importing pose.js separately gets a second copy whose ship never
  *  moves, which quietly invalidates every measurement taken from it. */
 export const POSE = P;
+/** The compass and altimeter figures, from the same instance the sim drives. */
+export const NAVMOD = await import('../src/flight/nav.js');
 
 export const SAVE = await import('../src/save.js');
 export const ECON = await import('../src/economy.js');

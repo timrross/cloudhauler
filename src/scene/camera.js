@@ -48,6 +48,12 @@ let yaw = 0, pitch = 0;
 let kick = 0;
 
 /**
+ * How far the lens is open for speed, 0 to 1, eased so that it follows the
+ * airspeed rather than snapping to it.
+ */
+let rush = 0;
+
+/**
  * Decoration that moves is switched off for players who asked for that.
  * Watched rather than sampled once, because a player can change the setting
  * without reloading and a game that ignores that is ignoring the request.
@@ -91,9 +97,13 @@ export function adaptFov(baseFov) {
  * Set the camera's field of view, adapted to the window, without touching the
  * projection matrix unless it actually moved.
  * @param {number} baseFov
+ * @param {number} [extra] degrees to open it by on top, for speed
  */
-function applyFov(baseFov) {
-  const fov = adaptFov(baseFov);
+function applyFov(baseFov, extra) {
+  // Added AFTER the window has had its say. Added before, a narrow window
+  // that has already opened the lens for its own reasons throws the base away
+  // and the speed term goes with it.
+  const fov = Math.min(CAMERA.maxVFovDeg, adaptFov(baseFov) + (extra || 0));
   if (Math.abs(camera.fov - fov) > 0.01) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -172,8 +182,11 @@ export function lookDirection() {
  * @param {number} vx  ship lateral velocity
  * @param {number} vy  ship vertical velocity
  * @param {{yaw:number, pitch:number}} look target head angles, radians
+ * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1.
+ *   Passed in by the simulation that owns it: importing it back from there
+ *   would make a cycle of the two modules.
  */
-export function updateFlightCamera(dt, t, vx, vy, look) {
+export function updateFlightCamera(dt, t, vx, vy, look, speedFrac) {
   // Ease the blend toward its target.
   if (blend !== blendTarget) {
     const step = dt / CAMERA.switchBlend;
@@ -245,7 +258,17 @@ export function updateFlightCamera(dt, t, vx, vy, look) {
   camera.position.lerpVectors(rigChase.position, rigCockpit.position, blend);
   camera.quaternion.slerpQuaternions(rigChase.quaternion, rigCockpit.quaternion, blend);
 
-  applyFov(ch.fov + (ck.fov - ch.fov) * blend);
+  // The lens opens as she gathers way. Not for a player who asked for less
+  // movement: the picture breathing in and out with the throttle is exactly
+  // the sort of thing that setting exists to stop.
+  const sf = CAMERA.speedFov;
+  const want = reduceMotion ? 0 : Math.max(0, Math.min(1, speedFrac || 0));
+  rush += (want - rush) * Math.min(1, dt * sf.smoothing);
+
+  applyFov(
+    ch.fov + (ck.fov - ch.fov) * blend,
+    rush * (sf.chase + (sf.cockpit - sf.chase) * blend)
+  );
 
   applyVisibility();
 }
@@ -258,6 +281,8 @@ export function updateIdleCamera(t) {
   const id = CAMERA.idle;
   camera.position.set(Math.sin(t * id.driftRate) * id.driftAmp, id.height, id.distance);
   camera.lookAt(0, 0, -4);
+  // Moored, so there is no speed for the lens to be open for.
+  rush = 0;
   applyFov(id.fov);
   // Always show the whole ship while moored, whichever view is selected.
   setExteriorVisible(true);

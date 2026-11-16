@@ -89,6 +89,45 @@ button{font-family:inherit;touch-action:manipulation}
 #legline{margin-top:6px;height:5px;background:#0b0d0e;border:1px solid #000}
 #legfill{height:100%;width:0%;background:var(--glass);box-shadow:0 0 8px rgba(127,209,166,.6)}
 
+/*
+ * The compass. A strip of the card under the wave bar, sliding under a fixed
+ * line as she turns. The card is sized in percentages of the strip so the same
+ * arc of it shows whatever the width, and ui/hud.js only ever writes one
+ * transform to move it.
+ */
+#compass{
+  position:absolute;top:78px;left:50%;transform:translateX(-50%);
+  width:min(400px,66vw);height:38px;padding:0;overflow:hidden;
+  transition:opacity .28s ease;
+}
+/* The cabin has its own, on the glass. Same reasoning as the dials below. */
+#compass.stowed{opacity:0}
+#compasstape{
+  position:absolute;top:0;bottom:0;left:50%;
+  /* tick every ten degrees, drawn at the left edge of each repeat */
+  background-image:linear-gradient(90deg,rgba(232,194,122,.5) 0 1px,transparent 1px);
+  background-repeat:repeat-x;background-position:0 100%;
+  will-change:transform;
+}
+#compasstape span{
+  position:absolute;top:11px;transform:translateX(-50%);
+  font-size:13px;letter-spacing:.06em;color:rgba(232,194,122,.7);white-space:nowrap;
+}
+#compasstape span.card{color:#fff;font-family:var(--display);font-size:17px;top:8px}
+/* A notch at the top, not a bar: a bar runs straight through the letter. */
+#compasslub{
+  position:absolute;left:50%;top:0;height:8px;width:3px;margin-left:-1.5px;
+  background:var(--hot);box-shadow:0 0 6px rgba(196,52,43,.9);
+}
+/* Where the dock lies. Pinned to the end of the strip when it is off the card. */
+#compassdock{
+  position:absolute;bottom:1px;left:50%;width:0;height:0;margin-left:-6px;
+  border-left:6px solid transparent;border-right:6px solid transparent;
+  border-bottom:8px solid var(--glass);filter:drop-shadow(0 0 4px rgba(127,209,166,.9));
+}
+#compassdock.port{border-bottom:6px solid transparent;border-top:6px solid transparent;border-left:none;border-right:9px solid var(--glass);margin-left:2px;bottom:7px}
+#compassdock.stbd{border-bottom:6px solid transparent;border-top:6px solid transparent;border-right:none;border-left:9px solid var(--glass);margin-left:-11px;bottom:7px}
+
 /* Every fixed corner clears the cutout on a notched phone in landscape. */
 .gauges{
   position:absolute;bottom:calc(12px + env(safe-area-inset-bottom,0px));
@@ -120,6 +159,8 @@ button{font-family:inherit;touch-action:manipulation}
 .dial .pin{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--brass)}
 .dial .num{position:absolute;left:0;right:0;bottom:8px;font-size:11px;color:var(--sulphur)}
 
+/* Straight up is level on this one, so it rests there and not at empty. */
+#altneedle{transform:rotate(0deg)}
 .gauge.warn .cap{color:#f0a03f}
 .gauge.critical .cap{color:#ff5a3c}
 .gauge.critical .dial{animation:pulse .5s steps(2) infinite}

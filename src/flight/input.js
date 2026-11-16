@@ -267,7 +267,9 @@ export function readThrottle() {
   // The arrows are the engine room. W and S are the helm now, so the throttle
   // moved to its own hand: up for ahead, down to take the way off her.
   const ahead = (keys['arrowup'] || keys['shift']) ? 1 : 0;
-  const brake = (keys['arrowdown'] || keys['control']) ? 1 : 0;
+  // Control used to brake as well. With W on the helm that made slowing down
+  // while lifting the nose Ctrl+W, which closes the tab, so it had to go.
+  const brake = keys['arrowdown'] ? 1 : 0;
   return ahead - brake;
 }
 

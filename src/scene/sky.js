@@ -1,52 +1,59 @@
 /**
- * The gas giant and its clouds.
+ * The gas giant's sky: the dome, the sun, the cloud decks, the clouds standing
+ * on them, and the motes in the air around her.
  *
- * The dome is a single inward facing sphere with a procedurally banded
- * texture, so there are no image assets and no network dependency.
- * Clouds are sprites that stream past and recycle.
+ * This file is the front door and the frame loop. Each part of the sky lives
+ * in its own module under sky/, and what is here is the order they are built
+ * in, the order they are drawn in, and the few things they all share.
  *
- * Speed is mostly a lie told by things close to the camera. The clouds are
- * hundreds of units out and barely move across the eye, so the sense of a heavy
- * ship shoving through weather comes from the streaks: thin bright scratches of
- * vapour whipping past the canopy, drawn as one LineSegments and therefore one
- * draw call for the lot.
+ *   sky/noise.js       the seeded dice, and the one baked table of noise
+ *   sky/field.js       where the decks are, where the cloud is, and the wind
+ *   sky/atmosphere.js  the dome, and the fog that matches it
+ *   sky/decks.js       the floor and ceiling of cloud
+ *   sky/formations.js  banks, towers, wisps, and the storm heads far off
+ *   sky/motes.js       the specks close to the eye that make speed visible
+ *
+ * No image assets and no network: every texture is painted or baked here.
  */
 
 import * as THREE from 'three';
-import { SKY } from '../data.js';
-import { scene, camera, framebufferPixels } from './setup.js';
-import { shipPos, shipQuat } from '../flight/pose.js';
+import { SKY, LEG } from '../data.js';
+import { scene, camera, skyTier } from './setup.js';
+import { shipPos, shipFwd } from '../flight/pose.js';
+import { currentLeg } from '../flight/leg.js';
+import { bakeNoise, noiseTexture } from './sky/noise.js';
+import {
+  shared, drift, advanceWind, deckBelow, deckHeight, deckCover, deckDensity, keepClear
+} from './sky/field.js';
+import { installFog, fogAnchorsPresent, makeDome } from './sky/atmosphere.js';
+import { buildDecks, updateDecks, decksShowing } from './sky/decks.js';
+import {
+  buildFormations, updateFormations, formationVeil, formationDebug
+} from './sky/formations.js';
+import { buildMotes, updateMotes, moteOffset, moteCount } from './sky/motes.js';
 
 /**
- * THREE RIGS, because the sky is three different things.
+ * WHAT MOVES WITH WHAT.
  *
- * `backdrop` is the far distance: the banded dome and the sun. It follows her
- * POSITION so she can never fly out of her own weather, but it does NOT take
- * her heading. That is the whole point of it. A sky that turns with the ship
- * looks identical whichever way you point, tells you nothing, and leaves a
- * pilot with no idea which way is up. Held still, the bands stay level with
- * the world, the sun stays in one quarter of it, and every turn she makes is
- * visible in the window.
+ * `backdrop` is the far distance: the banded dome and the sun. It follows the
+ * eye's POSITION, so she can never fly out of her own sky, but it never takes
+ * her heading. A sky that turns with the ship looks the same whichever way
+ * she points and tells her nothing.
  *
- * `weather` is the cloud deck, and it does not move AT ALL. Its children hold
- * true world coordinates, the same ones the ore and the hostiles are in, so a
- * cloud is a place you fly past rather than a thing that keeps pace with you.
- * That distinction is the entire difference between a sky you can navigate by
- * and wallpaper. Anchoring the deck to the ship as well would have put every
- * cloud at a fixed offset from the canopy, and no amount of flying would ever
- * have got you past one.
+ * Everything else, the decks, the clouds and the motes, is fixed to the WORLD
+ * and she flies through it. Not one of them is parented to the ship or moved
+ * to keep up with her. That is the entire difference between a sky you can
+ * navigate by and wallpaper.
  *
- * `vapour` is the streaks, which are not weather at all. They are the air
- * going past HER, so they take her heading as well as her position and always
- * run down the line she is flying.
  * @type {THREE.Group|null}
  */
 let backdrop = null;
-let weather = null;
-let vapour = null;
+/** The dome. Still called the giant, which is what it is a picture of. */
 let giant = null;
-/** @type {THREE.Sprite[]} */
-const clouds = [];
+/** The wash that closes in when she is inside cloud. */
+let veilShell = null;
+/** Whether three's fog was given a direction. */
+let fogDirected = false;
 
 /**
  * WHERE THE EYE IS, refreshed once a frame.
@@ -58,9 +65,6 @@ const clouds = [];
  * the dome went with it, the camera was left outside a six hundred unit sphere
  * drawn on its back faces, and the arrival screen came up against pure black.
  *
- * A sky dome is conceptually at infinity, so the eye is the only sensible
- * thing to centre it on, and the deck is dressed around the eye for the same
- * reason: what is worth drawing is what someone can see.
  * @type {THREE.Vector3}
  */
 const EYE = new THREE.Vector3();
@@ -71,18 +75,16 @@ function syncEye() {
   else EYE.copy(shipPos);
 }
 
-/**
- * Where she was last frame, or null before the first one.
- *
- * Only used to tell flying from being PUT somewhere. See the jump check in
- * `updateSky`.
- * @type {THREE.Vector3|null}
- */
-let lastPos = null;
+/** How fast the eye is going through the air, for the motes. */
+const airVelocity = new THREE.Vector3();
 
-/** One geometry holding every streak, two vertices each. */
-let streaks = null;
-let streakPos = null;
+/** How deep in cloud she is, 0 to 1, eased so it closes in and lifts. */
+let veil = 0;
+
+/** The fog's own colour, and the one it leans toward inside cloud. */
+const fogBase = new THREE.Color(SKY.fogColour);
+const fogCloud = new THREE.Color(SKY.veil.colour);
+const scratch = new THREE.Color();
 
 /** Watched, not sampled once, so changing the setting takes effect at once. */
 let reduceMotion = false;
@@ -94,7 +96,7 @@ if (typeof window !== 'undefined' && window.matchMedia) {
 }
 
 /**
- * The banded sky dome.
+ * The map the sky dome wears.
  *
  * Painted as a real two dimensional map rather than a vertical gradient. That
  * distinction is the whole difference between weather and wallpaper: a
@@ -109,9 +111,9 @@ if (typeof window !== 'undefined' && window.matchMedia) {
  * `sin(latitude)^2` so it falls to nothing at both poles, where any detail at
  * all would converge into a pinwheel overhead.
  *
- * @returns {THREE.Mesh}
+ * @returns {THREE.CanvasTexture} the map, for the dome in sky/atmosphere.js
  */
-function makeGiant() {
+function paintBands() {
   const W = 1024, H = 512;
 
   /*
@@ -264,12 +266,7 @@ function makeGiant() {
    * over the canopy, and a pilot pitching up flies into the dark.
    */
 
-  return new THREE.Mesh(
-    // Enough segments to carry the map now that there is something on it to
-    // carry; at 24 by 20 the warped belts came out visibly faceted.
-    new THREE.SphereGeometry(SKY.domeRadius, 64, 40),
-    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false })
-  );
+  return tex;
 }
 
 function sunTexture() {
@@ -288,152 +285,56 @@ function sunTexture() {
   return tex;
 }
 
-/** A prevailing wind, so the deck moves even when she does not. */
-const WIND = new THREE.Vector3(0.82, 0.05, 0.57).normalize();
-
 /**
- * How far the shell of the planet has dropped away beneath a point, measured
- * from the world origin, which is where the atmosphere is at its shallowest.
+ * The moving parts of the sky, for the checks.
  *
- * The exact figure is `R - sqrt(R*R - d*d)`; this is the standard small angle
- * form of it, which is accurate to a fraction of a unit over any distance the
- * ship can see and costs a multiply instead of a square root on every cloud
- * every frame.
+ * The headless check used to find these by SHAPE: any group holding more than
+ * eight sprites was the cloud deck, any sphere wider than two hundred units
+ * was the dome. That worked until the sky was built some other way. Handing
+ * the parts over by name means the checks are about what the sky DOES and
+ * survive a change in what it is made of.
  *
- * @param {number} x
- * @param {number} z
- * @returns {number} units of drop, always positive
+ * Not for the game. Nothing in the game should need to reach in here.
  */
-function shellDrop(x, z) {
-  return (x * x + z * z) / (2 * SKY.planetRadius);
-}
-
-/** The eye's height above the local shell rather than above the world origin. */
-function eyeAltitude() {
-  return EYE.y + shellDrop(EYE.x, EYE.z);
+export function skyDebug() {
+  return {
+    backdrop, giant, veil, veilShell, fogDirected,
+    fogAnchorsPresent: fogAnchorsPresent(),
+    drift, decks: decksShowing(), deckHeight, deckBelow, deckCover, deckDensity, keepClear,
+    formations: formationDebug(),
+    moteOffset, moteCount
+  };
 }
 
 /**
- * Place a cloud on one of the decks around her.
+ * The fog colour as it reaches the screen.
  *
- * Positions are true WORLD coordinates. The scatter is FLAT, over the ground
- * track, and the height comes from whichever deck the cloud is assigned to,
- * because weather here is layered rather than sprinkled through a ball. Every
- * deck then bends down with the shell of the planet, so its far side sits
- * below her eye line and gives her a horizon to fly against.
- *
- * `anywhere` fills the whole patch, which is what the first frame wants;
- * otherwise the cloud goes out near the rim so a recycled one arrives from a
- * distance rather than appearing beside the canopy.
- *
- * @param {THREE.Sprite} cl
- * @param {boolean} anywhere
+ * three lays its fog on after tone mapping, in the screen's own colours. The
+ * sky's shaders haze their clouds into the same colour at the same stage, so
+ * they need it in that form too.
  */
-function seedCloud(cl, anywhere) {
-  const sc = SKY.cloudScaleMin + Math.random() * (SKY.cloudScaleMax - SKY.cloudScaleMin);
-  cl.scale.set(sc, sc * 0.65, 1);
-
-  // Turned and shaded a little, so three baked shapes do not read as three.
-  const m = cl.material;
-  m.rotation = Math.random() * Math.PI * 2;
-  const tint = SKY.cloudTintMin + Math.random() * (SKY.cloudTintMax - SKY.cloudTintMin);
-  m.color.setRGB(tint, tint * 0.96, tint * 0.9);
-  cl.userData.baseOpacity = SKY.cloudOpacityMin
-    + Math.random() * (SKY.cloudOpacityMax - SKY.cloudOpacityMin);
-
-  // sqrt, not the raw random, or an even scatter over a disc piles up in the
-  // middle and the deck is dense overhead and bare at the rim.
-  const r = anywhere
-    ? Math.sqrt(Math.random()) * SKY.cloudCull
-    : SKY.cloudCull * (0.86 + Math.random() * 0.12);
-  const a = Math.random() * Math.PI * 2;
-  const x = EYE.x + Math.cos(a) * r;
-  const z = EYE.z + Math.sin(a) * r;
-
-  // Which deck. They are stacked for ever, so there is always one above her
-  // and one below wherever she has got to.
-  const here = Math.round(eyeAltitude() / SKY.cloudLayerGap);
-  const span = SKY.cloudLayerSpan;
-  const deck = here + Math.round((Math.random() * 2 - 1) * span);
-  const alt = deck * SKY.cloudLayerGap
-            + (Math.random() * 2 - 1) * SKY.cloudLayerJitter;
-
-  cl.position.set(x, alt - shellDrop(x, z), z);
+function hazeOut(colour) {
+  return shared.uHazeOut.value.copy(colour).convertLinearToSRGB();
 }
 
-/**
- * One puff of cloud.
- *
- * Built from several offset lobes rather than a single radial gradient. One
- * gradient gives a perfect circle, and ninety-six perfect circles of identical
- * shape read as a screen of bokeh rather than as a deck of weather. Three
- * variants are baked and dealt out, and each sprite is turned and shaded a
- * little on top of that, so no two are quite the same.
- *
- * @param {number} variant 0, 1 or 2
- * @returns {THREE.CanvasTexture}
- */
-function cloudTexture(variant) {
-  const N = 128;
-  const c = document.createElement('canvas');
-  c.width = c.height = N;
-  const g = c.getContext('2d');
-
-  // Fixed per variant rather than random, so the three are known quantities
-  // and every build comes out the same.
-  const LOBES = [
-    [[64, 62, 44], [42, 70, 30], [86, 68, 27], [58, 48, 22]],
-    [[64, 64, 40], [38, 58, 26], [90, 74, 32], [70, 84, 24], [50, 80, 20]],
-    [[62, 66, 47], [88, 58, 24], [40, 62, 22]]
-  ][variant % 3];
-
-  for (let i = 0; i < LOBES.length; i++) {
-    const x = LOBES[i][0], y = LOBES[i][1], r = LOBES[i][2];
-    const rg = g.createRadialGradient(x, y, r * 0.08, x, y, r);
-    rg.addColorStop(0, 'rgba(255,231,190,0.40)');
-    rg.addColorStop(0.42, 'rgba(228,172,108,0.19)');
-    rg.addColorStop(1, 'rgba(178,108,50,0)');
-    g.fillStyle = rg;
-    g.fillRect(0, 0, N, N);
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * Seed one streak, both of its vertices.
- * @param {number} i streak index
- * @param {boolean} spread true to scatter it anywhere in the tunnel, which is
- *   what the first frame wants, false to send it right to the far end
- */
-function seedStreak(i, spread) {
-  const z = spread
-    ? SKY.streakRecycleZ - Math.random() * (SKY.streakDepth + SKY.streakRecycleZ)
-    : -SKY.streakDepth - Math.random() * 30;
-  const x = (Math.random() - 0.5) * SKY.streakSpreadX;
-  const y = (Math.random() - 0.5) * SKY.streakSpreadY;
-  const len = SKY.streakLength * (0.5 + Math.random());
-  streakPos[i * 6] = x;
-  streakPos[i * 6 + 1] = y;
-  streakPos[i * 6 + 2] = z;
-  streakPos[i * 6 + 3] = x;
-  streakPos[i * 6 + 4] = y;
-  streakPos[i * 6 + 5] = z - len;
-}
-
-/** Build the sky. Call once. */
+/** Build the sky. Call once, before anything is drawn. */
 export function buildSky() {
-  backdrop = new THREE.Group();
-  weather = new THREE.Group();
-  vapour = new THREE.Group();
-  scene.add(backdrop);
-  scene.add(weather);
-  scene.add(vapour);
+  // Before the first frame, because a shader is built from three's table of
+  // parts once and then kept.
+  fogDirected = installFog();
+
+  const tier = skyTier === 'lite' ? 'lite' : 'full';
+
+  shared.uNoise.value = noiseTexture(bakeNoise(SKY.seed));
+  shared.uSunDir.value.set(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z).normalize();
+  hazeOut(fogBase);
 
   syncEye();
-  giant = makeGiant();
+
+  backdrop = new THREE.Group();
+  scene.add(backdrop);
+
+  giant = makeDome(paintBands());
   backdrop.add(giant);
 
   const sun = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -441,202 +342,130 @@ export function buildSky() {
     color: SKY.sunColour,
     transparent: true,
     depthWrite: false,
+    depthTest: false,
     blending: THREE.AdditiveBlending,
     fog: false
   }));
   sun.scale.set(SKY.sunSize, SKY.sunSize, 1);
   sun.position.set(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z);
-  sun.renderOrder = -2;
+  // After the dome and before every cloud, so cloud passes in front of it.
+  sun.renderOrder = -9;
   backdrop.add(sun);
 
-  const texes = [cloudTexture(0), cloudTexture(1), cloudTexture(2)];
-  // Every cloud is a large alpha blended quad, so on a small framebuffer they
-  // are almost pure fill rate. Thin them where the GPU is likely small.
-  const count = framebufferPixels() <= SKY.smallScreenPixels ? SKY.cloudCountSmall : SKY.cloudCount;
-  for (let i = 0; i < count; i++) {
-    /*
-     * A material each, so a cloud can be faded on its own as it recedes.
-     * Sprites do not batch in any case, so this costs the memory of the
-     * material and nothing in draw calls, and it buys the aerial perspective
-     * that made the deck sit flat before: distance is the strongest depth cue
-     * an atmosphere has, and a deck drawn at full strength right out to the
-     * cull radius throws it away.
-     */
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: texes[i % texes.length],
+  /*
+   * Drawn back to front by hand: the storm heads on the horizon, then the two
+   * decks, then the cloud standing on them, then the motes at the lens. None
+   * of them writes depth, so the order they are painted in is the order they
+   * are seen in, and each is far enough from the next for that to be true.
+   * They go on the SCENE, never on `world`, which is emptied between legs.
+   */
+  const layers = buildFormations(tier);
+  scene.add(layers[0]);
+  const sheets = buildDecks(tier);
+  for (let i = 0; i < sheets.length; i++) scene.add(sheets[i]);
+  scene.add(layers[1]);
+  scene.add(buildMotes(tier));
+
+  /*
+   * THE VEIL. Inside cloud the world should close in, but how far she can see
+   * a rock is a gameplay number and the fog that sets it is not to be touched.
+   * So the whiteness is a shell around the eye, set out at the same range the
+   * clouds themselves thin to: everything nearer than that, which is
+   * everything she has to react to, is in front of it and untouched, and only
+   * what is beyond is washed out.
+   */
+  veilShell = new THREE.Mesh(
+    new THREE.SphereGeometry(SKY.puff.clearRange, 20, 12),
+    new THREE.MeshBasicMaterial({
+      color: SKY.veil.colour,
       transparent: true,
+      opacity: 0,
+      side: THREE.BackSide,
       depthWrite: false,
       fog: false
-    }));
-    weather.add(s);
-    clouds.push(s);
-    seedCloud(s, true);
-  }
+    })
+  );
+  veilShell.renderOrder = -2;
+  veilShell.visible = false;
+  veilShell.frustumCulled = false;
+  scene.add(veilShell);
 
-  // Built whatever the motion preference is, and simply never faded up while
-  // that preference is set, so a player who changes their mind mid game gets
-  // the change without a reload.
-  streakPos = new Float32Array(SKY.streakCount * 6);
-  for (let i = 0; i < SKY.streakCount; i++) seedStreak(i, true);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
-  streaks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
-    color: SKY.streakColour,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    fog: false
-  }));
-  streaks.frustumCulled = false;
-  vapour.add(streaks);
+  updateSky(0, false, 0);
 }
 
 /**
- * Stream the sky. Runs in every mode, so the world is alive behind the menus.
+ * How deep in cloud the eye is right now.
+ *
+ * Two ways to be in cloud. Passing through a deck, which is a layer
+ * `deck.thickness` deep wherever the deck is not a hole, and that is asked of
+ * the same noise the deck is drawn from. Or inside one of the heaps standing
+ * on it.
+ */
+function cloudDepth() {
+  const k = deckBelow(EYE.y);
+  const fx = EYE.x - drift.x, fz = EYE.z - drift.y;
+  let depth = 0;
+  for (let i = 0; i < 2; i++) {
+    const off = Math.abs(EYE.y - deckHeight(k + i));
+    if (off < SKY.deck.thickness) {
+      depth = Math.max(depth, (1 - off / SKY.deck.thickness) * deckCover(fx, fz, k + i));
+    }
+  }
+  // And never at the buoy or the dock, where the cloud itself is kept off.
+  return Math.max(depth, formationVeil(EYE)) * keepClear(EYE.x, EYE.y, EYE.z, 0);
+}
+
+/**
+ * Step the sky. Runs in every mode, so the world is alive behind the menus,
+ * and runs LAST in the frame, after the camera has been placed.
  *
  * @param {number} dt
  * @param {boolean} flying
- * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1.
- *   The streaks and the cloud stream are both driven off this, so a ship at a
- *   standstill has still air outside the glass and opening the throttle is
- *   what puts vapour on it.
+ * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1
  */
 export function updateSky(dt, flying, speedFrac) {
   syncEye();
+  shared.uTime.value += dt;
+  advanceWind(dt);
 
-  // The far distance keeps the VIEWER company but never turns with her. The
-  // cloud deck is left exactly where it is: `weather` is never touched.
+  // The far distance keeps the VIEWER company but never turns with her.
   if (backdrop) backdrop.position.copy(EYE);
+  if (giant && SKY.spinRate) {
+    giant.material.uniforms.uSpin.value += dt * SKY.spinRate / (Math.PI * 2);
+  }
 
-  /*
-   * A JUMP, not a flight.
-   *
-   * Casting off puts her back at the buoy from wherever the last leg finished,
-   * thousands of units away. The deck cannot be flown to from there, and the
-   * recycling below would deal with it one cloud at a time by pushing every
-   * single one out to the rim, which is the worst of both: the second leg of
-   * a game opened on a bare shell of weather sitting on the horizon with
-   * nothing near enough to see.
-   *
-   * Anything longer than the dressed patch cannot have been flown in one
-   * frame, so it is a teleport and the weather is simply laid out afresh
-   * around wherever she has appeared. Kept here rather than hung off castoff
-   * so there is no call site to forget the next time something moves her.
-   */
-  if (lastPos === null) {
-    lastPos = EYE.clone();
+  // Clear air over the buoy always, and over the dock while there is a leg
+  // to end at it. See `keepClear` in sky/field.js.
+  shared.uKeepA.value.set(0, 0, 0, SKY.keepClear.buoy);
+  const leg = currentLeg();
+  if (leg && leg.dest) {
+    shared.uKeepB.value.set(leg.dest.x, leg.dest.y, leg.dest.z, SKY.keepClear.dock);
   } else {
-    if (lastPos.distanceToSquared(EYE) > SKY.cloudCull * SKY.cloudCull) {
-      for (let i = 0; i < clouds.length; i++) seedCloud(clouds[i], true);
-    }
-    lastPos.copy(EYE);
+    shared.uKeepB.value.w = 0;
   }
-  // Her own slipstream does both.
-  if (vapour) {
-    vapour.position.copy(shipPos);
-    vapour.quaternion.copy(shipQuat);
-  }
-  if (giant) giant.rotation.y += dt * SKY.spinRate;
 
+  updateDecks(EYE);
+  updateFormations(EYE, reduceMotion);
+
+  // Eased, so cloud closes in over a moment and lifts over a moment.
+  const want = Math.max(0, Math.min(1, cloudDepth()));
+  veil += (want - veil) * Math.min(1, dt * SKY.veil.rate);
+  if (dt === 0) veil = want;
+  shared.uVeil.value = veil;
+
+  if (veilShell) {
+    veilShell.position.copy(EYE);
+    veilShell.material.opacity = veil * SKY.veil.opacity;
+    veilShell.visible = veilShell.material.opacity > 0.004;
+  }
+  // The murk goes paler inside cloud. Its COLOUR, never its density.
+  scratch.copy(fogBase).lerp(fogCloud, veil * SKY.veil.fogTint);
+  if (scene && scene.fog) scene.fog.color.copy(scratch);
+  hazeOut(scratch);
+
+  // Her way through the air, from the pose and not from how far the eye
+  // moved: on arrival the eye jumps a whole leg in one frame.
   const frac = flying ? Math.max(0, Math.min(1, speedFrac || 0)) : 0;
-
-  /*
-   * CLOUDS ARE PLACES. She flies past them; they do not stream past her.
-   *
-   * They used to be pulled backward at a speed worked out from the throttle,
-   * which was the only way to fake motion when the ship could not move. Now
-   * that she can, faking it is worse than useless: the deck would slide the
-   * same way no matter which heading she took, so the one thing in the sky big
-   * enough to tell you that you had turned told you nothing.
-   *
-   * So each one holds a real world coordinate on a real deck and drifts on the
-   * wind, and she leaves them behind by flying. Turning now visibly sweeps the
-   * decks across the glass, running full ahead overtakes them, and climbing
-   * takes her up through one: three orientation cues where the sky had none.
-   * They are recycled on how far off her ground track they have fallen and on
-   * how many decks away they are, so the weather is endless in every direction
-   * without ever holding more than a screenful.
-   */
-  for (let i = 0; i < clouds.length; i++) {
-    const cl = clouds[i];
-    // A slow prevailing wind, so the weather is alive even at a dead stop.
-    cl.position.addScaledVector(WIND, SKY.windSpeed * dt);
-    /*
-     * Recycled on the GROUND TRACK, not on straight line range, and separately
-     * on how many decks away it is. A deck two layers up is a long way off in
-     * a straight line and still wants drawing, because it is the thing telling
-     * her she has room above her; culling on range alone would throw away the
-     * decks and keep only a doughnut of cloud at her own altitude.
-     */
-    const dx = cl.position.x - EYE.x;
-    const dz = cl.position.z - EYE.z;
-    const off = Math.abs(cl.position.y + shellDrop(cl.position.x, cl.position.z)
-                         - eyeAltitude());
-    if (dx * dx + dz * dz > SKY.cloudCull * SKY.cloudCull ||
-        off > (SKY.cloudLayerSpan + 1) * SKY.cloudLayerGap) {
-      seedCloud(cl, false);
-      continue;
-    }
-
-    /*
-     * AERIAL PERSPECTIVE, which was missing more than any amount of detail.
-     * Air is not clear: the further through it you look the more of it is in
-     * the way, so a distant cloud is paler and weaker than a near one. Without
-     * it every puff arrived at full strength and the deck had no depth at all,
-     * however many of them there were.
-     *
-     * Faded at the near end too. A sprite the ship is inside covers the whole
-     * canopy with one flat wash, which looks like a broken renderer rather
-     * than like flying through cloud.
-     */
-    const d = Math.sqrt(dx * dx + dz * dz);
-    const far = 1 - Math.max(0, Math.min(1,
-      (d - SKY.cloudFadeFrom) / Math.max(1, SKY.cloudCull - SKY.cloudFadeFrom)));
-    const nearIn = Math.max(0, Math.min(1, d / Math.max(1, SKY.cloudFadeNear)));
-    cl.material.opacity = cl.userData.baseOpacity * far * nearIn;
-  }
-
-  if (!streaks) return;
-
-  // Streaks are speed made visible. Below the floor there are none at all,
-  // and they come in over the band above it rather than switching on.
-  const ramp = SKY.streakFullSpeed > SKY.streakFromSpeed
-    ? (frac - SKY.streakFromSpeed) / (SKY.streakFullSpeed - SKY.streakFromSpeed)
-    : (frac >= SKY.streakFromSpeed ? 1 : 0);
-  const strength = Math.max(0, Math.min(1, ramp));
-
-  const want = reduceMotion ? 0 : SKY.streakOpacity * strength;
-  const m = streaks.material;
-
-  if (!flying) {
-    // The leg is over. Fading here would leave a second of vapour hanging
-    // motionless in the air behind the ledger, which is the same lie about
-    // speed as showing it at a standstill, so it goes at once. The fade below
-    // is for easing off the throttle, which is a thing that happens in flight.
-    m.opacity = 0;
-    streaks.visible = false;
-    return;
-  }
-
-  m.opacity += (want - m.opacity) * Math.min(1, dt * SKY.streakFade);
-  streaks.visible = m.opacity > 0.01;
-  if (!streaks.visible) return;
-
-  // PROPORTIONAL to the ship's speed, not equal to it. These are close to the
-  // eye and the ship is not, so they have to run several times faster to read
-  // as the same motion. Setting this to the ship's own speed would leave the
-  // canopy looking becalmed at full ahead.
-  const step = SKY.streakSpeed * frac * dt;
-  // Negated on purpose. `frac` is already NaN proofed above, so this cannot
-  // fire today, but a NaN reaching the loop would be written into every
-  // vertex and no streak would ever recycle again, which is a silent kill for
-  // the rest of the session. Cheap insurance against a future caller.
-  if (!(step > 0)) return;
-  for (let i = 0; i < SKY.streakCount; i++) {
-    streakPos[i * 6 + 2] += step;
-    streakPos[i * 6 + 5] += step;
-    if (streakPos[i * 6 + 5] > SKY.streakRecycleZ) seedStreak(i, false);
-  }
-  streaks.geometry.attributes.position.needsUpdate = true;
+  airVelocity.copy(shipFwd).multiplyScalar(frac * LEG.forwardSpeed);
+  updateMotes(EYE, airVelocity, veil, reduceMotion);
 }

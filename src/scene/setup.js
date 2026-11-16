@@ -20,11 +20,36 @@ export let camera = null;
 export let world = null;
 
 /**
+ * How much sky this machine gets: 'full' or 'lite'. See SKY.tiers.
+ *
+ * Decided by how it is driven, not by how big the framebuffer is. A phone in
+ * landscape and a small laptop window push the same number of pixels, and
+ * only one of them has the graphics card to lay thousands of soft cloud puffs
+ * over each other. A finger for a pointer is the best cheap sign of which.
+ *
+ * `?sky=lite` or `?sky=full` in the address overrides it, for looking at one
+ * tier on the other kind of machine.
+ */
+export let skyTier = 'full';
+
+function chooseSkyTier() {
+  if (typeof window === 'undefined') return 'full';
+  try {
+    const asked = new URLSearchParams(window.location.search).get('sky');
+    if (asked === 'lite' || asked === 'full') return asked;
+  } catch (e) { /* no address to read, so fall through to the pointer */ }
+  const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  return coarse ? 'lite' : 'full';
+}
+
+/**
  * Create the renderer and scene. Idempotent.
  * @param {HTMLElement} mount
  */
 export function initScene(mount) {
   if (renderer) return { renderer, scene, camera, world };
+
+  skyTier = chooseSkyTier();
 
   renderer = new THREE.WebGLRenderer({
     antialias: true,

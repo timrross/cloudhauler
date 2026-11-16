@@ -23,7 +23,8 @@
  */
 
 import * as THREE from 'three';
-import { COCKPIT, CAMERA, LEG, ORE, ORE_KEYS, RECIPES } from '../data.js';
+import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES } from '../data.js';
+import { nav } from '../flight/nav.js';
 import { ship } from './ship.js';
 import { S, oreTotal } from '../state.js';
 import { on, emit } from '../bus.js';
@@ -52,6 +53,7 @@ const inst = {
   hullNeedle: null,
   holdNeedle: null,
   speedNeedle: null,
+  climbNeedle: null,
   hullLamp: null,
   holdLamp: null,
   oreLamps: [],
@@ -61,6 +63,9 @@ const inst = {
 
 /** The projected head up display. */
 const hud = { canvas: null, ctx: null, tex: null, mesh: null, lastText: '' };
+
+/** The compass card, its dock pip and the height readout under it. */
+const compass = { tex: null, pip: null, readCtx: null, readTex: null, lastRead: null };
 
 /** The three stations, pilot first. @type {Array<Object>} */
 const stations = [];
@@ -199,6 +204,7 @@ export function buildCockpit() {
   buildCapsule(brass, dark);
   buildConsole(brass, panel, dark);
   buildHud();
+  buildCompass();
   buildStations(brass, dark);
   buildDamage(brass);
 
@@ -414,7 +420,15 @@ function buildConsole(brass, panel, dark) {
     }
   );
 
-  inst.hullLamp = addLamp(spread * 1.72, 0.02, 0xc4342b, 0.017);
+  // And the climb gauge is the speedo's opposite number, outboard of the hull.
+  const CD = COCKPIT.climbDial;
+  inst.climbNeedle = addDial(
+    spread * CD.angleScale, 'CLIMB', CD.colour, 'climb',
+    { radiusScale: CD.radiusScale, lift: CD.lift }
+  );
+
+  // Inboard of its old seat too, now the climb gauge stands where it sat.
+  inst.hullLamp = addLamp(spread * CD.lampAngleScale, CD.lampLift, 0xc4342b, 0.017);
   // Inboard of its old seat, because the speedo now stands where it sat.
   inst.holdLamp = addLamp(spread * SD.lampAngleScale, SD.lampLift, 0xe8c27a, 0.017);
 
@@ -805,6 +819,166 @@ function updateHud(leg) {
   if (text === hud.lastText) return;
   hud.lastText = text;
   drawHud(station, remaining, progress);
+}
+
+/* ============================================================
+   THE COMPASS ON THE GLASS
+   ============================================================ */
+
+const GLASS_GREEN = '#8ff0bd';
+const GLASS_DIM = 'rgba(143,240,189,0.4)';
+
+/** Light on glass: additive, never occluded, never fogged. */
+function glassMaterial(opts) {
+  return new THREE.MeshBasicMaterial(Object.assign({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: false,
+    fog: false
+  }, opts));
+}
+
+/**
+ * The compass strip, the dock pip and the height readout.
+ *
+ * The card is a full turn painted once into a texture that repeats, and the
+ * strip shows a third of it. Turning the ship slides the texture, which is a
+ * number in a uniform, so the instrument that changes every single frame of a
+ * turn costs nothing to keep true.
+ */
+function buildCompass() {
+  const K = COCKPIT.compass;
+
+  const card = canvasTexture(K.card.w, K.card.h);
+  card.tex.wrapS = THREE.RepeatWrapping;
+  card.tex.repeat.x = NAV.compassSpan / 360;
+  const paint = () => drawCompassCard(card.ctx, K.card.w, K.card.h);
+  paint();
+  repaints.push(() => { paint(); card.tex.needsUpdate = true; });
+  compass.tex = card.tex;
+
+  const tape = new THREE.Mesh(
+    new THREE.PlaneGeometry(K.width, K.height),
+    glassMaterial({ map: card.tex })
+  );
+  tape.position.set(0, K.y, COCKPIT.hud.z);
+  tape.rotation.x = COCKPIT.hud.tilt;
+  tape.renderOrder = 10;
+  cockpit.add(tape);
+
+  // The line she reads against. Everything else on the strip moves; this is
+  // the one thing that does not.
+  // A notch on the top edge, not a bar down the whole strip: a bar sits
+  // straight through whatever letter she happens to be heading for.
+  const lubber = new THREE.Mesh(
+    new THREE.PlaneGeometry(K.lubberWidth, K.height * 0.34),
+    glassMaterial({ color: 0xe6fff2 })
+  );
+  lubber.position.set(0, K.height * 0.58, 0.001);
+  lubber.renderOrder = 10;
+  tape.add(lubber);
+
+  // Where the dock lies. A triangle on the lower edge of the card, pointing
+  // up at the bearing, which lies over on its side when the dock is off the
+  // end of the strip and so always says which way to come round.
+  const s = K.pipSize;
+  const tri = new THREE.BufferGeometry();
+  tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+    -s / 2, -s * 0.45, 0, s / 2, -s * 0.45, 0, 0, s * 0.45, 0
+  ]), 3));
+  const pip = new THREE.Mesh(tri, glassMaterial({ color: 0x8ff0bd, side: THREE.DoubleSide }));
+  pip.position.set(0, -K.height / 2 - s * 0.5, 0.001);
+  pip.renderOrder = 10;
+  tape.add(pip);
+  compass.pip = pip;
+
+  const read = canvasTexture(K.read.w, K.read.h);
+  compass.readCtx = read.ctx;
+  compass.readTex = read.tex;
+  const readout = new THREE.Mesh(
+    new THREE.PlaneGeometry(K.readWidth, K.readHeight),
+    glassMaterial({ map: read.tex })
+  );
+  readout.position.set(0, -K.height / 2 - s - K.readHeight / 2 - 0.004, 0);
+  readout.renderOrder = 10;
+  tape.add(readout);
+  repaints.push(() => { compass.lastRead = null; updateCompass(false); });
+
+  updateCompass(false);
+}
+
+/**
+ * Paint the whole card, once round.
+ * @param {CanvasRenderingContext2D} g @param {number} W @param {number} H
+ */
+function drawCompassCard(g, W, H) {
+  g.clearRect(0, 0, W, H);
+  g.textAlign = 'center';
+  g.textBaseline = 'alphabetic';
+
+  const names = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+  for (let d = 0; d < 360; d += 10) {
+    const x = d / 360 * W;
+    const major = d % 30 === 0;
+    g.fillStyle = major ? GLASS_GREEN : GLASS_DIM;
+    const tall = major ? 26 : 14;
+    g.fillRect(x - (major ? 3 : 1.5), H - tall, major ? 6 : 3, tall);
+    if (!major) continue;
+
+    // Big, because the whole strip is a hand's width of glass and a numeral
+    // has to survive being drawn a dozen pixels high.
+    const card = names[d];
+    g.font = card ? '600 56px ' + STENCIL : '600 40px ' + MONO;
+    g.fillStyle = card ? GLASS_GREEN : GLASS_DIM;
+    const label = card || (d < 100 ? '0' : '') + d;
+    g.fillText(label, x, 56);
+    // North sits on the join, half of it at each end of the canvas, so it is
+    // drawn at both and the repeat puts the two halves back together.
+    if (d === 0) {
+      g.fillRect(W - 3, H - tall, 6, tall);
+      g.fillText(label, W, 56);
+    }
+  }
+  g.textAlign = 'left';
+}
+
+/**
+ * Slide the card, move the pip and reprint the height if it has changed.
+ * @param {boolean} flying false at the mooring, where there is no rate of climb
+ */
+function updateCompass(flying) {
+  if (!compass.tex) return;
+  const K = COCKPIT.compass;
+  const span = NAV.compassSpan * DEG;
+
+  // Centre of the strip on her heading.
+  compass.tex.offset.x = nav.heading / (Math.PI * 2) - compass.tex.repeat.x / 2;
+
+  const half = span * 0.47;
+  const off = Math.max(-half, Math.min(half, nav.dockOff));
+  compass.pip.position.x = off / span * K.width;
+  compass.pip.rotation.z = nav.dockOff > half ? -Math.PI / 2
+    : (nav.dockOff < -half ? Math.PI / 2 : 0);
+
+  const climb = flying ? nav.climb : 0;
+  const alt = Math.round(nav.altitude / NAV.altitudeStep) * NAV.altitudeStep;
+  const text = 'HEIGHT ' + alt + ' m'
+    + (climb > NAV.climbDeadband ? ' \u25B2' : (climb < -NAV.climbDeadband ? ' \u25BC' : ''));
+  if (text === compass.lastRead) return;
+  compass.lastRead = text;
+
+  const g = compass.readCtx;
+  if (!g) return;
+  g.clearRect(0, 0, K.read.w, K.read.h);
+  g.font = '600 26px ' + MONO;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = GLASS_GREEN;
+  g.fillText(text, K.read.w / 2, K.read.h / 2 + 1);
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
+  compass.readTex.needsUpdate = true;
 }
 
 /* ============================================================
@@ -1699,6 +1873,11 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   inst.holdNeedle.rotation.z = sweep - holdFrac * sweep * 2;
   inst.speedNeedle.rotation.z = sweep - speed * sweep * 2;
 
+  // Straight up is level. Moored, there is no rate of climb to show, whatever
+  // the last leg left behind.
+  const climb = leg ? Math.max(-1, Math.min(1, nav.climb / NAV.climbFull)) : 0;
+  inst.climbNeedle.rotation.z = -climb * sweep;
+
   // Warning lamps. Steady glow when warning, urgent blink when critical.
   let hullGlow = 0;
   if (hullFrac <= COCKPIT.hullCriticalAt) hullGlow = 0.4 + blink * 2.4;
@@ -1724,6 +1903,7 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   if (inst.yoke) inst.yoke.rotation.y = -vx * 0.014;
 
   updateHud(leg);
+  updateCompass(!!leg);
 
   if (Math.abs(hullFrac - dmg.lastFrac) > 0.004) {
     dmg.lastFrac = hullFrac;

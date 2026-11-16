@@ -44,6 +44,7 @@ import { updateCockpit, stationActive } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
 import { readSteering, readFire, readLook, readThrottle } from './input.js';
 import { shipPos, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip } from './pose.js';
+import { updateNav } from './nav.js';
 
 /**
  * How fast she is swinging: yaw and pitch, radians per second.
@@ -99,6 +100,9 @@ export function stepFlight(dt, t) {
   // points are, which is why turning away from it makes it further off with
   // no code anywhere to say so.
   leg.toGo = shipPos.distanceTo(leg.dest);
+  // Heading, height and the bearing to steer for, worked out once here so the
+  // flat HUD and the brass in the cabin read the same figures.
+  updateNav(leg.dest, speed);
 
   fire(dt);
   streamOre(dt);
@@ -334,7 +338,7 @@ function steer(dt, t) {
   // How far she leans into it. From inside a cockpit with no horizon to speak
   // of, the lean is the only thing that makes a turn read as a turn.
   flyShip(-vx * SHIP.bankPerYaw, vy * SHIP.tiltPerPitch, t);
-  updateFlightCamera(dt, t, vx, vy, look);
+  updateFlightCamera(dt, t, vx, vy, look, throttleFrac());
 }
 
 const _aim = new THREE.Vector3();

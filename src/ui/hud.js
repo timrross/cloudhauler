@@ -1,12 +1,14 @@
 /**
- * The flight HUD: wave bar, hull and hold dials, ore manifest, damage report.
+ * The flight HUD: wave bar, compass, hull, hold, speed and height dials, ore
+ * manifest, damage report.
  *
  * Reads state, writes DOM. Called once per frame during flight, so it must
  * stay cheap: it only touches nodes whose value actually changed.
  */
 
-import { LEG, ORE_KEYS, FOES, COCKPIT } from '../data.js';
+import { LEG, ORE_KEYS, FOES, COCKPIT, NAV } from '../data.js';
 import { S, oreTotal } from '../state.js';
+import { nav } from '../flight/nav.js';
 import { $ } from './screens.js';
 
 /**
@@ -48,8 +50,106 @@ function setClass(id, cls, on) {
 /** Last written values, so we can skip no-op DOM writes. */
 const last = {
   hull: -1, hold: -1, speed: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1,
-  legfill: -1, calm: null, damage: null
+  legfill: -1, calm: null, damage: null,
+  heading: -1, dockPos: -999, dockSide: null, alt: null, climbDeg: -999
 };
+
+const DEG = 180 / Math.PI;
+
+/**
+ * How much card the tape carries, and where it starts.
+ *
+ * A full turn and a quarter either side, so whatever the heading there is
+ * always card under both ends of the strip and the tape never has to be
+ * jumped back to the start while it is on screen. North appears on it twice.
+ */
+const TAPE_FROM = -90;
+const TAPE_DEGREES = 540;
+const CARDINALS = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+
+/** Set once the card has been lettered. */
+let tapeBuilt = false;
+
+/**
+ * Letter the compass card, once.
+ *
+ * Built here rather than written out in index.html because it is thirty
+ * labels that all follow from two numbers, and a table that long in the
+ * markup is one nobody will ever keep in step with the tuning.
+ */
+function buildTape() {
+  if (tapeBuilt) return;
+  const tape = node('compasstape');
+  if (!tape) return;
+  tapeBuilt = true;
+
+  // Sized against the strip, so the same arc shows whatever the width.
+  tape.style.width = (TAPE_DEGREES / NAV.compassSpan * 100) + '%';
+  tape.style.backgroundSize = (10 / TAPE_DEGREES * 100) + '% 6px';
+
+  for (let d = TAPE_FROM; d <= TAPE_FROM + TAPE_DEGREES; d += 30) {
+    const on = ((d % 360) + 360) % 360;
+    const s = document.createElement('span');
+    const card = CARDINALS[on];
+    if (card) s.className = 'card';
+    s.textContent = card || (on < 100 ? '0' : '') + on;
+    s.style.left = ((d - TAPE_FROM) / TAPE_DEGREES * 100) + '%';
+    tape.appendChild(s);
+  }
+}
+
+/**
+ * The compass strip and the height gauge.
+ *
+ * Both read `nav`, which the flight step has already worked out, so these and
+ * the brass in the cabin cannot disagree. Every figure is rounded BEFORE it is
+ * compared, or a ship in a steady turn would rewrite the DOM every frame for
+ * changes nobody could see.
+ */
+function syncNav() {
+  buildTape();
+
+  // To a quarter of a degree, which is under a pixel of card.
+  const hd = Math.round(nav.heading * DEG * 4) / 4;
+  if (hd !== last.heading) {
+    last.heading = hd;
+    setStyle('compasstape', 'transform',
+      'translateX(' + (-(hd - TAPE_FROM) / TAPE_DEGREES * 100).toFixed(3) + '%)');
+  }
+
+  // The dock, as a pip on the card. Off the end of the strip it stops at the
+  // edge and turns into an arrow, so it always says which way to come round.
+  const half = NAV.compassSpan * 0.47;
+  const off = nav.dockOff * DEG;
+  const side = off < -half ? 'port' : (off > half ? 'stbd' : '');
+  const pos = Math.round(Math.max(-half, Math.min(half, off)) * 4) / 4;
+  if (pos !== last.dockPos) {
+    last.dockPos = pos;
+    setStyle('compassdock', 'left', (50 + pos / NAV.compassSpan * 100).toFixed(2) + '%');
+  }
+  if (side !== last.dockSide) {
+    last.dockSide = side;
+    setClass('compassdock', 'port', side === 'port');
+    setClass('compassdock', 'stbd', side === 'stbd');
+  }
+
+  // Height, with an arrow for which way it is going. The needle is the rate:
+  // straight up is level, over to the right is a climb.
+  const alt = Math.round(nav.altitude / NAV.altitudeStep) * NAV.altitudeStep;
+  const arrow = nav.climb > NAV.climbDeadband ? '\u25B2 '
+    : (nav.climb < -NAV.climbDeadband ? '\u25BC ' : '');
+  const altText = arrow + alt;
+  if (altText !== last.alt) {
+    last.alt = altText;
+    setText('altnum', altText);
+  }
+  const climbFrac = Math.max(-1, Math.min(1, nav.climb / NAV.climbFull));
+  const climbDeg = Math.round(climbFrac * 60) * 2;
+  if (climbDeg !== last.climbDeg) {
+    last.climbDeg = climbDeg;
+    setStyle('altneedle', 'transform', 'rotate(' + climbDeg + 'deg)');
+  }
+}
 
 /**
  * The damage line, built lazily and styled inline.
@@ -139,6 +239,8 @@ export function syncHUD(leg, speedFrac) {
     setClass('speedgauge', 'warn', kmh === 0);
   }
 
+  syncNav();
+
   if (!leg) return;
 
   /* ---------- what is broken ---------- */
@@ -216,4 +318,9 @@ export function resetHUD() {
   last.legfill = -1;
   last.calm = null;
   last.damage = null;
+  last.heading = -1;
+  last.dockPos = -999;
+  last.dockSide = null;
+  last.alt = null;
+  last.climbDeg = -999;
 }

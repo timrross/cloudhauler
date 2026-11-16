@@ -148,10 +148,6 @@ function tick() {
   const t = elapsed;
   const flying = S.mode === 'flight';
 
-  // The sky reads her AIRSPEED, not the throttle lever: no way on, no vapour
-  // tearing past the glass. `updateSky` ignores this entirely unless flying,
-  // so the zero is not applied twice here.
-  updateSky(dt, flying, throttleFrac());
   spinProps(dt);
   // The dock reads the leg clock itself, so it needs no help from the modes.
   updateStation(t);
@@ -168,6 +164,24 @@ function tick() {
     // Moored, so the speedo reads zero rather than whatever the last leg left.
     updateCockpit(t, null, 0, 0);
   }
+
+  /*
+   * THE SKY GOES LAST, after she has moved and the camera has followed.
+   *
+   * It is hung on the eye, so it has to be told where the eye is NOW. Run at
+   * the top of the frame, as it used to be, it dressed the sky around where
+   * the camera was a frame ago: the dome sat a frame astern of the lens and
+   * the vapour ran down the line she had been flying rather than the one she
+   * was on. Too small to see while the sky was a backdrop, and exactly the
+   * kind of slip that shows the moment anything in it is near enough to pass.
+   *
+   * The mode is read again rather than reusing `flying`, because the flight
+   * step above may have ended the leg.
+   *
+   * It reads her AIRSPEED, not the throttle lever: no way on, no vapour
+   * tearing past the glass.
+   */
+  updateSky(dt, S.mode === 'flight', throttleFrac());
 
   renderer.render(scene, camera);
 }

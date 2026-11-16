@@ -1,6 +1,5 @@
 /* Targeted trials. Each one drives the real modules and asserts a fact. */
-import * as THREE from 'three';
-import { flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS } from './sim.bundle.mjs';
+import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, POSE, NAVMOD } from './sim.bundle.mjs';
 const hands = () => { for (const k of Object.keys(KEYS)) KEYS[k] = false; };
 
 let fails = 0;
@@ -429,6 +428,69 @@ const ok = (name, cond, extra) => {
   ok('and that one does pay', S.scrip === 50 && S.goods.valve === 0,
     `scrip=${S.scrip} valve=${S.goods.valve}`);
   ok('and is counted as a run', S.runs === 1, `runs=${S.runs}`);
+}
+
+/* ---- THE COMPASS AND THE ALTIMETER ---- */
+{
+  const { nav, updateNav } = NAVMOD;
+  const deg = r => r * 180 / Math.PI;
+  const near = (a, b, tol) => Math.abs(a - b) <= (tol || 0.01);
+  const dock = { x: 0, y: 0, z: -D.LEG.distance };
+
+  // Cast off: nose down the run, dock dead ahead.
+  POSE.resetPose();
+  updateNav(dock, 0);
+  ok('at cast off the compass reads north', near(deg(nav.heading), 0), `${deg(nav.heading).toFixed(2)}`);
+  ok('and the dock is dead ahead', near(deg(nav.dockOff), 0), `${deg(nav.dockOff).toFixed(2)}`);
+  ok('and the altimeter reads the datum, not nought',
+    nav.altitude === D.NAV.altitudeDatum, `${nav.altitude}`);
+
+  // turnShip: positive yaw swings the nose to PORT, so a negative quarter turn
+  // brings her round to starboard, which on a compass is east.
+  POSE.resetPose();
+  POSE.turnShip(-Math.PI / 2, 0);
+  updateNav(dock, 0);
+  ok('a quarter turn to starboard reads east', near(deg(nav.heading), 90), `${deg(nav.heading).toFixed(2)}`);
+  ok('and the dock is then a quarter turn to port', near(deg(nav.dockOff), -90), `${deg(nav.dockOff).toFixed(2)}`);
+
+  POSE.resetPose();
+  POSE.turnShip(Math.PI / 2, 0);
+  updateNav(dock, 0);
+  ok('a quarter turn to port reads west', near(deg(nav.heading), 270), `${deg(nav.heading).toFixed(2)}`);
+
+  POSE.resetPose();
+  POSE.turnShip(Math.PI, 0);
+  updateNav(dock, 0);
+  ok('turned right round, the dock is dead astern',
+    near(Math.abs(deg(nav.dockOff)), 180), `${deg(nav.dockOff).toFixed(2)}`);
+
+  // Nose up thirty degrees at 20 units a second climbs at 10.
+  POSE.resetPose();
+  POSE.turnShip(0, Math.PI / 6);
+  updateNav(dock, 20);
+  ok('nose up at speed is a climb', near(nav.climb, 10, 0.001), `${nav.climb.toFixed(3)}`);
+  ok('and pitching does not swing the compass', near(deg(nav.heading), 0), `${deg(nav.heading).toFixed(2)}`);
+  updateNav(dock, 0);
+  ok('nose up at a standstill is not', nav.climb === 0);
+
+  // Standing on her tail there is no heading. The card must hold, not spin.
+  POSE.resetPose();
+  POSE.turnShip(-Math.PI / 2, 0);
+  updateNav(dock, 0);
+  POSE.turnShip(0, Math.PI / 2);
+  updateNav(dock, 20);
+  ok('standing on her tail the compass holds its last reading',
+    near(deg(nav.heading), 90, 0.5), `${deg(nav.heading).toFixed(2)}`);
+  ok('and nothing in it is NaN',
+    [nav.heading, nav.dockBearing, nav.dockOff, nav.altitude, nav.climb].every(Number.isFinite));
+
+  // Dead over the dock there is no bearing either.
+  POSE.resetPose();
+  POSE.shipPos.set(dock.x, 40, dock.z);
+  updateNav(dock, 0);
+  ok('dead over the dock the bearing is still a number', Number.isFinite(nav.dockOff));
+  ok('and height is read off the buoy', nav.altitude === D.NAV.altitudeDatum + 40, `${nav.altitude}`);
+  POSE.resetPose();
 }
 
 console.log(fails === 0 ? '\nALL TRIALS PASS' : `\n${fails} TRIAL(S) FAILED`);

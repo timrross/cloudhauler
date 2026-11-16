@@ -193,6 +193,34 @@ export const LEG = {
   noWavesWithin: 260
 };
 
+/**
+ * Heading, height and climb, as the instruments show them.
+ *
+ * The world has no ground, so there is no true zero to measure a height from,
+ * and the buoy sits at y = 0. Reading that as nought would have a pilot who
+ * dipped under the buoy flying at a negative height, which is a thing no
+ * altimeter has ever said. So the buoy is given a height of its own and
+ * everything is read off that.
+ */
+export const NAV = {
+  /** what the altimeter reads at the home buoy, units */
+  altitudeDatum: 2000,
+  /** the height readout moves in steps of this, so it is not a blur of digits */
+  altitudeStep: 10,
+  /** rate of climb that puts the needle hard over, units per second */
+  climbFull: 14,
+  /** below this she is called level, so the arrow does not flicker in a cruise */
+  climbDeadband: 1.2,
+  /**
+   * How much of her nose has to be over the ground, as a squared length,
+   * before she is said to have a heading at all. Standing on her tail she has
+   * none, and the compass holds its last reading.
+   */
+  headingFloor: 0.0004,
+  /** how much of the compass card the strip shows at once, degrees */
+  compassSpan: 120
+};
+
 /** The box the player may fly inside. */
 export const BOUNDS = { x: 15, y: 8 };
 
@@ -944,7 +972,13 @@ export const RENDER = {
 export const CAMERA = {
   /** Near plane is tight because the cockpit console sits under a metre away. */
   near: 0.08,
-  far: 900,
+  /**
+   * Far enough to hold the storm heads on the horizon, which fade out by
+   * SKY.giant.fadeTo. It was 900 when nothing in the sky was more than a few
+   * hundred units away. Depth precision is set almost entirely by the NEAR
+   * plane, so pushing this out costs the cabin and the dock nothing.
+   */
+  far: 5200,
 
   /**
    * Third person. The camera trails the ship and only partly follows it, so
@@ -1058,7 +1092,22 @@ export const CAMERA = {
    * prompt instead.
    */
   minHalfHFovDeg: 40,
-  maxVFovDeg: 100
+  maxVFovDeg: 100,
+
+  /**
+   * THE LENS OPENS WITH SPEED.
+   *
+   * A wider field pushes everything near the edge of the frame outward faster
+   * than it was going, which the eye reads as going faster, and it is the
+   * oldest speed cue there is. A few degrees is all it wants: enough that
+   * opening the throttle is felt in the picture, not so much that the cabin
+   * visibly stretches. Less in the cockpit than astern, because in there the
+   * instruments are in shot and they shrink as the lens opens.
+   *
+   * Degrees of vertical field added at full ahead, and how fast the lens
+   * follows the airspeed, per second. Switched off under reduced motion.
+   */
+  speedFov: { chase: 8, cockpit: 5, smoothing: 2.2 }
 };
 
 /**
@@ -1212,6 +1261,59 @@ export const COCKPIT = {
   },
 
   /**
+   * The climb gauge.
+   *
+   * The speedo's opposite number, outboard of the hull gauge on the port side,
+   * the same size and at the same height so the console stays symmetrical.
+   * Straight up is level flight; it leans the way she is going.
+   *
+   * The red hull lamp used to sit where this now stands, so it has come
+   * inboard into the gap between the two dials, exactly as the amber hold
+   * lamp did when the speedo arrived on the other side.
+   */
+  climbDial: {
+    angleScale: 1.92,
+    radiusScale: 0.78,
+    lift: 0.052,
+    lampAngleScale: 1.58,
+    lampLift: 0.05,
+    colour: 0x8ff0bd
+  },
+
+  /**
+   * The compass on the glass.
+   *
+   * A strip of the card sliding beneath a fixed line as she turns, with a pip
+   * for where the dock lies and her height printed under it.
+   *
+   * Set LOW, along the foot of the windscreen just above the console, and not
+   * tucked under the destination projection where it was first tried. Under
+   * the projection is the dead centre of the canopy: the reticle is there, and
+   * so is every drifter she is trying to shoot. Down by the coaming it is one
+   * glance below the fight, which is where a ship keeps its compass.
+   *
+   * The card is painted ONCE, all the way round, and moved by sliding the
+   * texture. Repainting a canvas for every degree of a turn is the upload a
+   * frame that the projection above goes out of its way to avoid.
+   */
+  compass: {
+    width: 0.36,
+    /** keeps the card's pixels square: width * card.h / (card.w * span / 360) */
+    height: 0.0506,
+    /** height of the strip's centre, in the cabin's own frame */
+    y: -0.082,
+    /** the fixed line she reads the heading against */
+    lubberWidth: 0.004,
+    /** the dock pip, across its base */
+    pipSize: 0.016,
+    /** the height readout under the card */
+    readWidth: 0.19,
+    readHeight: 0.0285,
+    card: { w: 2048, h: 96 },
+    read: { w: 320, h: 48 }
+  },
+
+  /**
    * Dial faces.
    *
    * Each face is drawn from this rather than from a flag, so a new instrument
@@ -1244,6 +1346,15 @@ export const COCKPIT = {
     speed: {
       bands: [[0, 0.12, '#3a3a3a'], [0.12, 1, '#2f5c46']],
       marks: [[0, '0'], [0.5, null], [1, null]]
+    },
+    /**
+     * Neither end is a danger, so neither is red. Diving is amber only so the
+     * two halves can be told apart at a glance, and the dark band in the
+     * middle is level flight, which is where the needle spends a run.
+     */
+    climb: {
+      bands: [[0, 0.42, '#8a6f1c'], [0.42, 0.58, '#3a3a3a'], [0.58, 1, '#2f5c46']],
+      marks: [[0, 'DOWN'], [0.5, 'LEVEL'], [1, 'UP']]
     }
   },
 
@@ -1568,123 +1679,271 @@ export const DOCK = {
 
 export const SKY = {
   fogColour: 0xb9793a,
+  /**
+   * How far she can see a rock, a drifter or the dock. A GAMEPLAY number: the
+   * spawn distances and warning ranges are tuned against it, and nothing the
+   * weather does is allowed to change it.
+   */
   fogDensity: 0.0085,
   domeRadius: 600,
-  spinRate: 0.006,
-  cloudCount: 96,
   /**
-   * Cloud sprites are full screen alpha blended quads, so on a small screen
-   * they are pure fill rate for very little picture. Thinned out where the GPU
-   * is small, which is the same place the framebuffer budget bites.
+   * How fast the belts on the dome turn. Stopped. The storm ovals in them are
+   * the far landmarks a pilot takes a bearing on, and a landmark that creeps
+   * round the sky by a quarter of a point every leg is not one.
    */
-  cloudCountSmall: 62,
-  /** framebuffer pixels below which the thinned count is used */
-  smallScreenPixels: 900000,
-  cloudScaleMin: 22,
-  cloudScaleMax: 77,
-  /**
-   * How far around her the cloud deck is kept stocked, measured FLAT, on the
-   * ground track. Clouds are fixed places she flies past, so this is the
-   * radius of the patch of atmosphere that is dressed, not the length of a
-   * conveyor.
-   */
-  cloudCull: 520,
+  spinRate: 0,
 
   /**
-   * Aerial perspective on the deck.
-   *
-   * `cloudFadeFrom` is where a cloud starts thinning out, and it is gone by
-   * the cull radius, so the deck dissolves into haze instead of ending at a
-   * hard edge. `cloudFadeNear` fades one back OUT again as she flies into it,
-   * because a sprite the ship is inside covers the canopy in one flat wash.
+   * THE SEED. Every cloud in the sky is rolled from this and from where it
+   * is, so the same piece of atmosphere holds the same weather every time,
+   * on every machine. Change it and it is a different planet.
    */
-  cloudFadeFrom: 210,
-  cloudFadeNear: 46,
-  /** each puff gets its own weight and shade, so the deck is not uniform */
-  cloudOpacityMin: 0.62,
-  cloudOpacityMax: 1,
-  cloudTintMin: 0.82,
-  cloudTintMax: 1,
+  seed: 20261116,
+
+  /**
+   * The planet under all of it, as the radius of its curve.
+   *
+   * The curve is DRAWN, not built: everything in the sky is stored flat at
+   * its true height and lowered on its way to the screen by how far it is
+   * from the eye (sky/field.js). So this sets where the horizon falls and
+   * nothing else. A deck 150 below the eye meets its horizon about 1400 units
+   * out. Small enough that the curve is plain to see, large enough that the
+   * deck under the keel still reads as flat.
+   */
+  planetRadius: 6500,
+
+  /** how fast the prevailing wind carries the weather, units per second */
+  windSpeed: 9,
+  /** and which way, over the ground. Normalised where it is used. */
+  windHeading: { x: 0.82, z: 0.57 },
+
+  /**
+   * What the machine can afford.
+   *
+   * `full` is a desktop. `lite` is anything driven by a finger, where every
+   * soft puff is fill rate the GPU does not have. `range` is how far around
+   * her the near cloud is dressed, `puffs` and `giantPuffs` are the most that
+   * may be drawn, `puffScale` thins each formation, and `motes` is the specks
+   * at the lens. Chosen once at boot in scene/setup.js; `?sky=lite` or
+   * `?sky=full` in the address overrides it.
+   */
+  tiers: {
+    full: { range: 1500, puffs: 6000, puffScale: 1, giantPuffs: 2400, giantScale: 1, motes: 1600 },
+    lite: { range: 950, puffs: 1800, puffScale: 0.6, giantPuffs: 1000, giantScale: 0.45, motes: 600 }
+  },
+
+  /**
+   * THE AIR: light on the dome, and the direction the fog has.
+   *
+   * `glow` is a tight glare round the sun and `wide` a soft lift over that
+   * whole quarter of the sky, each as a power (how tight) and a gain (how
+   * bright). The horizon band is haze laid along the eye line, in the fog's
+   * own colour, for the decks to dissolve into.
+   */
+  air: {
+    glowPower: 22, glowGain: 0.55,
+    widePower: 3, wideGain: 0.16,
+    horizonSharpness: 3.2, horizonAmount: 0.88
+  },
+  /**
+   * The fog's colour as a function of which way she is looking: brighter by
+   * `sunGain` dead toward the sun (falling off as `sunPower`), lighter by `up`
+   * straight overhead and darker by `down` straight below. This is the whole
+   * of what the weather does to three's fog. Density is left alone.
+   */
+  haze: { sunPower: 5, sunGain: 0.42, up: 0.1, down: 0.42 },
+
+  /**
+   * The three colours every cloud is shaded from: lit top, shaded side and
+   * underside. `litGain` pushes the lit colour past white before tone mapping,
+   * which is what makes a sunlit cloud top glare the way one does and stops
+   * the whole sky settling into one shade of amber.
+   */
+  cloud: { lit: 0xfff4de, shade: 0xdba470, under: 0x9a6638, litGain: 1.35 },
 
   /**
    * THE CLOUD DECKS.
    *
-   * Weather in a gas giant is layered, not scattered. It settles into decks at
-   * particular depths, each one running away flat to the horizon, and a pilot
-   * reads their altitude off which decks are above them and which are below.
-   * A ball of cloud centred on the cockpit tells you none of that: it looks
-   * the same at every altitude and on every heading, which is exactly the
-   * complaint about it.
+   * Weather in a gas giant is layered. It settles into decks at particular
+   * heights, each running away flat to the horizon, and a pilot reads their
+   * altitude off which decks are above them and which below.
    *
-   * So decks are stacked every `cloudLayerGap` units for ever, and the ones
-   * within `cloudLayerSpan` decks of her get dressed. Climbing through one is
-   * a thing you can see happening.
+   * Decks are stacked every `cloudLayerGap` units for ever. `deckOffset`
+   * slides the stack so that height nought, where the buoy and the dock both
+   * are, is clear air between two of them: a level run from one to the other
+   * never touches a deck.
+   *
+   * Not half way between. The run is flown LOW over a floor of cloud, with
+   * the next deck well overhead. A floor eighty units under the keel goes
+   * past fast enough to be a ground speed and its horizon sits just under the
+   * eye line, in view over the console. At a hundred and fifty it was too far
+   * down to see from the cabin at all. It also puts the towers that stand on
+   * that floor up through her height, so she flies among them.
    */
   cloudLayerGap: 300,
-  cloudLayerSpan: 2,
-  /** how much a single cloud may sit off its deck, units */
-  cloudLayerJitter: 24,
+  deckOffset: -80,
+  deck: {
+    /** how far out each sheet reaches, and how finely it is cut */
+    radius: 3400,
+    rings: 28,
+    spokes: 72,
+    /**
+     * The pattern. `scale` is turns of the noise table per unit, so one over
+     * it is the size of the broadest shapes. `second` reads the same table
+     * again, turned and that much coarser, which is what stops the pattern
+     * visibly repeating. `detail` is how many times finer the lumps are.
+     * `varyScale` and `vary` lay a much larger pattern over the top, so some
+     * regions are banked up and others thinner.
+     */
+    scale: 1 / 2600,
+    second: 0.37,
+    detail: 5,
+    varyScale: 0.23,
+    vary: 0.12,
+    /**
+     * Density above which there is cloud, and how soft that edge is. The
+     * density runs from about 0.3 to 0.6 with its middle near 0.44, so this
+     * leaves a little over half of every deck covered: a floor with holes in
+     * it, not a lid and not a scatter.
+     */
+    cover: 0.42,
+    soft: 0.08,
+    /** how far toward the sun the relief is sampled, and how strongly it shades */
+    lightStep: 34,
+    relief: 4.5,
+    /** fading into the distance: where it starts, where it is gone, and the haze */
+    fadeFrom: 1200,
+    fadeTo: 3200,
+    hazeLength: 2200,
+    /** within this height of a deck the sheet near her thins away */
+    nearFade: 46,
+    /** how deep a deck is to fly through, for the veil */
+    thickness: 34,
+    opacity: 0.9
+  },
 
   /**
-   * The planet under all of it.
+   * CLEAR AIR OVER THE BUOY AND THE DOCK, as a radius round each.
    *
-   * A deck is a shell around a very large sphere, not a plane, so it sags away
-   * from you as it recedes and the far edge drops below your eye line. That
-   * sag is the only horizon this world has, and it is what tells you level
-   * flight from a shallow dive. Small enough that the curve is visible across
-   * the dressed patch, large enough that the deck still reads as flat
-   * underfoot.
+   * The weather drifts, so without this a tower will sooner or later sit on
+   * one or the other. Cloud thins to nothing inside the radius. The dock's
+   * has to cover its whole reveal: the halo peaks at 210 units and the
+   * approach begins at DOCK.approachDistance, 340.
    */
-  planetRadius: 6500,
-  /** how fast the prevailing wind carries the deck, units per second */
-  windSpeed: 9,
+  keepClear: { buoy: 260, dock: 460 },
+
+  /** side of a cell of sky, units. One cell holds at most one formation per deck. */
+  cell: 260,
 
   /**
-   * Speed streaks: thin bright scratches of vapour whipping past close to the
-   * canopy. One LineSegments draw call for the lot. This is most of what makes
-   * the ship feel fast, because the clouds themselves are far away and slow.
-   * Suppressed under prefers-reduced-motion.
+   * What stands in a cell.
    *
-   * They belong to SPEED, not to being in flight. A ship sitting at a dead
-   * stop with vapour tearing past the glass is telling the pilot a lie about
-   * the one thing the throttle is for, so both how many you can see and how
-   * fast they run come off the airspeed.
-   */
-  streakCount: 34,
-  /** streak travel at full ahead. Below that it scales with the airspeed. */
-  streakSpeed: 210,
-  /**
-   * Airspeed, as a fraction of full ahead, at which streaks begin to show and
-   * at which they are at full strength.
+   * A cell is dressed where the deck itself is thick: a `bankAbove` margin
+   * over the deck's own cover threshold gives a low bank, a `towerAbove`
+   * margin gives a tower `towerChance` of the time. Where the deck is clear, a
+   * cell has `strayChance` of a few small scraps adrift between the decks,
+   * which are the clouds she actually passes close to.
    *
-   * The floor is not zero: at a slow crawl out of the buoy there should be
-   * nothing on the glass at all, or the effect goes back to being decoration
-   * that happens to be on. Between the two the opacity ramps, so opening the
-   * throttle visibly summons them.
+   * Every pair is a [least, most].
    */
-  streakFromSpeed: 0.06,
-  streakFullSpeed: 0.65,
+  formation: {
+    bankAbove: 0.0,
+    towerAbove: 0.09,
+    towerChance: 0.6,
+    strayChance: 0.3,
+    bankPuffs: [14, 26],
+    bankRadius: [70, 150],
+    bankHeight: [14, 30],
+    towerPuffs: [24, 40],
+    towerHeight: [140, 280],
+    towerRadius: [80, 150],
+    puffSize: [55, 115],
+    straySize: [16, 38]
+  },
+
+  puff: {
+    /**
+     * NOTHING SHE MUST REACT TO MAY BE HIDDEN BY CLOUD. Inside this range
+     * every puff thins to `clearAlpha`, a wash she can see a rock through.
+     * It has to stay beyond the rock warning range (FOES, 80) and the range
+     * a stinger fires from. The veil shell sits at this radius too.
+     */
+    clearRange: 100,
+    clearAlpha: 0.22,
+    /** how ragged the edge of a puff is torn */
+    erode: 0.55,
+    /** how much a puff is lit by where it sits in its heap, against its own roundness */
+    bulk: 1.3,
+    /** the bright rim on cloud standing between her and the sun */
+    rim: 0.9,
+    hazeLength: 2600,
+    opacity: 0.92
+  },
+
   /**
-   * How fast the streaks fade toward whatever the current speed asks for.
+   * THE STORM HEADS.
    *
-   * A RATE, not a duration: it is multiplied by the frame step, so a larger
-   * number fades faster. At 3 a full strength field is gone in a bit over a
-   * second, which lets easing off the throttle die away instead of blinking
-   * out.
+   * Towers two kilometres tall on a coarse grid, standing up through every
+   * deck and visible for kilometres. They are what a pilot takes a bearing
+   * on: nothing else in the sky is both far enough away to hold still and
+   * particular enough to recognise.
+   *
+   * `reach` is how many cells of the grid are dressed either side. The flash
+   * is lightning inside them, a slow glow and never a strobe, and it is
+   * switched off under reduced motion.
    */
-  streakFade: 3,
-  streakLength: 9,
+  giant: {
+    cell: 2300,
+    reach: 2,
+    chance: 0.45,
+    base: -700,
+    height: [1500, 2400],
+    radius: [300, 480],
+    /**
+     * Enough of them, and big enough, to close up into one solid mass. At
+     * half this a storm head was a column of separate smudges with sky
+     * showing through, which reads as smoke from a fire, not as weather.
+     */
+    puffs: [130, 170],
+    puffSize: [380, 640],
+    fadeFrom: 3300,
+    fadeTo: 4700,
+    hazeLength: 4500,
+    opacity: 0.95,
+    flashColour: 0xfff6e0,
+    flashGain: 0.5
+  },
+
   /**
-   * The tunnel has to be wider than the box the ship may fly in, or hard over
-   * at the edge of BOUNDS puts the eye outside the vapour and the field reads
-   * lopsided. These are full widths, so they are BOUNDS doubled with margin.
+   * MOTES: specks in the air close to the eye, fixed in the world, which she
+   * flies through. They are most of what makes speed and turning visible.
+   *
+   * `box` is the side of the volume kept stocked around her. `shutter` is how
+   * long, in seconds, a speck is smeared for: at a stand it is a dot, at full
+   * ahead a streak `shutter` times her speed long. `near` keeps them out of
+   * the cabin. `windShare` is how much of the wind they ride on.
+   * `reducedShare` is how bright they stay under reduced motion, where they
+   * are also never smeared, and `veilBoost` thickens them inside cloud.
    */
-  streakSpreadX: 34,
-  streakSpreadY: 20,
-  streakDepth: 90,
-  streakRecycleZ: 24,
-  streakColour: 0xffd9a8,
-  streakOpacity: 0.34,
+  motes: {
+    box: 70,
+    size: 0.12,
+    shutter: 0.065,
+    near: 2,
+    opacity: 0.55,
+    colour: 0xfff3df,
+    windShare: 0.35,
+    reducedShare: 0.5,
+    veilBoost: 1.6
+  },
+
+  /**
+   * Being inside cloud. `rate` is how fast it closes in and lifts, per
+   * second. `opacity` is how far the shell at `puff.clearRange` washes out
+   * what is beyond it, and `fogTint` how far the fog's COLOUR leans toward
+   * `colour`. The fog's density does not move.
+   */
+  veil: { rate: 2.2, opacity: 0.72, fogTint: 0.55, colour: 0xf0d2a6 },
 
   /** the sun burning through the cloud deck, a single additive sprite */
   /**
@@ -1926,6 +2185,27 @@ export const AUDIO = {
     panGlide: 0.18,
     /** Model update rate, milliseconds. Deliberately not per frame. */
     updateMs: 60,
+    /**
+     * THE WIND over the hull, which is the engine's opposite number: the
+     * engine says how hard she is working, this says how fast she is going,
+     * and until it was here nothing a pilot could HEAR changed with speed
+     * except the pitch of the diesel.
+     *
+     * A band of noise that is silent at a stand, and rises in both level and
+     * pitch as she gathers way. `curve` bends the level so it stays out of the
+     * way at a crawl and comes on over the top half of the speed range.
+     * `secondRate` is how fast the second copy of the noise loop plays: two
+     * loops at unrelated rates hide the repeat that one would have.
+     */
+    wind: {
+      gain: 0.11,
+      hzStill: 260,
+      hzFull: 820,
+      q: 0.6,
+      curve: 1.5,
+      glide: 0.3,
+      secondRate: 0.71
+    },
     /** Time constants for strain rising and falling. Fast on, slow off. */
     strainAttack: 0.12,
     strainRelease: 0.7,

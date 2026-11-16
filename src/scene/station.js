@@ -352,7 +352,12 @@ export function updateStation(t) {
   // has swallowed the structure but not the light, then fades out again once
   // the dock itself is doing the work.
   if (parts.halo) {
-    const d = -station.position.z;
+    // How far off she actually is. This used to read the dock's own world z,
+    // which was the range back when the dock came down a rail at a ship that
+    // never moved. Now the dock is a fixed place a leg's length away, so that
+    // figure sat at about 2652 for the whole run: the halo never lit and the
+    // hail below never went out.
+    const d = station.position.distanceTo(shipPos);
     const k = 1 - Math.abs(d - DOCK.haloPeak) / DOCK.haloFalloff;
     const o = THREE.MathUtils.clamp(k, 0, 1) * DOCK.haloOpacity;
     parts.halo.material.opacity = o;

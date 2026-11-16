@@ -11,22 +11,11 @@ import * as THREE from 'three';
 import { scene, camera } from '../src/scene/setup.js';
 import * as P from '../src/flight/pose.js';
 import * as D from '../src/data.js';
-import { buildSky, updateSky } from '../src/scene/sky.js';
+import { buildSky, updateSky, skyDebug } from '../src/scene/sky.js';
 
-export { THREE, scene, camera, P, D, buildSky, updateSky };
-
-/** Every sprite in the scene that is not parented to a rig that moves. */
-export function weatherRig() {
-  return scene.children.find(g => g.isGroup && g.children.length > 8
-    && g.children.every(c => c.isSprite));
-}
-
-/** The banded dome. */
-export function dome() {
-  let found = null;
-  scene.traverse(o => {
-    if (o.geometry && o.geometry.type === 'SphereGeometry'
-      && o.geometry.parameters.radius > 200) found = o;
-  });
-  return found;
-}
+/*
+ * The sky hands over its own moving parts by name through `skyDebug`. This
+ * file used to go looking for them by shape, which meant the check had an
+ * opinion about how a cloud was built and broke the day that changed.
+ */
+export { THREE, scene, camera, P, D, buildSky, updateSky, skyDebug };

@@ -20,6 +20,12 @@
     <div id="legline"><div id="legfill"></div></div>
   </div>
 
+  <div id="compass" class="plate" aria-hidden="true">
+    <div id="compasstape"></div>
+    <div id="compasslub"></div>
+    <div id="compassdock"></div>
+  </div>
+
   <button id="viewbtn" class="btn ghost mini plate" type="button">VIEW</button>
 
   <div class="gauges" id="gauges">
@@ -34,6 +40,10 @@
     <div class="gauge plate" id="speedgauge">
       <div class="cap">SPEED</div>
       <div class="dial"><div class="needle" id="speedneedle"></div><div class="pin"></div><div class="num" id="speednum">0</div></div>
+    </div>
+    <div class="gauge plate" id="altgauge">
+      <div class="cap">HEIGHT</div>
+      <div class="dial"><div class="needle" id="altneedle"></div><div class="pin"></div><div class="num" id="altnum">2000</div></div>
     </div>
   </div>
 
@@ -72,12 +82,12 @@
         <div class="keygroup">
           <div class="keyrow"><span class="cap" data-key="w">W</span></div>
           <div class="keyrow"><span class="cap" data-key="a">A</span><span class="cap" data-key="s">S</span><span class="cap" data-key="d">D</span></div>
-          <div class="keylab">W ahead, S stop, A and D steer</div>
+          <div class="keylab">A and D steer, W and S climb and dive</div>
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap" data-key="arrowup">&#9650;</span></div>
           <div class="keyrow"><span class="cap" data-key="arrowdown">&#9660;</span></div>
-          <div class="keylab">climb and dive</div>
+          <div class="keylab">ahead, and slow her down</div>
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap wide" data-key="space">SPACE</span></div>
@@ -102,7 +112,7 @@
       </div>
 
       <div class="touchmap">
-        <div class="keylab">Drag anywhere to steer. The gun fires by itself. Tap VIEW to swap the camera, and BUILD or PATCH to work a station.</div>
+        <div class="keylab">Hold a finger on the glass for ahead, and drag to steer. The gun fires by itself. Tap VIEW to swap the camera, and BUILD or PATCH to work a station.</div>
       </div>
     </div>
 
