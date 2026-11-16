@@ -102,7 +102,11 @@ const EMPTY = Object.freeze({});
  *                       steering, a jammed gun fires slowly. Always temporary,
  *                       never both at once, never carried off the leg.
  *
- *   ship:heal           { amount }
+ *   ship:heal           { amount }                       full refit on the deck
+ *   ship:patch          { amount, hull, hullMax, ore, cost, left }
+ *                       ore beaten into the hull mid flight, from the
+ *                       workshop. amount is plates put back, left is patch
+ *                       kits still aboard this leg.
  *   ship:abort          { }                              hull hit zero
  *
  * Ore
@@ -137,10 +141,23 @@ const EMPTY = Object.freeze({});
  *
  * Economy and UI
  *   ui:click            { }
- *   ui:deny             { }                              pressed something unaffordable
- *   ui:craft            { id }
- *   ui:job              { job }
+ *   ui:deny             { action, reason, id, ore, need }
+ *                       something was asked for and refused. action is
+ *                       craft | sell | take | return | buy | patch. reason is
+ *                       ore | scrip | full | busy | crated | spent | recipe |
+ *                       mode | none. For ore, `ore` is the one that is short
+ *                       and `need` is how many more of it. The UI picks the
+ *                       words. See economy.js, which is the only emitter.
+ *   ui:craft            { id, name, where }              a crate was made.
+ *                       where: deck | flight
+ *   ui:sell             { id, name, price }              spare crate sold at the buoy
+ *   ui:job              { job }                          contract accepted
+ *   ui:jobreturn        { job }                          contract handed back
  *   ui:buy              { what, cost }
+ *   workshop:toggle     { open }                         the workshop panel was
+ *                       opened or shut, by E, by its chip, by Escape or by the
+ *                       leg ending. A fact about the screen, not a request: to
+ *                       open or shut it, call ui/workshop.js.
  *   deliver             { good, qty, pay, station }
  *   toast               { msg, tone }                    tone: info | good | bad
  *
@@ -156,10 +173,11 @@ export const EVENTS = Object.freeze([
   'leg:start', 'leg:end', 'dock:approach', 'dock:moor',
   'wave:warn', 'wave:start', 'wave:clear',
   'gun:fire', 'ship:damage', 'ship:system', 'ship:heal', 'ship:patch', 'ship:abort',
-  'rock:mine', 'rock:near', 'rock:crash', 'hold:full',
+  'rock:mine', 'rock:near', 'rock:crash', 'hold:full', 'beam:start', 'beam:stop', 'rock:chip', 'rock:shatter',
   'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'foe:aim', 'bolt:fire',
   'grabber:latch', 'grabber:steal', 'grabber:shakeoff',
-  'ui:click', 'ui:deny', 'ui:craft', 'ui:job', 'ui:buy', 'view:toggle',
+  'ui:click', 'ui:deny', 'ui:craft', 'ui:sell', 'ui:job', 'ui:jobreturn', 'ui:buy',
+  'view:toggle', 'workshop:toggle',
   'deliver', 'toast',
   'tutorial:add', 'tutorial:step', 'tutorial:reward', 'tutorial:done'
 ]);

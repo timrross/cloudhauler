@@ -47,11 +47,24 @@
     </div>
   </div>
 
-  <div id="cargo" class="plate">
-    <div class="cap">MANIFEST</div>
-    <div class="orerow"><span><span class="dot" style="background:#e0603f"></span>FERRITE</span><span class="n" id="c_ferrite">0</span></div>
-    <div class="orerow"><span><span class="dot" style="background:#69a6e8"></span>COBALT</span><span class="n" id="c_cobalt">0</span></div>
-    <div class="orerow"><span><span class="dot" style="background:#7fd1a6"></span>AETHERITE</span><span class="n" id="c_aetherite">0</span></div>
+  <!-- The right hand column, stacked up from the corner: the manifest, the
+       workshop chip above it, and the workshop itself above that when it is
+       open. ui/workshop.js fills in the rows. -->
+  <div id="sidecol">
+    <div id="workshop" class="plate" role="group" aria-label="Workshop">
+      <div class="wshead">WORKSHOP</div>
+      <div id="workrows"></div>
+    </div>
+
+    <button id="workchip" class="btn ghost mini plate" type="button" tabindex="-1"
+            aria-controls="workshop" aria-expanded="false"><kbd>E</kbd><span id="workchiplab">WORKSHOP</span></button>
+
+    <div id="cargo" class="plate">
+      <div class="cap">MANIFEST</div>
+      <div class="orerow"><span><span class="dot" style="background:#e0603f"></span>FERRITE</span><span class="n" id="c_ferrite">0</span></div>
+      <div class="orerow"><span><span class="dot" style="background:#69a6e8"></span>COBALT</span><span class="n" id="c_cobalt">0</span></div>
+      <div class="orerow"><span><span class="dot" style="background:#7fd1a6"></span>AETHERITE</span><span class="n" id="c_aetherite">0</span></div>
+    </div>
   </div>
 
   <div id="reticle"><div class="h1"></div><div class="h2"></div><div class="v1"></div><div class="v2"></div></div>
@@ -68,7 +81,7 @@
     </div>
 
     <ol class="loop" role="list" aria-label="The run">
-      <li><span class="loopnum">1</span><span class="loopname">MINE</span><span class="loopwhat">Shoot rocks out of the sky</span></li>
+      <li><span class="loopnum">1</span><span class="loopname">MINE</span><span class="loopwhat">Cut ore out of the rocks</span></li>
       <li><span class="loopnum">2</span><span class="loopname">MAKE</span><span class="loopwhat">Bash ore into cargo</span></li>
       <li><span class="loopnum">3</span><span class="loopname">HAUL</span><span class="loopwhat">Fight the run to the dock</span></li>
       <li><span class="loopnum">4</span><span class="loopname">PAID</span><span class="loopwhat">Buy a bigger ship</span></li>
@@ -91,7 +104,11 @@
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap wide" data-key="space">SPACE</span></div>
-          <div class="keylab">fire the harvest gun</div>
+          <div class="keylab">fire the gun</div>
+        </div>
+        <div class="keygroup">
+          <div class="keyrow"><span class="cap" data-key="f">F</span></div>
+          <div class="keylab">mining beam</div>
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap" data-key="c">C</span></div>
@@ -99,7 +116,7 @@
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap" data-key="e">E</span></div>
-          <div class="keylab">work a station</div>
+          <div class="keylab">open the workshop</div>
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap" data-key="m">M</span></div>
@@ -107,12 +124,12 @@
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap mouse" data-key="mouse" aria-label="mouse"></span></div>
-          <div class="keylab">look around, and fire</div>
+          <div class="keylab">look around. Left click fires, right click mines</div>
         </div>
       </div>
 
       <div class="touchmap">
-        <div class="keylab">Hold a finger on the glass for ahead, and drag to steer. The gun fires by itself. Tap VIEW to swap the camera, and BUILD or PATCH to work a station.</div>
+        <div class="keylab">Hold a finger on the glass for ahead, and drag to steer. The gun and the mining beam work by themselves. Tap VIEW to swap the camera. Tap WORKSHOP to build cargo and patch the hull.</div>
       </div>
     </div>
 

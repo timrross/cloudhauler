@@ -166,7 +166,10 @@ const ok = (name, cond, extra) => {
 
     let got = null;
     const offs = [on('foe:hit', () => { got = got || 'foe'; }),
-                  on('rock:mine', () => { got = got || 'rock'; })];
+                  // The gun breaks ore, it does not mine it: a slug that
+                  // meets a chunk chips it or shatters it.
+                  on('rock:chip', () => { got = got || 'rock'; }),
+                  on('rock:shatter', () => { got = got || 'rock'; })];
 
     const f = E.spawnFoe('stinger');
     f.position.set(0, 0, foeZ);
@@ -291,6 +294,130 @@ const ok = (name, cond, extra) => {
   ok('one pointing away from her cannot', !tryToShoot([0, 0, -1]));
 }
 
+/* ---- 5e. THE SAME PROMISES, WITH WAY ON ---- */
+{
+  /*
+   * 5b pins the stinger and stands the ship still, which is the kindest case
+   * there is. A child is not standing still. She is at full ahead, flying
+   * straight at the thing, and that is where every one of these used to
+   * fail: the wind up began at 48 units and ended at 13, the shot could not
+   * miss, and if it somehow did the stinger flew into her instead. So this
+   * flies the real approach, head on, hands off the helm and off the trigger,
+   * sixty times over, and counts what actually happens to her.
+   */
+  const st = S; hands();
+  setEnd(() => {});
+
+  // Seeded, so the share of shots that miss is the same on every run.
+  const realRandom = Math.random;
+  let a = 5150;
+  Math.random = () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let x = Math.imul(a ^ a >>> 15, 1 | a);
+    x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+    return ((x ^ x >>> 14) >>> 0) / 4294967296;
+  };
+
+  let shots = 0, hits = 0, rams = 0, quickest = 1e9;
+  let litAt = -1, clock = 0;
+  const offs = [
+    BUS.on('bolt:fire', () => { shots++; }),
+    BUS.on('ship:damage', p => {
+      if (p.source === 'ram') rams++;
+      if (p.source === 'bolt') { hits++; if (litAt >= 0) quickest = Math.min(quickest, clock - litAt); }
+    })
+  ];
+
+  for (let run = 0; run < 60; run++) {
+    st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+    U.resetFlight(); L.startLeg();
+    // A wave is "up" with one hostile in it, so nothing else is launched.
+    L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+    L.currentLeg().rockTimer = 1e9;
+    KEYS.arrowup = true;
+
+    // Up to speed first, or this is 5b again.
+    for (let i = 0; i < 300; i++) { U.stepFlight(1 / 60, clock); clock += 1 / 60; }
+
+    // Left to choose its own moment, as it would in a wave.
+    const f = E.spawnFoe('stinger');
+    litAt = -1;
+    for (let i = 0; i < 600 && E.foes.length > 0; i++) {
+      const was = f.userData.aiming > 0;
+      U.stepFlight(1 / 60, clock);
+      clock += 1 / 60;
+      if (!was && f.userData.aiming > 0) litAt = clock;
+    }
+    L.endLeg(false);
+  }
+  for (const off of offs) off();
+  Math.random = realRandom;
+  hands();
+
+  ok('with way on, a stinger still gets its shot off', shots >= 40, `${shots} shots in 60 passes`);
+  ok('and it goes by her, it does not fly into her', rams === 0, `${rams} rams`);
+  ok('some of those shots miss a ship that did nothing at all',
+    hits <= shots * 0.75, `${hits} of ${shots} landed`);
+  ok('and some still land, or there is nothing to dodge',
+    hits >= shots * 0.1, `${hits} of ${shots} landed`);
+  ok('from the eye lighting to the bolt arriving is about a second, at full ahead',
+    quickest > 0.9, `quickest ${quickest.toFixed(2)}s`);
+}
+
+/* ---- 5f. ONLY FROM WHERE SHE CAN SEE IT, AND ONE BLOW AT A TIME ---- */
+{
+  const st = S; hands();
+  setEnd(() => {});
+  st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+  U.resetFlight(); L.startLeg();
+  L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+  L.currentLeg().rockTimer = 1e9;
+
+  // Dead astern, in range, nose on her, gun ready. Everything a shot needs
+  // except being somewhere she could see it from.
+  const f = E.spawnFoe('stinger');
+  const range = D.FOES.stinger.fireFromRange + 12;
+  let aimed = false, t = 0;
+  for (let i = 0; i < 480; i++) {
+    f.position.set(0, 0, range);            // she faces -z, so +z is astern
+    f.userData.dir.set(0, 0, -1);
+    f.userData.cool = 0;
+    f.userData.breaking = 0;
+    U.stepFlight(1 / 60, t); t += 1 / 60;
+    if (f.userData.aiming > 0) aimed = true;
+  }
+  ok('a stinger dead astern never winds up a shot', !aimed && E.bolts.length === 0);
+
+  // The same stinger put dead ahead does, so it is the bearing and nothing else.
+  let aimedAhead = false;
+  for (let i = 0; i < 480 && !aimedAhead; i++) {
+    f.position.set(0, 0, -range);
+    f.userData.dir.set(0, 0, 1);
+    f.userData.cool = 0;
+    f.userData.breaking = 0;
+    U.stepFlight(1 / 60, t); t += 1 / 60;
+    if (f.userData.aiming > 0) aimedAhead = true;
+  }
+  ok('put dead ahead, the same one does', aimedAhead);
+  L.endLeg(false);
+
+  // Two bolts arriving together, as a hauler's salvo does.
+  st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+  U.resetFlight(); L.startLeg();
+  L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+  L.currentLeg().rockTimer = 1e9;
+  let blows = 0;
+  const off = BUS.on('ship:damage', p => { if (p.source === 'bolt') blows++; });
+  const from = { position: new THREE.Vector3(0, 0, -6) };
+  E.spawnBolt(from, new THREE.Vector3(0, 0, 1));
+  E.spawnBolt(from, new THREE.Vector3(0, 0, 1));
+  for (let i = 0; i < 30; i++) { U.stepFlight(1 / 60, t); t += 1 / 60; }
+  ok('two bolts landing together cost one blow, not two', blows === 1, `${blows} blows`);
+  ok('and both are spent', E.bolts.length === 0, `${E.bolts.length} still flying`);
+  off();
+  L.endLeg(false);
+}
+
 /* ---- 6. POOLING: no geometry or material churn once warm ---- */
 {
   const realGeo = THREE.BufferGeometry;
@@ -331,19 +458,19 @@ const ok = (name, cond, extra) => {
     } catch (e) { bad++; console.log('  threw:', e.message); continue; }
     if (!Number.isFinite(r.secs) || !Number.isFinite(S.hull)) nan++;
     if (r.kids !== 0) leak++;
-    // The harness gives up at twenty thousand frames. A leg that gets there
-    // did not END, it was abandoned, and everything measured about it after
-    // that point is the harness talking to itself rather than the game
-    // finishing a run. Without this the whole fuzz trial once passed while not
-    // a single leg of it ever reached a conclusion.
-    if (r.frames >= 20000) capped++;
+    // The harness gives up a little after the game's own safety valve. A leg
+    // that gets there did not END, it was abandoned, and everything measured
+    // about it after that point is the harness talking to itself rather than
+    // the game finishing a run. Without this the whole fuzz trial once passed
+    // while not a single leg of it ever reached a conclusion.
+    if (r.capped) capped++;
     if (!r.crashed) arrived++;
   }
   ok('150 fuzzed legs, no throw', bad === 0, `${bad} threw`);
   ok('150 fuzzed legs, no NaN', nan === 0);
   ok('150 fuzzed legs, world emptied every time', leak === 0, `${leak} leaked`);
   ok('150 fuzzed legs, every one of them actually ended', capped === 0,
-    `${capped} ran out of frames`);
+    `${capped} were still flying when the harness gave up`);
   ok('and most of them got there', arrived >= 120, `${arrived}/150 arrived`);
 }
 
@@ -430,6 +557,210 @@ const ok = (name, cond, extra) => {
   ok('and is counted as a run', S.runs === 1, `runs=${S.runs}`);
 }
 
+/* ---- TWO TOOLS: THE GUN BREAKS ORE AND WASTES IT, THE BEAM BREAKS IT AND GATHERS IT ---- */
+{
+  /*
+   * Mining used to be done with the gun, and a slug's bite on a chunk grew
+   * with range until it took anything within a dozen units of its path. So
+   * these pin down the two halves of the cure: a slug goes clean through ore,
+   * and the beam mines only what it is actually pointed at, for as long as it
+   * is held there.
+   */
+  const st = S;
+  const setup = () => {
+    hands(); setEnd(() => {});
+    st.mode = 'flight'; st.view = 'chase'; st.hull = 9999; st.hullMax = 9999; st.hold = 36;
+    for (const k of D.ORE_KEYS) st.ore[k] = 0;
+    U.resetFlight(); L.startLeg();
+    L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+    L.currentLeg().rockTimer = 1e9;
+    for (let i = E.rocks.length - 1; i >= 0; i--) { E.despawn(E.rocks[i]); E.rocks.splice(i, 1); }
+  };
+  const ore = () => D.ORE_KEYS.reduce((n, k) => n + st.ore[k], 0);
+  let t = 0;
+  const fly = frames => { for (let i = 0; i < frames; i++) { U.stepFlight(1 / 60, t); t += 1 / 60; } };
+
+  // A chunk dead ahead, and the gun held on it.
+  setup();
+  let rock = E.spawnRock(0, 0, -30, 'ferrite');
+  let mined = 0;
+  const offMined = BUS.on('rock:mine', () => { mined++; });
+  KEYS[' '] = true;
+  fly(16);
+  ok('one slug does not break a chunk', E.rocks.includes(rock) && rock.userData.hp < D.ROCKS.gunHits && rock.userData.hp > 0,
+    `hp ${rock.userData.hp} of ${D.ROCKS.gunHits}`);
+  fly(164); KEYS[' '] = false;
+  ok('the gun breaks a chunk it is pointed at', !E.rocks.includes(rock));
+  ok('and wastes it: nothing comes aboard', ore() === 0 && mined === 0 && E.shards.every(s => !s.userData.home), `ore ${ore()}`);
+  offMined();
+
+  // And it has to HIT it. A chunk just clear of the line of fire is untouched
+  // however long the trigger is held, which the old gun could not say.
+  setup();
+  rock = E.spawnRock(0, 0, -60, 'cobalt');
+  rock.position.set(rock.userData.size + D.GUN.slugRockPad + 1.2, 0, -60);
+  KEYS[' '] = true; fly(180); KEYS[' '] = false;
+  ok('a chunk the gun is not pointed at is not touched', E.rocks.includes(rock) && rock.userData.hp === D.ROCKS.gunHits);
+
+  // The beam on a chunk.
+  setup();
+  rock = E.spawnRock(0, 0, -30, 'ferrite');
+  KEYS.f = true;
+  let frames = 0;
+  while (E.rocks.includes(rock) && frames < 300) { fly(1); frames++; }
+  ok('the beam held on a chunk mines it', !E.rocks.includes(rock) && ore() > 0, `${ore()} ore after ${(frames / 60).toFixed(2)}s`);
+  ok('and it takes a few seconds of holding, it does not pop',
+    frames >= D.BEAM.mineSeconds[0] * D.BEAM.sizeSpan[0] * 60 * 0.95 && frames >= 120, `${(frames / 60).toFixed(2)}s`);
+  KEYS.f = false;
+
+  // A chunk two of its own widths off the line. The old slug took this easily.
+  setup();
+  rock = E.spawnRock(0, 0, -40, 'cobalt');
+  const size = rock.userData.size;
+  rock.position.set(size * 2 + D.BEAM.pad + 0.2, 0, -40);
+  KEYS.f = true; fly(240);
+  ok('the beam does nothing to a chunk it is not pointed at', ore() === 0 && E.rocks.includes(rock), `ore ${ore()}`);
+  ok('and says it has hold of nothing', U.beam.on && !U.beam.hit);
+
+  // Just inside the stone, it bites.
+  rock.position.set(size * 0.5, 0, -40);
+  fly(240);
+  ok('pointed at the stone itself, it does', !E.rocks.includes(rock) && ore() > 0, `ore ${ore()}`);
+
+  // Beyond its reach, nothing.
+  setup();
+  rock = E.spawnRock(0, 0, -(D.BEAM.range + 12), 'aetherite');
+  KEYS.f = true; fly(120);
+  ok('it has a reach, and a chunk beyond it is safe', ore() === 0 && E.rocks.includes(rock));
+
+  // Work done is kept.
+  setup();
+  rock = E.spawnRock(0, 0, -30, 'ferrite');
+  KEYS.f = true; fly(12); KEYS.f = false; fly(30);
+  const kept = rock.userData.cut;
+  ok('slipping off a chunk keeps the work done on it', kept > 0.15 && E.rocks.includes(rock), `${kept.toFixed(2)}s kept`);
+  ok('and the beam is off when the button is up', !U.beam.on);
+
+  // It breaks UP. Pieces on the way through, and a burst when it gives, some
+  // of which are the ore coming home.
+  setup();
+  rock = E.spawnRock(0, 0, -30, 'ferrite');
+  KEYS.f = true;
+  let shed = 0, midway = 0;
+  while (E.rocks.includes(rock) && shed < 600) {
+    fly(1); shed++;
+    if (E.rocks.includes(rock)) midway = Math.max(midway, E.shards.length);
+  }
+  const burst = E.shards.length;
+  const homing = E.shards.filter(s => s.userData.home).length;
+  ok('a chunk sheds pieces while it is being cut', midway >= D.ROCKS.shards.perBreak, `${midway} pieces before it gave`);
+  ok('and flies to bits when it gives', burst >= D.ROCKS.shards.atEnd, `${burst} pieces`);
+  ok('some of which are the ore, on its way to the ship', homing >= 3, `${homing} coming home`);
+  KEYS.f = false; fly(300);
+  ok('and every piece is gone again soon after', E.shards.length === 0, `${E.shards.length} left`);
+
+  // A full hold: it still breaks the chunk, and nothing comes aboard.
+  setup();
+  st.ore.ferrite = st.hold;
+  let told = 0;
+  const offFull = BUS.on('hold:full', () => { told++; });
+  rock = E.spawnRock(0, 0, -30, 'cobalt');
+  KEYS.f = true;
+  let fullFrames = 0, sawFull = false;
+  while (E.rocks.includes(rock) && fullFrames < 600) { fly(1); fullFrames++; sawFull = sawFull || U.beam.full; }
+  ok('with no room aboard the beam still breaks the chunk up', !E.rocks.includes(rock), `${(fullFrames / 60).toFixed(2)}s`);
+  ok('but none of it comes aboard', st.ore.cobalt === 0 && E.shards.every(s => !s.userData.home));
+  ok('and she is told the hold is full, by the beam and in words', sawFull && told >= 1, `told ${told}`);
+  offFull();
+
+  // A tuned beam is a faster beam, which is what makes it worth buying.
+  const timeAt = level => {
+    setup();
+    st.beamLevel = level;
+    const r = E.spawnRock(0, 0, -30, 'ferrite');
+    r.userData.size = D.ROCKS.radiusMin; r.scale.setScalar(D.ROCKS.radiusMin);
+    KEYS.f = true;
+    let n = 0;
+    while (E.rocks.includes(r) && n < 600) { fly(1); n++; }
+    KEYS.f = false;
+    return n / 60;
+  };
+  const slow = timeAt(1), mid = timeAt(2), quick = timeAt(D.BEAM.maxLevel);
+  st.beamLevel = 1;
+  ok('each level of beam cuts a chunk loose sooner', slow > mid && mid > quick,
+    `${slow.toFixed(2)}s, ${mid.toFixed(2)}s, ${quick.toFixed(2)}s`);
+
+  // And it is bought at the dock like the rest.
+  hands(); L.endLeg(false);
+  st.mode = 'dock'; st.scrip = D.UPGRADES.beam.cost + 5; st.beamLevel = 1;
+  const bought = ECON.buy('beam');
+  ok('the beam is tuned at the dock, for scrip', bought && st.beamLevel === 2 && st.scrip === 5,
+    `level ${st.beamLevel}, scrip ${st.scrip}`);
+  st.beamLevel = D.BEAM.maxLevel; st.scrip = 9999;
+  ok('and not past its top level', !ECON.buy('beam') && st.beamLevel === D.BEAM.maxLevel);
+  st.beamLevel = 1;
+
+  // And it is no weapon.
+  setup();
+  const foe = E.spawnFoe('stinger');
+  const hp = foe.userData.hp;
+  for (let i = 0; i < 120; i++) { foe.position.set(0, 0, -90); foe.userData.cool = 9; U.stepFlight(1 / 60, t); t += 1 / 60; }
+  ok('the beam does nothing to a hostile', foe.userData.hp === hp);
+  hands();
+  L.endLeg(false);
+}
+
+/* ---- SHE RIGHTS HERSELF ---- */
+{
+  /*
+   * The helm turns her in her own frame, so a climb and a turn together leave
+   * her rolled, and nothing used to take it off: a few of them and she flew
+   * the rest of the leg on her ear. This flies exactly that, lets go, and
+   * looks at how she is sitting a few seconds later.
+   */
+  const st = S; hands();
+  setEnd(() => {});
+  st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
+  U.resetFlight(); L.startLeg();
+  L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
+  L.currentLeg().rockTimer = 1e9;
+
+  let t = 0;
+  const fly = secs => { for (let i = 0; i < secs * 60; i++) { U.stepFlight(1 / 60, t); t += 1 / 60; } };
+  const deg = r => r * 180 / Math.PI;
+  const roll = () => deg(Math.asin(Math.max(-1, Math.min(1, POSE.shipRight.y))));
+  const nose = () => deg(Math.asin(Math.max(-1, Math.min(1, POSE.shipFwd.y))));
+
+  KEYS.arrowup = true;
+  // Climbing and turning at once, three times over, which is what did it.
+  let worstRoll = 0;
+  for (let i = 0; i < 3; i++) {
+    KEYS.w = true; KEYS.d = true;
+    for (let k = 0; k < 90; k++) { U.stepFlight(1 / 60, t); t += 1 / 60; worstRoll = Math.max(worstRoll, Math.abs(roll())); }
+    KEYS.w = false; KEYS.d = false;
+    KEYS.s = true; KEYS.a = true; fly(1.0); KEYS.s = false; KEYS.a = false;
+  }
+  ok('even hard over in a climbing turn she never rolls far', worstRoll < 25, `worst ${worstRoll.toFixed(1)} degrees`);
+
+  KEYS.w = true; fly(2);
+  const held = nose();
+  ok('holding a climb holds it', held > 15, `nose ${held.toFixed(1)} degrees up`);
+  KEYS.w = false;
+
+  fly(4);
+  ok('hands off, her wings come level', Math.abs(roll()) < 1, `${roll().toFixed(2)} degrees of roll`);
+  ok('and her nose comes back to the horizon', Math.abs(nose()) < 3, `${nose().toFixed(2)} degrees`);
+  ok('and she is the right way up', POSE.shipUp.y > 0.99, `up.y ${POSE.shipUp.y.toFixed(3)}`);
+
+  // Put on her back by hand, as the top of a loop would leave her.
+  POSE.shipQuat.set(0, 0, 1, 0);
+  POSE.turnShip(1e-9, 0);
+  fly(3);
+  ok('left on her back, she comes upright again', POSE.shipUp.y > 0.99, `up.y ${POSE.shipUp.y.toFixed(3)}`);
+  hands();
+  L.endLeg(false);
+}
+
 /* ---- THE COMPASS AND THE ALTIMETER ---- */
 {
   const { nav, updateNav } = NAVMOD;
@@ -491,6 +822,139 @@ const ok = (name, cond, extra) => {
   ok('dead over the dock the bearing is still a number', Number.isFinite(nav.dockOff));
   ok('and height is read off the buoy', nav.altitude === D.NAV.altitudeDatum + 40, `${nav.altitude}`);
   POSE.resetPose();
+}
+
+/* ---- THE WORKSHOP: four rows, and every one of them says why ---- */
+import { ECON, WORK, resetState } from './sim.bundle.mjs';
+{
+  /*
+   * The panel, the cockpit's signs and the training all draw from these rows,
+   * so what is asserted here is what the player is shown. The rows are plain
+   * data with no screen behind them, which is the only reason this can be
+   * checked at all without a browser.
+   */
+  const P = D.FLIGHT_WORK.patch;
+  const aloft = (ore, mission, hull) => {
+    resetState();
+    ECON.resetFlightWork();
+    S.mode = 'flight';
+    S.hullMax = D.START.hullMax;
+    S.hull = hull === undefined ? S.hullMax : hull;
+    S.ore.ferrite = ore[0]; S.ore.cobalt = ore[1]; S.ore.aetherite = ore[2];
+    S.mission = mission || null;
+  };
+  const row = id => WORK.workshopRows().find(r => r.id === id);
+  const said = r => `ready=${r.ready} reason="${r.reason}" mark="${r.mark}" warning="${r.warning}"`;
+
+  // Nothing aboard, no contract, hull whole.
+  aloft([0, 0, 0], null);
+  let rows = WORK.workshopRows();
+  ok('the workshop has a row for each recipe and one for the patch',
+    rows.map(r => r.id).join() === D.RECIPES.map(r => r.id).concat('patch').join(),
+    rows.map(r => r.id).join());
+  ok('and the keys are 1 to 4, top to bottom', rows.map(r => r.key).join('') === '1234');
+  ok('an empty hold lights nothing', rows.every(r => !r.ready));
+  ok('and a row that cannot be built says what it is short of, in words',
+    row('valve').reason === 'Need 3 more ferrite and 1 more cobalt', said(row('valve')));
+  ok('a whole hull says so rather than asking for ferrite',
+    row('patch').reason === 'Hull is sound', said(row('patch')));
+
+  // A contract for two lamp coils, and ore for one of anything.
+  aloft([5, 2, 2], { good: 'coil', qty: 2, station: 'Vaneport', pay: 160 }, 27);
+  rows = WORK.workshopRows();
+  ok('the contract\'s crate is the top row, on key 1',
+    rows[0].id === 'coil' && rows[0].key === '1', rows.map(r => r.key + ':' + r.id).join(' '));
+  ok('and is marked with how many the contract still wants',
+    rows[0].mark === 'CONTRACT WANTS 2 MORE' && rows[0].contract && rows[0].contract.wanted === 2,
+    said(rows[0]));
+  ok('it never warns about spending the contract\'s ore on the contract',
+    rows[0].ready && rows[0].warning === '', said(rows[0]));
+  ok('a row shows what she has against what it takes',
+    row('valve').cost.map(c => c.ore + ' ' + c.have + '/' + c.need).join(', ') === 'ferrite 5/3, cobalt 2/1');
+  ok('a recipe that would eat the contract\'s ore is ready, and says so',
+    row('valve').ready && row('valve').warning === 'Uses cobalt the contract needs', said(row('valve')));
+  ok('and names the right ore for each', row('ballast').warning === 'Uses aetherite the contract needs',
+    said(row('ballast')));
+  ok('a patch that touches nothing the contract needs is not warned about',
+    row('patch').ready && row('patch').warning === '', said(row('patch')));
+  ok('the patch row counts the plates it gives and the kits left',
+    row('patch').mark === `+${P.hull} PLATES, ${P.perLeg} KIT LEFT` && row('patch').gain === P.hull
+      && row('patch').left === P.perLeg, said(row('patch')));
+
+  // The pilot chooses. The warned row builds when asked, by its own id.
+  const crafted = [];
+  const offCraft = BUS.on('ui:craft', p => crafted.push(p.id + '@' + p.where));
+  ok('a chosen recipe is built by id, even against the contract',
+    ECON.craftNow('valve') === true && S.goods.valve === 1 && S.goods.coil === 0
+      && S.ore.ferrite === 2 && S.ore.cobalt === 1,
+    `goods=${JSON.stringify(S.goods)} ore=${JSON.stringify(S.ore)}`);
+  ok('and is reported as built in the air', crafted.join() === 'valve@flight', crafted.join());
+  offCraft();
+  ok('after which the contract row is short, and says of what',
+    !row('coil').ready && row('coil').reason === 'Need 1 more cobalt'
+      && row('coil').cost.find(c => c.ore === 'cobalt').short === true, said(row('coil')));
+  ok('and the crate just made is counted on its row', row('valve').mark === '1 ABOARD', said(row('valve')));
+
+  // A refusal is about the recipe that was asked for, not about the contract.
+  ECON.resetFlightWork();
+  const denied = [];
+  const offDeny = BUS.on('ui:deny', p => denied.push(p));
+  ok('a row that is not ready refuses', ECON.craftNow('ballast') === false);
+  ok('and the refusal names that recipe and the ore it is short of',
+    denied.length === 1 && denied[0].id === 'ballast' && denied[0].reason === 'ore'
+      && denied[0].ore === 'ferrite' && denied[0].need === 2, JSON.stringify(denied));
+  offDeny();
+
+  // The contract covered: the mark changes and nothing warns any more.
+  aloft([8, 4, 4], { good: 'coil', qty: 2, station: 'Vaneport', pay: 160 }, 27);
+  S.goods.coil = 2;
+  rows = WORK.workshopRows();
+  ok('a contract with its crates aboard reads as covered', rows[0].mark === 'CONTRACT COVERED', said(rows[0]));
+  ok('and nothing is warned about once it is', rows.every(r => r.warning === ''));
+
+  // The patch, before the kit is used and after.
+  aloft([3, 0, 0], null, 27);
+  ok('a hurt hull without the ferrite says how much more',
+    !row('patch').ready && row('patch').reason === 'Need 1 more ferrite', said(row('patch')));
+  aloft([4, 0, 0], { good: 'valve', qty: 1, station: 'Vaneport', pay: 60 }, 29);
+  ok('a hull one plate down is promised one plate, not two',
+    row('patch').ready && row('patch').gain === 1 && row('patch').mark === '+1 PLATE, 1 KIT LEFT',
+    said(row('patch')));
+  ok('and a patch that takes the contract\'s ferrite says so',
+    row('patch').warning === 'Uses ferrite the contract needs', said(row('patch')));
+  ok('the patch goes on', ECON.repairNow() === true && S.hull === 30 && S.ore.ferrite === 0,
+    `hull=${S.hull} ferrite=${S.ore.ferrite}`);
+  S.hull = 20; S.ore.ferrite = 12;
+  ok('with the kit spent the row says so, whatever else is true',
+    !row('patch').ready && row('patch').reason === 'No patch kits left' && row('patch').left === 0,
+    said(row('patch')));
+
+  // Moored, none of it works, and none of it claims to.
+  S.mode = 'dock';
+  rows = WORK.workshopRows();
+  ok('on the deck no row is ready', rows.every(r => !r.ready && r.reason === 'Only in the air'),
+    rows.map(r => r.reason).join(' | '));
+
+  // The remembered copy, which is what the frame loop actually asks for.
+  aloft([3, 1, 0], null, 30);
+  const a = WORK.workshopState();
+  const rowsA = a.rows, keyA = a.key;
+  ok('asked twice with nothing changed, the rows are not rebuilt',
+    WORK.workshopState().rows === rowsA && WORK.workshopState().key === keyA);
+  ok('one recipe ready is enough for the chip to glow',
+    a.anyReady === true && a.craftReady === true && a.ready.valve === true && a.ready.patch === false,
+    JSON.stringify(a.ready));
+  S.ore.ferrite = 2;
+  const b = WORK.workshopState();
+  ok('and a change in the hold rebuilds them and changes the key',
+    b.rows !== rowsA && b.key !== keyA && b.anyReady === false, JSON.stringify(b.ready));
+  S.hull = 25; S.ore.ferrite = 4; S.ore.cobalt = 0;
+  ok('a patch that would help lights the chip on its own',
+    WORK.workshopState().anyReady === true && WORK.workshopState().craftReady === false
+      && WORK.workshopState().ready.patch === true);
+
+  resetState();
+  ECON.resetFlightWork();
 }
 
 console.log(fails === 0 ? '\nALL TRIALS PASS' : `\n${fails} TRIAL(S) FAILED`);

@@ -18,14 +18,18 @@ import { buildShip, spinProps, idleFloat } from './scene/ship.js';
 import { buildCockpit, updateCockpit } from './scene/cockpit.js';
 import { buildStation, updateStation } from './scene/station.js';
 import { buildWaypoint, updateWaypoint, hideWaypoint } from './scene/waypoint.js';
+import { buildThreats, updateThreats, hideThreats } from './scene/threats.js';
+import { buildBeam, updateBeam, hideBeam } from './scene/beam.js';
+import { buildPost, renderPost } from './scene/post.js';
 import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
 import { initInput, releaseAll, clearPointerAim } from './flight/input.js';
 import { startLeg, endLeg, currentLeg } from './flight/leg.js';
-import { stepFlight, resetFlight, setLegEndHandler, airspeed, throttleFrac } from './flight/update.js';
+import { stepFlight, resetFlight, setLegEndHandler, airspeed, throttleFrac, beam } from './flight/update.js';
 
 import { $, show, setHud, toast, hitFlash } from './ui/screens.js';
 import { syncHUD, resetHUD } from './ui/hud.js';
+import { initWorkshop, syncWorkshop } from './ui/workshop.js';
 import { renderDock, setCastOffHandler } from './ui/dock.js';
 import { renderArrival } from './ui/arrival.js';
 import { Tutorial } from './ui/tutorial.js';
@@ -45,15 +49,19 @@ function boot() {
   buildCockpit();
   buildStation();
   buildWaypoint();
+  buildThreats();
+  buildBeam();
+  buildPost();
   initInput();
   setView(S.view);
   // A pure subscriber. It listens to the bus and owns its own mute control.
   // The airspeed is handed to it because the engine note is built on it, and
   // audio is not allowed to reach into the flight simulation for anything.
-  initAudio({ airspeed: throttleFrac });
+  initAudio({ airspeed: throttleFrac, beam: () => beam });
 
   wireBus();
   wireScreens();
+  initWorkshop();
   // Listening before the first mode change, so it can teach from the deck on.
   Tutorial.init();
 
@@ -157,13 +165,23 @@ function tick() {
   if (flying) {
     stepFlight(dt, t);
     // stepFlight may have ended the leg, in which case we are no longer flying.
-    if (S.mode === 'flight') syncHUD(currentLeg(), throttleFrac());
+    if (S.mode === 'flight') {
+      syncHUD(currentLeg(), throttleFrac());
+      syncWorkshop();
+    }
   } else {
     idleFloat(t);
     updateIdleCamera(t);
     // Moored, so the speedo reads zero rather than whatever the last leg left.
     updateCockpit(t, null, 0, 0);
   }
+
+  // Marks on the hostiles and arrows to the ones off the glass. After the
+  // flight step, so they sit on where things are now, and read again from
+  // the mode because that step may have ended the leg.
+  if (S.mode === 'flight') updateThreats(t); else hideThreats();
+  // The mining beam, drawn from what the flight step says it is doing.
+  if (S.mode === 'flight') updateBeam(t); else hideBeam();
 
   /*
    * THE SKY GOES LAST, after she has moved and the camera has followed.
@@ -184,6 +202,9 @@ function tick() {
   updateSky(dt, S.mode === 'flight', throttleFrac());
 
   renderer.render(scene, camera);
+  // Sun shafts and bloom, added to the picture just drawn. Does nothing on
+  // the lite tier or with ?post=off. See scene/post.js.
+  renderPost();
 }
 
 /* ============================================================
@@ -214,7 +235,7 @@ function wireBus() {
 
   // Chunks are the one hazard the game also asks the player to fly at, so the
   // first one that lines up with the ship gets said out loud, once a leg.
-  on('rock:near', () => toast('CHUNKS BITE, SHOOT THEM', 'bad'));
+  on('rock:near', () => toast('CHUNKS BITE, MINE THEM', 'bad'));
 
   on('rock:crash', p => { if (p.damaged) toast('CHUNK STRIKE', 'bad'); });
 
@@ -235,15 +256,15 @@ function wireBus() {
     else toast('DRIFTER FOUND NOTHING', 'bad');
   });
 
-  /* The cockpit workbench and maintenance bay. Silent on the deck, because the
-     deck redraws itself and a toast over it would be noise. */
+  /* The workshop, in the air. Silent on the deck, because the deck redraws
+     itself and a toast over it would be noise. */
 
   on('ui:craft', p => { if (S.mode === 'flight') toast('CRATED A ' + p.name.toUpperCase(), 'good'); });
 
   // "Kits", not "plates". The hull itself is counted in plates now, and the
-  // repair bay board already says PATCH KIT, so a toast reading "2 PLATES
-  // LEFT" beside a hull gauge measured in plates read as hull remaining.
-  on('ship:patch', p => toast('PATCHED, ' + p.left + ' PATCH KITS LEFT', 'good'));
+  // workshop row counts its kits too, so a toast reading "2 PLATES LEFT"
+  // beside a hull gauge measured in plates read as hull remaining.
+  on('ship:patch', p => toast('PATCHED, ' + p.left + (p.left === 1 ? ' PATCH KIT LEFT' : ' PATCH KITS LEFT'), 'good'));
 
   on('ui:deny', p => {
     if (S.mode !== 'flight') return;
@@ -253,6 +274,11 @@ function wireBus() {
     } else if (p.reason === 'full') toast('HULL IS SOUND', 'bad');
     else if (p.reason === 'spent') toast('NO PATCH KITS LEFT', 'bad');
     else if (p.reason === 'recipe') toast('THE BENCH CANNOT BUILD THAT', 'bad');
+    // These two used to be refused without a word. Neither can be reached
+    // from a row today, but a refusal with no reason is how a control comes
+    // to be called broken, so they are given one against the day they can.
+    else if (p.reason === 'none') toast('NOTHING THERE TO BUILD', 'bad');
+    else if (p.reason === 'mode') toast('THAT IS A JOB FOR THE DECK', 'bad');
   });
 
   /* Persistence at every safe point. */

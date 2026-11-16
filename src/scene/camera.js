@@ -42,8 +42,8 @@ let yaw = 0, pitch = 0;
 
 /**
  * How hard the cabin is still rattling from the last hit, decaying to zero.
- * The cockpit stations read `headYaw` and the hit shake must not move them, so
- * this is applied to the camera only.
+ * Applied to the camera only, never to the smoothed head angles, so a hit
+ * shakes the view without walking the pilot's gaze off what they were aiming at.
  */
 let kick = 0;
 
@@ -111,13 +111,6 @@ function applyFov(baseFov, extra) {
 }
 
 /**
- * Where the pilot's head is pointing, in radians, positive to the left.
- * The cockpit uses this to work out which station is being looked at.
- * @returns {number}
- */
-export function headYaw() { return yaw; }
-
-/**
  * Switch view. Safe to call at any time, including mid flight.
  * @param {'cockpit'|'chase'} v
  */
@@ -135,33 +128,8 @@ export function toggleView() {
 /** @returns {number} 0 chase, 1 cockpit, fractional while blending */
 export function viewBlend() { return blend; }
 
-/**
- * A station the view has been swung to, in radians, or null when the pilot
- * has the con. While locked the mouse does not turn the head: turning to the
- * workbench is a deliberate act, like changing seats, not something you drift
- * into by resting the mouse.
- * @type {number|null}
- */
-let lookLock = null;
-
-/**
- * Swing the view to a fixed bearing, or hand it back to the mouse.
- * @param {number|null} yawRadians
- */
-export function setLookLock(yawRadians) {
-  lookLock = (typeof yawRadians === 'number') ? yawRadians : null;
-}
-
-/** @returns {boolean} is the view swung to something other than ahead */
-export function isLookLocked() { return lookLock !== null; }
-
-/** How far through the swing we are, 0 settled at the target. @returns {number} */
-export function lookSettle() {
-  return lookLock === null ? 0 : Math.abs(yaw - lookLock);
-}
-
 /** Recentre the head and settle the cabin. Used when a leg starts. */
-export function resetLook() { yaw = 0; pitch = 0; kick = 0; lookLock = null; }
+export function resetLook() { yaw = 0; pitch = 0; kick = 0; }
 
 /**
  * The direction the pilot is looking, in world space. The harvest gun fires
@@ -194,14 +162,13 @@ export function updateFlightCamera(dt, t, vx, vy, look, speedFrac) {
                                 : Math.max(blendTarget, blend - step);
   }
 
-  // Ease the head toward where the mouse is pointing, unless the pilot has
-  // turned to a station, in which case the swing owns the head until they
-  // turn back. The swing is slower than free look so it reads as the chair
-  // coming round rather than a cut.
-  const free = lookLock === null;
-  const k = Math.min(1, dt * (free ? CAMERA.look.smoothing : CAMERA.look.swingSpeed));
-  yaw += ((free ? look.yaw : lookLock) - yaw) * k;
-  pitch += ((free ? look.pitch : 0) - pitch) * k;
+  // Ease the head toward where the mouse is pointing. Nothing else ever owns
+  // it: the pilot's chair used to swing round to a bench and lock the view
+  // there, which left a child staring sideways at a wall while the ship flew
+  // on, and the workshop is a panel now for exactly that reason.
+  const k = Math.min(1, dt * CAMERA.look.smoothing);
+  yaw += (look.yaw - yaw) * k;
+  pitch += (look.pitch - pitch) * k;
 
   /* ---------- cockpit rig ---------- */
   const ck = CAMERA.cockpit;

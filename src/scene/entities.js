@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { ORE, ORE_KEYS, ROCKS, FOES, FX, SHIP } from '../data.js';
 import { world, matte } from './setup.js';
 import { shipPos, shipFwd, shipRight, shipUp } from '../flight/pose.js';
+import { mulberry32 } from './sky/noise.js';
 
 /** Scratch for placing things around the ship. Never allocated in a loop. */
 const _at = new THREE.Vector3();
@@ -41,6 +42,7 @@ function about(ahead, right, up) {
 /** @type {THREE.Mesh[]} */ export const bolts = [];
 /** @type {THREE.Mesh[]} */ export const slugs = [];
 /** @type {THREE.Points[]} */ export const puffs = [];
+/** @type {THREE.Mesh[]} pieces of a chunk the beam has broken up */ export const shards = [];
 
 /* ============================================================
    SHARED ASSETS
@@ -51,52 +53,215 @@ function about(ahead, right, up) {
 
 /* ---------- ore chunks ---------- */
 
+/*
+ * ORE IS ROCK, AND NO TWO PIECES OF ROCK ARE ALIKE.
+ *
+ * A chunk used to be one of three caltrops: twelve identical spikes on a
+ * ball, every one the same from every side. They were made that way so a
+ * child would not mistake them for something safe to bump, and they did that
+ * job, but a sky full of them read as a sky full of the same prop. Ore that
+ * has been drifting in an atmosphere should look like something that broke
+ * off something bigger.
+ *
+ * So each one is GROWN rather than modelled. A ball is pushed in and out by
+ * noise, so it is lumpy the way a stone is lumpy. A few flat cuts are taken
+ * off it, so it has faces where it sheared. One or two smaller lumps are
+ * fused onto its side, so it is a clump and not a pebble. And crystals of the
+ * ore itself stand out of it, which is what says what it is worth: the stone
+ * is stone coloured with a cast of the ore, and the crystals and the seams
+ * through it are the ore's own colour at full strength.
+ *
+ * A set of these is grown per ore when the module loads, from a seed, so the
+ * same set is grown every time and nothing is built while she is flying.
+ * Every chunk in the sky is one of them, turned some way round.
+ *
+ * What says "do not fly into this" is no longer the silhouette. It is the
+ * glow a chunk takes on when it is on a line with her (`setRockDanger`),
+ * which was always the honest warning: a spike says every chunk is a danger,
+ * and the glow says THIS one is.
+ */
+
+const _rv = new THREE.Vector3();
+const _rq = new THREE.Quaternion();
+const _rm = new THREE.Matrix4();
+const _rc = new THREE.Color();
+
+/** A number from three integers and a seed, 0 to 1. The lattice the noise sits on. */
+function lattice(x, y, z, seed) {
+  let h = seed | 0;
+  h = Math.imul(h ^ x, 0x85EBCA6B); h ^= h >>> 15;
+  h = Math.imul(h ^ y, 0xC2B2AE35); h ^= h >>> 13;
+  h = Math.imul(h ^ z, 0x27D4EB2F); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Smooth noise through space, 0 to 1. Only ever run at load. */
+function noise3(x, y, z, seed) {
+  const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
+  const fx = x - x0, fy = y - y0, fz = z - z0;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), sz = fz * fz * (3 - 2 * fz);
+  const at = (i, j, k) => lattice(x0 + i, y0 + j, z0 + k, seed);
+  const mix = (p, q, t) => p + (q - p) * t;
+  return mix(
+    mix(mix(at(0, 0, 0), at(1, 0, 0), sx), mix(at(0, 1, 0), at(1, 1, 0), sx), sy),
+    mix(mix(at(0, 0, 1), at(1, 0, 1), sx), mix(at(0, 1, 1), at(1, 1, 1), sx), sy),
+    sz);
+}
+
 /**
- * Build a spiked chunk.
+ * One lump of stone, as loose triangles: positions and a colour per corner.
  *
- * The old chunk was a smooth twenty sided pebble, which is exactly what a
- * child reads as "safe to bump into". These are caltrops: twelve sharp points
- * on a pulled in body, so the silhouette says do not touch before anyone has
- * to be told.
+ * @param {function():number} rng
+ * @param {number} seed what its particular lumpiness is rolled from
+ * @param {number} detail how finely the ball is cut before it is pushed about
+ * @param {THREE.Color} stone @param {THREE.Color} ore
+ * @param {number[]} pos @param {number[]} col written to
+ * @param {THREE.Matrix4} place where in the clump this lump sits
+ */
+function growLump(rng, seed, detail, stone, ore, pos, col, place) {
+  const R = ROCKS.shape;
+  const ball = new THREE.IcosahedronGeometry(1, detail);
+  const p = ball.attributes.position;
+
+  // Where it sheared. Anything proud of one of these planes is cut back to it.
+  const cuts = [];
+  const nCuts = R.cuts[0] + Math.floor(rng() * (R.cuts[1] - R.cuts[0] + 1));
+  for (let i = 0; i < nCuts; i++) {
+    const u = rng() * 2 - 1, t = rng() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+    cuts.push([s * Math.cos(t), u, s * Math.sin(t), R.cutDepth[0] + rng() * (R.cutDepth[1] - R.cutDepth[0])]);
+  }
+  // Longer one way than another, as a broken thing is.
+  const sx = R.squash[0] + rng() * (R.squash[1] - R.squash[0]);
+  const sy = R.squash[0] + rng() * (R.squash[1] - R.squash[0]);
+  const sz = R.squash[0] + rng() * (R.squash[1] - R.squash[0]);
+
+  const corner = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  for (let i = 0; i < p.count; i += 3) {
+    let cx = 0, cy = 0, cz = 0;
+    for (let k = 0; k < 3; k++) {
+      // Displaced by where it POINTS, so the three copies of a shared corner
+      // all land in the same place and the skin has no cracks in it.
+      const v = corner[k].fromBufferAttribute(p, i + k).normalize();
+      let r = 1
+        + (noise3(v.x * R.lumpScale + 7, v.y * R.lumpScale + 3, v.z * R.lumpScale + 5, seed) - 0.5) * R.lump
+        + (noise3(v.x * R.pitScale + 1, v.y * R.pitScale + 9, v.z * R.pitScale + 4, seed + 31) - 0.5) * R.pit;
+      for (let c = 0; c < cuts.length; c++) {
+        const along = v.x * cuts[c][0] + v.y * cuts[c][1] + v.z * cuts[c][2];
+        if (along > 0 && r * along > cuts[c][3]) r = cuts[c][3] / along;
+      }
+      v.multiplyScalar(r);
+      v.set(v.x * sx, v.y * sy, v.z * sz);
+      cx += v.x; cy += v.y; cz += v.z;
+    }
+
+    // One colour to a face. Mostly stone, a little lighter and darker from
+    // face to face, with seams of the ore running through where a second
+    // noise says so.
+    const seam = noise3(cx * R.seamScale, cy * R.seamScale, cz * R.seamScale, seed + 77);
+    const shade = R.shade[0] + rng() * (R.shade[1] - R.shade[0]);
+    if (seam > R.seamAbove) _rc.copy(ore).multiplyScalar(R.oreLift);
+    else _rc.copy(stone).multiplyScalar(shade);
+
+    for (let k = 0; k < 3; k++) {
+      const v = corner[k].applyMatrix4(place);
+      pos.push(v.x, v.y, v.z);
+      col.push(_rc.r, _rc.g, _rc.b);
+    }
+  }
+}
+
+/** A crystal of the ore, standing out of the stone along `dir`. */
+function growCrystal(rng, dir, ore, pos, col) {
+  const R = ROCKS.shape;
+  const gem = new THREE.OctahedronGeometry(1, 0);
+  const p = gem.attributes.position;
+  const len = R.crystalLength[0] + rng() * (R.crystalLength[1] - R.crystalLength[0]);
+  const wide = len * R.crystalWidth;
+  _rq.setFromUnitVectors(_rv.set(0, 1, 0), dir);
+  _rm.compose(dir.clone().multiplyScalar(R.crystalRoot), _rq, new THREE.Vector3(wide, len, wide));
+  for (let i = 0; i < p.count; i++) {
+    _rv.fromBufferAttribute(p, i).applyMatrix4(_rm);
+    pos.push(_rv.x, _rv.y, _rv.z);
+    // Brighter toward the tip, which is what makes it read as a crystal.
+    const lift = R.oreLift * (0.75 + 0.45 * Math.max(0, p.getY(i)));
+    col.push(ore.r * lift, ore.g * lift, ore.b * lift);
+  }
+}
+
+/**
+ * Grow one chunk of ore: a main lump, some smaller ones fused to it, and a
+ * few crystals.
  *
- * @param {number} spike how far the points are pushed out
- * @param {number} body  how far the faces between them are pulled in
+ * @param {function():number} rng
+ * @param {number} oreColour
  * @returns {THREE.BufferGeometry}
  */
-function jaggedGeo(spike, body) {
-  const geo = new THREE.IcosahedronGeometry(1, 1);
-  const pos = geo.attributes.position;
+function growRock(rng, oreColour) {
+  const R = ROCKS.shape;
+  const ore = new THREE.Color(oreColour);
+  // Stone with a cast of the ore in it, so the kind can be told from the body
+  // of the thing as well as from its crystals.
+  const stone = new THREE.Color(R.stone).lerp(ore, R.stoneTint);
+  const pos = [], col = [];
 
-  // The twelve points of the parent icosahedron. Subdivision leaves vertices
-  // sitting exactly on these directions, so they can be picked out by dot
-  // product and pushed outward while the midpoints between them pull in.
-  const t = (1 + Math.sqrt(5)) / 2;
-  const spikes = [];
-  const seed = [
-    [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
-    [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
-    [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]
-  ];
-  for (let i = 0; i < seed.length; i++) {
-    spikes.push(new THREE.Vector3(seed[i][0], seed[i][1], seed[i][2]).normalize());
+  _rm.identity();
+  growLump(rng, (rng() * 1e9) | 0, 2, stone, ore, pos, col, _rm);
+
+  let extra = 0;
+  for (let i = 0; i < R.fused.length; i++) if (rng() < R.fused[i]) extra++;
+  for (let i = 0; i < extra; i++) {
+    const u = rng() * 2 - 1, t = rng() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+    const size = R.fusedSize[0] + rng() * (R.fusedSize[1] - R.fusedSize[0]);
+    const out = R.fusedOut[0] + rng() * (R.fusedOut[1] - R.fusedOut[0]);
+    _rq.setFromEuler(new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28));
+    const place = new THREE.Matrix4().compose(
+      new THREE.Vector3(s * Math.cos(t) * out, u * out, s * Math.sin(t) * out),
+      _rq, new THREE.Vector3(size, size, size));
+    growLump(rng, (rng() * 1e9) | 0, 1, stone, ore, pos, col, place);
   }
 
-  const v = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).normalize();
-    let len = body;
-    for (let s = 0; s < spikes.length; s++) {
-      if (v.dot(spikes[s]) > 0.999) { len = spike; break; }
-    }
-    pos.setXYZ(i, v.x * len, v.y * len, v.z * len);
+  const gems = R.crystals[0] + Math.floor(rng() * (R.crystals[1] - R.crystals[0] + 1));
+  for (let i = 0; i < gems; i++) {
+    const u = rng() * 2 - 1, t = rng() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+    growCrystal(rng, new THREE.Vector3(s * Math.cos(t), u, s * Math.sin(t)), ore, pos, col);
   }
-  pos.needsUpdate = true;
+
+  /*
+   * Brought to a known size. What collides is a ball of the chunk's own
+   * scale, so the stone is centred on its own middle and fitted so its
+   * furthest point is `extent` scales out: it may poke a little past the ball
+   * that hits, never far, and never the three quarters of a length the old
+   * spikes did.
+   */
+  let mx = 0, my = 0, mz = 0;
+  const n = pos.length / 3;
+  for (let i = 0; i < pos.length; i += 3) { mx += pos[i]; my += pos[i + 1]; mz += pos[i + 2]; }
+  mx /= n; my /= n; mz /= n;
+  let far = 0;
+  for (let i = 0; i < pos.length; i += 3) {
+    pos[i] -= mx; pos[i + 1] -= my; pos[i + 2] -= mz;
+    far = Math.max(far, Math.hypot(pos[i], pos[i + 1], pos[i + 2]));
+  }
+  const fit = R.extent / far;
+  for (let i = 0; i < pos.length; i++) pos[i] *= fit;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
   geo.computeVertexNormals();
+  geo.computeBoundingSphere();
   return geo;
 }
 
-// Three silhouettes so a field of chunks does not read as one repeated prop.
-const rockGeos = ROCKS.jagged.map(j => jaggedGeo(j[0], j[1]));
+/** The grown set, by ore: `ROCKS.shape.variants` different chunks of each. */
+const rockGeos = {};
+{
+  const rng = mulberry32(ROCKS.shape.seed);
+  ORE_KEYS.forEach(k => {
+    rockGeos[k] = [];
+    for (let i = 0; i < ROCKS.shape.variants; i++) rockGeos[k].push(growRock(rng, ORE[k].col));
+  });
+}
 
 /** Normal chunk, one per ore type. */
 const rockMats = {};
@@ -104,14 +269,17 @@ const rockMats = {};
 const rockDangerMats = {};
 
 ORE_KEYS.forEach(k => {
+  // White, because the colour is in the stone itself now, corner by corner.
+  // The ore's own glow is kept, lower, so a chunk still carries through the
+  // murk in its colour and can be told for what it is a long way off.
   rockMats[k] = new THREE.MeshStandardMaterial({
-    color: ORE[k].col, roughness: 0.55, metalness: 0.5, flatShading: true,
-    emissive: ORE[k].col, emissiveIntensity: 0.28
+    color: 0xffffff, vertexColors: true, roughness: 0.78, metalness: 0.12, flatShading: true,
+    emissive: ORE[k].col, emissiveIntensity: ROCKS.shape.glow
   });
-  // Keeps the ore's own colour so it is still identifiable, but glows hot.
+  // Keeps the stone's own colours so it is still identifiable, but glows hot.
   // The emissive intensity is pulsed once per frame for the whole set.
   rockDangerMats[k] = new THREE.MeshStandardMaterial({
-    color: ORE[k].col, roughness: 0.4, metalness: 0.5, flatShading: true,
+    color: 0xffffff, vertexColors: true, roughness: 0.6, metalness: 0.12, flatShading: true,
     emissive: 0xff4d2e, emissiveIntensity: 1.0
   });
 });
@@ -134,8 +302,9 @@ export function pulseRockDanger(t) {
 const slugGeo = new THREE.CylinderGeometry(0.14, 0.14, 2.6, 6);
 const slugMat = new THREE.MeshBasicMaterial({ color: 0xbdf5d8 });
 
-const boltGeo = new THREE.SphereGeometry(0.36, 8, 6);
-const boltMat = new THREE.MeshBasicMaterial({ color: 0xff5a3c });
+// Drawn bigger than it hits, and never fogged. See FOES.bolt.drawRadius.
+const boltGeo = new THREE.SphereGeometry(FOES.bolt.drawRadius, 10, 8);
+const boltMat = new THREE.MeshBasicMaterial({ color: FOES.bolt.colour, fog: false });
 
 /* ---------- hostiles ---------- */
 
@@ -212,7 +381,7 @@ const foeMats = {
    * distance, and it must not look like anything else in the game.
    */
   stingerAiming: new THREE.MeshStandardMaterial({
-    color: 0xfff1c4,
+    color: 0xffd9fb,
     emissive: FOES.stinger.aimColour,
     emissiveIntensity: 3.2,
     roughness: 0.25
@@ -224,9 +393,9 @@ const foeMats = {
   }),
   grabberBody: matte(FOES.grabber.colour, FOES.grabber.colour),
   grabberRing: matte(0x2b1440),
-  grabberEye: matte(0xffb03a, 0xffb03a),
+  grabberEye: matte(FOES.grabber.eyeColour, FOES.grabber.eyeColour),
   grabberHopper: matte(0x24123a),
-  claw: matte(0xe8c27a),
+  claw: matte(FOES.grabber.clawColour, FOES.grabber.clawColour),
   /** claws swap to this while the grabber is latched, so it screams shoot me */
   clawLatched: new THREE.MeshStandardMaterial({
     color: FOES.grabber.latchColour,
@@ -276,7 +445,8 @@ export function spawnRock(x, y, z, ore) {
   const key = ore && ORE[ore] ? ore : ORE_KEYS[(Math.random() * ORE_KEYS.length) | 0];
   const r = ROCKS.radiusMin + Math.random() * (ROCKS.radiusMax - ROCKS.radiusMin);
 
-  const m = new THREE.Mesh(rockGeos[(Math.random() * rockGeos.length) | 0], rockMats[key]);
+  const grown = rockGeos[key];
+  const m = new THREE.Mesh(grown[(Math.random() * grown.length) | 0], rockMats[key]);
   m.scale.setScalar(r);
 
   if (x === undefined) {
@@ -300,7 +470,14 @@ export function spawnRock(x, y, z, ore) {
   m.userData = {
     kind: 'rock',
     ore: key,
-    hp: 1,
+    /** slugs it can take before the gun breaks it. The beam does not use this. */
+    hp: ROCKS.gunHits,
+    /** its full scale, before the mining beam has taken any of it off */
+    size: r,
+    /** seconds of beam it has had so far. Kept if the beam slips off. */
+    cut: 0,
+    /** how many times it has shed pieces on the way through. See ROCKS.shards. */
+    broke: 0,
     r: r + 0.5,
     hitR,
     warnR: hitR * ROCKS.warnScale,
@@ -312,6 +489,59 @@ export function spawnRock(x, y, z, ore) {
   world.add(m);
   rocks.push(m);
   return m;
+}
+
+/** @type {THREE.Mesh[]} */ const shardPool = [];
+
+/**
+ * Break pieces off a chunk.
+ *
+ * A CHUNK COMES APART, IT DOES NOT VANISH. Under the beam it sheds a few
+ * pieces as it is cut, and when it finally gives the whole of it flies to
+ * bits. Some of those pieces are rubble and tumble away into the sky. The
+ * rest are the ore, and they turn and stream back to the ship, which is what
+ * says the hold has it: mining is breaking a thing up AND gathering it in,
+ * and both halves ought to be seen.
+ *
+ * Each piece is one of the grown chunk shapes at a fraction of the size, in
+ * the same stone, so the bits look like bits of the thing they came from.
+ * Pooled: a leg breaks up a great many chunks and builds nothing for it.
+ *
+ * @param {THREE.Vector3} at where the chunk is
+ * @param {string} ore what it was
+ * @param {number} size the chunk's own scale
+ * @param {number} count how many pieces
+ * @param {number} home how many of them are ore coming aboard, 0 to 1
+ */
+export function spawnShards(at, ore, size, count, home) {
+  const R = ROCKS.shards;
+  const grown = rockGeos[ore] || rockGeos[ORE_KEYS[0]];
+  for (let i = 0; i < count; i++) {
+    let m = shardPool.pop();
+    if (!m) {
+      m = new THREE.Mesh(grown[0], rockMats[ore] || rockMats[ORE_KEYS[0]]);
+      m.userData = { shard: true, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0, ttl: 1, size: 1, home: false };
+    }
+    m.geometry = grown[(Math.random() * grown.length) | 0];
+    m.material = rockMats[ore] || rockMats[ORE_KEYS[0]];
+
+    const u = m.userData;
+    // Thrown off in every direction, from somewhere inside the chunk.
+    const a = Math.random() * Math.PI * 2, y = Math.random() * 2 - 1, s = Math.sqrt(1 - y * y);
+    u.vel.set(s * Math.cos(a), y, s * Math.sin(a));
+    m.position.copy(at).addScaledVector(u.vel, size * 0.45);
+    u.vel.multiplyScalar(R.speed[0] + Math.random() * (R.speed[1] - R.speed[0]));
+    u.spin.set(Math.random() * 6 - 3, Math.random() * 6 - 3, Math.random() * 6 - 3);
+    u.size = size * (R.size[0] + Math.random() * (R.size[1] - R.size[0]));
+    u.life = 0;
+    u.ttl = R.ttl[0] + Math.random() * (R.ttl[1] - R.ttl[0]);
+    u.home = i < count * home;
+    m.scale.setScalar(u.size);
+    m.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+
+    world.add(m);
+    shards.push(m);
+  }
 }
 
 /**
@@ -388,6 +618,14 @@ export function spawnFoe(type) {
      * that makes a bolt something a child can get out of the way of.
      */
     aiming: 0,
+    /**
+     * Seconds left of swinging wide, for a stinger that has broken off its
+     * run, and the heading it chose to go out on. See `updateFoes`.
+     */
+    breaking: 0,
+    breakDir: new THREE.Vector3(),
+    /** how many times it has broken off, so one that has had its pass can give up */
+    passes: 0,
     /**
      * The way it is actually flying, as opposed to the way the ship happens
      * to be. It steers this toward her at its own limited rate, so a drifter
@@ -769,13 +1007,14 @@ export function despawn(o) {
   if (!o.parent) return;
   world.remove(o);
   if (o.isPoints) puffPool.push(o);
+  else if (o.userData.shard) shardPool.push(o);
   else if (o.geometry === slugGeo) slugPool.push(o);
   else if (o.geometry === boltGeo) boltPool.push(o);
 }
 
 /** Empty every list. Used when a leg begins or ends. */
 export function clearWorld() {
-  const lists = [rocks, foes, bolts, slugs, puffs];
+  const lists = [rocks, foes, bolts, slugs, puffs, shards];
   for (let i = 0; i < lists.length; i++) {
     const list = lists[i];
     for (let j = 0; j < list.length; j++) despawn(list[j]);

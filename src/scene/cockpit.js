@@ -1,14 +1,16 @@
 /**
- * The cockpit: a glass capsule in a brass rib cage, with three stations in it.
+ * The cockpit: a glass capsule in a brass rib cage, slung under the gas bag.
  *
  * This is a real object in the world, parented to the hull, not a screen
  * overlay. It parallaxes when the ship banks, it is lit by the same sun as
  * everything else, and the amber of the gas giant lands on the brass.
  *
- * The cabin is a PLACE, not a dashboard. The pilot flies looking dead ahead at
- * the flight console, turns left to the workbench and right to the maintenance
- * bay, using the free look that is already on the mouse. One key does the work
- * at whichever station the pilot is facing.
+ * The cabin SHOWS things and does nothing. The pilot flies looking dead ahead
+ * at the flight console, with a workbench to the left and a repair rig to the
+ * right, and none of it takes a key. It used to: Q and E swung the chair round
+ * to a bench and a second key did the work there. That is a panel on the HUD
+ * now, `ui/workshop.js`, for the reasons given at the top of that file, and
+ * what the benches do instead is light up when the panel has something ready.
  *
  * It also wears the damage. Hull is the one number a child has to track, so it
  * is written across the canopy in cracks, across the coaming in warning lamps,
@@ -17,36 +19,36 @@
  * The group origin IS the pilot's eye, so every part below is positioned in eye
  * relative coordinates. Keep it in step with CAMERA.cockpit.offset.
  *
- * CONVENTION used throughout this file: a station angle is head yaw in radians,
- * POSITIVE TO THE LEFT, matching CAMERA.look and camera.js. A point at angle a
- * and radius r sits at (-sin a * r, y, -cos a * r).
+ * CONVENTION used throughout this file: an angle round the cabin is a yaw in
+ * radians, POSITIVE TO THE LEFT, matching CAMERA.look and camera.js. A point at
+ * angle a and radius r sits at (-sin a * r, y, -cos a * r).
  */
 
 import * as THREE from 'three';
-import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES } from '../data.js';
+import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES, FLIGHT_WORK } from '../data.js';
 import { nav } from '../flight/nav.js';
 import { ship } from './ship.js';
 import { S, oreTotal } from '../state.js';
-import { on, emit } from '../bus.js';
-import { headYaw, setLookLock } from './camera.js';
-import { touchActive } from '../flight/input.js';
-import * as economy from '../economy.js';
+import { on } from '../bus.js';
+import { workshopState, PATCH_ROW } from '../workshop-rows.js';
+import { mulberry32 } from './sky/noise.js';
 
 /** @type {THREE.Group} */
 export let cockpit = null;
 
 const DEG = Math.PI / 180;
-const ST = COCKPIT.stations;
+const BN = COCKPIT.benches;
+const MO = COCKPIT.motion;
 const DM = COCKPIT.damage;
 
 const MONO = '"Share Tech Mono", ui-monospace, monospace';
 const STENCIL = '"Black Ops One", Impact, sans-serif';
 
-/** Motion that is decoration rather than information is switched off for these players. */
-const reduceMotion =
-  typeof window !== 'undefined' && window.matchMedia
-    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    : false;
+/**
+ * Motion that is decoration rather than information is switched off for the
+ * players who asked for that. Kept up to date by `watchReducedMotion`.
+ */
+let reduceMotion = false;
 
 /** Instruments that need per frame updates. */
 const inst = {
@@ -67,15 +69,20 @@ const hud = { canvas: null, ctx: null, tex: null, mesh: null, lastText: '' };
 /** The compass card, its dock pip and the height readout under it. */
 const compass = { tex: null, pip: null, readCtx: null, readTex: null, lastRead: null };
 
-/** The three stations, pilot first. @type {Array<Object>} */
-const stations = [];
-
-/** The station the pilot is turned to right now. @type {Object|null} */
-let focused = null;
-
-/** Runtime touch controls. Only ever shown to a player using a finger. */
-let touchBar = null;
-let touchBarOn = false;
+/**
+ * The parts of the two benches that light up or move when the workshop has
+ * work on. `slots` are the recipe moulds, one per recipe.
+ */
+const work = {
+  /** @type {Array<{id:string, holder:THREE.Group, padMat:THREE.Material, ringMat:THREE.Material, baseY:number, flash:number}>} */
+  slots: [],
+  craftSign: null,
+  repairSign: null,
+  hopperMat: null,
+  wheel: null,
+  wheelSpin: 0,
+  rigFlash: 0
+};
 
 /** Everything that shows battle damage. */
 const dmg = {
@@ -152,24 +159,6 @@ function canvasTexture(w, h) {
   return { canvas, ctx, tex };
 }
 
-/** Rivets round a drawn plate, because everything on this ship is bolted on. */
-function rivets(g, w, h, inset, step) {
-  g.fillStyle = 'rgba(0,0,0,0.55)';
-  for (let x = inset; x <= w - inset; x += step) {
-    g.beginPath(); g.arc(x, inset, 3.2, 0, Math.PI * 2); g.fill();
-    g.beginPath(); g.arc(x, h - inset, 3.2, 0, Math.PI * 2); g.fill();
-  }
-  for (let y = inset + step; y <= h - inset - step; y += step) {
-    g.beginPath(); g.arc(inset, y, 3.2, 0, Math.PI * 2); g.fill();
-    g.beginPath(); g.arc(w - inset, y, 3.2, 0, Math.PI * 2); g.fill();
-  }
-}
-
-/** @param {number} col @returns {string} css hex */
-function css(col) {
-  return '#' + col.toString(16).padStart(6, '0');
-}
-
 /* ============================================================
    BUILD
    ============================================================ */
@@ -205,7 +194,7 @@ export function buildCockpit() {
   buildConsole(brass, panel, dark);
   buildHud();
   buildCompass();
-  buildStations(brass, dark);
+  buildBenches(brass, dark);
   buildDamage(brass);
 
   // Without this the console is a black silhouette against a bright sky,
@@ -439,7 +428,7 @@ function buildConsole(brass, panel, dark) {
     const lamp = new THREE.Mesh(oreGeo, new THREE.MeshStandardMaterial({
       color: col, emissive: col, emissiveIntensity: 0.2, roughness: 0.4
     }));
-    lamp.position.copy(arc(v, (i - 1) * 5.2 * DEG, cr - 0.055, COCKPIT.consoleY + 0.036));
+    lamp.position.copy(arc(v, (i - (ORE_KEYS.length - 1) / 2) * COCKPIT.oreLampSpreadDeg * DEG, cr - 0.055, COCKPIT.consoleY + 0.036));
     cockpit.add(lamp);
     inst.oreLamps.push(lamp);
   }
@@ -982,181 +971,86 @@ function updateCompass(flying) {
 }
 
 /* ============================================================
-   THE THREE STATIONS
+   THE WORKBENCH AND THE REPAIR RIG
    ============================================================ */
 
 /**
- * Build the workbench and the maintenance bay, and the two signs on the console
- * that tell the pilot they are there.
+ * The two benches either side of the pilot, and the two signs on the coaming
+ * that point at them.
+ *
+ * SET DRESSING, and on purpose. The work used to be done here, with the chair
+ * swung round and a lit board over each bench, and it moved to the workshop
+ * panel because a child could not get at it. The furniture stayed. It is what
+ * makes the cabin a place somebody works in, and it still tells the truth:
+ * `updateBenches` lights it from the same rows the panel draws.
  */
-function buildStations(brass, dark) {
-  // The pilot station is the console, already built. It is listed here so the
-  // focus logic has one shape for all three.
-  stations.push({
-    id: 'pilot',
-    yaw: 0,
-    half: ST.pilotHalfDeg * DEG,
-    ease: 1,
-    flash: 0,
-    lit: [],
-    boardMat: null,
-    ctx: null,
-    tex: null,
-    lastKey: '',
-    signMat: null
-  });
+function buildBenches(brass, dark) {
+  buildMoulds(buildBench(BN.craftYaw * DEG, brass));
+  buildRepairRig(buildBench(BN.repairYaw * DEG, brass), brass, dark);
 
-  stations.push(buildWorkStation('craft', ST.craftYaw * DEG, 'WORKBENCH', brass, dark));
-  stations.push(buildWorkStation('repair', ST.repairYaw * DEG, 'REPAIR BAY', brass, dark));
-
-  // Signs at the edge of the console, pointing the way. Without these a child
-  // has no reason to ever turn their head.
-  stations[1].signMat = addSign(ST.signYaw * DEG, 'WORKBENCH', -1);
-  stations[2].signMat = addSign(-ST.signYaw * DEG, 'REPAIR BAY', 1);
+  /*
+   * They used to read WORKBENCH and REPAIR BAY, with an arrow each, because
+   * they pointed at a seat she could turn to. There is nothing to turn to
+   * now: the work is done from the workshop panel, on E. So they say what
+   * they light up FOR, and carry the key that does it. Left lights when there
+   * is cargo to build, right when the hull wants patching and can be.
+   */
+  work.craftSign = addSign(BN.signYaw * DEG, 'BUILD CARGO', -1);
+  work.repairSign = addSign(-BN.signYaw * DEG, 'PATCH HULL', 1);
 }
 
 /**
- * One side station: a bench, a lit sign board above it, and whatever tools the
- * job needs on the bench top.
- *
- * @param {'craft'|'repair'} id
+ * One bench: a top, a brass rail along its near edge, and legs to the deck.
  * @param {number} yaw radians, positive to the left
- * @param {string} title stencil name on the board
- * @returns {Object} station record
+ * @returns {THREE.Group} the bench, with its top surface at benchThickness / 2
  */
-function buildWorkStation(id, yaw, title, brass, dark) {
+function buildBench(yaw, brass) {
   const v = new THREE.Vector3();
 
-  const st = {
-    id,
-    yaw,
-    half: ST.focusHalfDeg * DEG,
-    ease: 0,
-    flash: 0,
-    title,
-    lit: [],
-    fade: [],
-    slots: [],
-    wheel: null,
-    wheelSpin: 0,
-    hopperMat: null,
-    boardGroup: null,
-    boardMat: null,
-    ctx: null,
-    tex: null,
-    lastKey: '',
-    signMat: null
-  };
-
-  /* ---------- the sign board ---------- */
-
-  // The whole fitting lives in one group so it can be faded out and then
-  // dropped from the draw entirely. A board that is merely dimmed still hangs
-  // in the pilot's periphery as a wall of half legible text, which on a wide
-  // window is most of what frames the forward view. See ST.boardRadius for why
-  // moving it further round cannot fix that on its own.
-  const board = new THREE.Group();
-  board.position.copy(arc(v, yaw, ST.boardRadius, ST.boardY));
-  board.visible = false;
-  faceEye(board);
-  cockpit.add(board);
-  st.boardGroup = board;
-
-  const { ctx, tex } = canvasTexture(512, 350);
-  st.ctx = ctx;
-  st.tex = tex;
-
-  st.boardMat = new THREE.MeshStandardMaterial({
-    map: tex, emissive: 0xffffff, emissiveMap: tex,
-    emissiveIntensity: ST.dimEmissive, roughness: 0.7, metalness: 0.05,
-    transparent: true, opacity: 0
-  });
-
-  // Boards paint themselves on a key change, so a font arriving late is dealt
-  // with by forgetting the key rather than by drawing anything here.
-  repaints.push(() => { st.lastKey = ''; });
-
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(ST.boardWidth, ST.boardHeight), st.boardMat);
-  face.position.z = 0.009;
-  board.add(face);
-
-  // Brass surround and hoods, on one material so the whole fitting comes up
-  // and goes away together.
-  const trim = new THREE.MeshStandardMaterial({
-    color: COCKPIT.frameColour, roughness: 0.45, metalness: 0.75,
-    emissive: COCKPIT.frameColour, emissiveIntensity: 0,
-    transparent: true, opacity: 0
-  });
-  st.lit.push(trim);
-  st.fade = [st.boardMat, trim];
-
-  // A flat backing plate rather than a box: a transparent box shows its own
-  // far faces through its near ones while it fades, and the 14 mm of lip was
-  // never going to be missed from three quarters of a metre away.
-  const frame = new THREE.Mesh(
-    new THREE.PlaneGeometry(ST.boardWidth + 0.022, ST.boardHeight + 0.022), trim
-  );
-  frame.position.z = 0.002;
-  board.add(frame);
-
-  // Two hooded lamps over the board, the give away that a station is live.
-  const hoodGeo = new THREE.ConeGeometry(0.016, 0.024, 8, 1, true);
-  for (let s = -1; s <= 1; s += 2) {
-    const hood = new THREE.Mesh(hoodGeo, trim);
-    hood.position.set(s * ST.boardWidth * 0.34, ST.boardHeight * 0.5 + 0.024, 0.02);
-    hood.rotation.x = Math.PI * 0.62;
-    board.add(hood);
-  }
-
-  /* ---------- the bench ---------- */
-
   const bench = new THREE.Group();
-  bench.position.copy(arc(v, yaw, ST.benchRadius, ST.benchY));
+  bench.position.copy(arc(v, yaw, BN.benchRadius, BN.benchY));
   bench.rotation.y = yaw;
   cockpit.add(bench);
 
   const top = new THREE.Mesh(
-    new THREE.BoxGeometry(ST.benchWidth, 0.026, ST.benchDepth), dmg.panelMat
+    new THREE.BoxGeometry(BN.benchWidth, BN.benchThickness, BN.benchDepth), dmg.panelMat
   );
   bench.add(top);
 
   const rail = new THREE.Mesh(
-    new THREE.BoxGeometry(ST.benchWidth + 0.016, 0.014, 0.014), brass
+    new THREE.BoxGeometry(BN.benchWidth + 0.016, 0.014, 0.014), brass
   );
-  rail.position.set(0, 0.010, ST.benchDepth * 0.5);
+  rail.position.set(0, 0.010, BN.benchDepth * 0.5);
   bench.add(rail);
 
   // Legs down to the deck, so the bench is furniture and not a floating slab.
-  const legGeo = new THREE.CylinderGeometry(0.008, 0.010, 0.14, 6);
+  const legGeo = new THREE.CylinderGeometry(0.008, 0.010, BN.benchLegDrop, 6);
   for (let s = -1; s <= 1; s += 2) {
     const leg = new THREE.Mesh(legGeo, brass);
-    leg.position.set(s * ST.benchWidth * 0.42, -0.083, 0);
+    leg.position.set(s * BN.benchWidth * 0.42, -(BN.benchThickness + BN.benchLegDrop) * 0.5, 0);
     bench.add(leg);
   }
 
-  if (id === 'craft') buildMoulds(st, bench, brass);
-  else buildRepairRig(st, bench, brass, dark);
-
-  return st;
+  return bench;
 }
 
 /**
  * Three moulds on the workbench, one per recipe, each in the colour of the
- * good it beats out. The one the bench would build next stands lit and raised,
- * which is the whole interface: no menu, one key.
+ * good it beats out. A mould whose recipe can be built right now stands lit
+ * and raised, so a glance left says the same thing the workshop panel does.
  */
-function buildMoulds(st, bench, brass) {
-  const padGeo = new THREE.CylinderGeometry(0.032, 0.038, 0.018, 6);
-  const ringGeo = new THREE.TorusGeometry(0.046, 0.005, 6, 18);
+function buildMoulds(bench) {
+  const padGeo = new THREE.CylinderGeometry(BN.mouldRadius, BN.mouldRadius * 1.19, 0.018, 6);
+  const ringGeo = new THREE.TorusGeometry(BN.mouldRingRadius, 0.005, 6, 18);
+  // Everything on the bench is stacked from its top surface.
+  const baseY = BN.benchThickness * 0.5;
 
   for (let i = 0; i < RECIPES.length; i++) {
     const r = RECIPES[i];
-    const col = ST.goodColour[r.id] || 0xc9a227;
+    const col = BN.goodColour[r.id] || COCKPIT.frameColour;
 
-    // The bench top is 26 mm thick and centred on the group, so its surface is
-    // 13 mm up. Everything on the bench is stacked from there.
     const holder = new THREE.Group();
-    holder.position.set((i - (RECIPES.length - 1) / 2) * ST.slotOffsetX, 0.013, 0);
+    holder.position.set((i - (RECIPES.length - 1) / 2) * BN.slotOffsetX, baseY, 0);
     bench.add(holder);
 
     const padMat = new THREE.MeshStandardMaterial({
@@ -1175,12 +1069,12 @@ function buildMoulds(st, bench, brass) {
     ring.position.y = 0.003;
     holder.add(ring);
 
-    st.slots.push({ id: r.id, holder, padMat, ringMat, baseY: 0.013 });
+    work.slots.push({ id: r.id, holder, padMat, ringMat, baseY, flash: 0 });
   }
 }
 
 /** The maintenance rig: a scarred hull plate, a patch hopper and a valve wheel. */
-function buildRepairRig(st, bench, brass, dark) {
+function buildRepairRig(bench, brass, dark) {
   const plate = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.016, 0.10), dark);
   plate.position.set(-0.075, 0.021, 0);
   plate.rotation.z = 0.06;
@@ -1194,13 +1088,14 @@ function buildRepairRig(st, bench, brass, dark) {
     bench.add(riv);
   }
 
-  // The ore hopper. Lights when there is enough of the patch ore aboard.
-  const cost = safeRepairCost();
-  const oreCol = (cost && ORE[cost.ore]) ? ORE[cost.ore].col : 0xe0603f;
-  st.hopperMat = new THREE.MeshStandardMaterial({
+  // The ore hopper, in the colour of the ore a patch is beaten out of. Lights
+  // when a patch would work.
+  const ore = ORE[FLIGHT_WORK.patch.ore];
+  const oreCol = ore ? ore.col : ORE[ORE_KEYS[0]].col;
+  work.hopperMat = new THREE.MeshStandardMaterial({
     color: oreCol, emissive: oreCol, emissiveIntensity: 0, roughness: 0.5
   });
-  const hopper = new THREE.Mesh(new THREE.ConeGeometry(0.030, 0.05, 8), st.hopperMat);
+  const hopper = new THREE.Mesh(new THREE.ConeGeometry(0.030, 0.05, 8), work.hopperMat);
   hopper.position.set(0.062, 0.038, -0.020);
   hopper.rotation.x = Math.PI;
   bench.add(hopper);
@@ -1217,18 +1112,36 @@ function buildRepairRig(st, bench, brass, dark) {
     spoke.rotation.z = i * Math.PI / 3;
     wheel.add(spoke);
   }
-  st.wheel = wheel;
+  work.wheel = wheel;
 }
 
 /**
- * Room for the word on a station sign: the plate inside its border, less the
- * arrow and a margin the other side.
+ * Room for the words on a bench sign: the plate inside its border, less the
+ * key cap on the inboard end and the outboard end the dials stand in front of.
  */
-const SIGN_TEXT_W = 182;
+const SIGN_TEXT_W = 138;
+
+/**
+ * Set a font at the largest size that fits the width, stepping down rather than
+ * letting a substituted face run off the plate.
+ * @param {CanvasRenderingContext2D} g
+ * @param {string} text
+ * @param {number} size starting pixel size
+ * @param {string} family
+ * @param {number} maxW
+ */
+function fitFont(g, text, size, family, maxW) {
+  let s = size;
+  g.font = '600 ' + s + 'px ' + family;
+  while (s > 14 && g.measureText(text).width > maxW) {
+    s -= 2;
+    g.font = '600 ' + s + 'px ' + family;
+  }
+}
 
 /**
  * A small stencil sign on the console coaming with an arrow, pointing at a
- * station off to one side.
+ * bench off to one side.
  * @param {number} yaw radians
  * @param {string} text
  * @param {number} dir -1 arrow points left, 1 points right
@@ -1262,13 +1175,16 @@ function addSign(yaw, text, dir) {
     g.textAlign = dir < 0 ? 'left' : 'right';
     g.fillText(text, dir < 0 ? 62 : 194, 45);
 
-    // Arrow, drawn rather than typed so no font can lose it.
-    g.beginPath();
-    if (dir < 0) { g.moveTo(24, 43); g.lineTo(52, 26); g.lineTo(52, 60); }
-    else { g.moveTo(232, 43); g.lineTo(204, 26); g.lineTo(204, 60); }
-    g.closePath();
+    // The key that opens the workshop, as a key cap. On the INBOARD end of
+    // each sign: the outboard end sits behind the big dials, which is where
+    // the arrow used to be and why half of it was always hidden.
+    const kx = dir < 0 ? 206 : 16;
     g.fillStyle = '#c9a227';
-    g.fill();
+    g.fillRect(kx, 24, 34, 38);
+    g.fillStyle = '#12171a';
+    g.font = '600 28px ' + STENCIL;
+    g.textAlign = 'center';
+    g.fillText('E', kx + 17, 45);
 
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
@@ -1278,269 +1194,14 @@ function addSign(yaw, text, dir) {
 
   const mat = new THREE.MeshStandardMaterial({
     map: tex, emissive: 0xffffff, emissiveMap: tex,
-    emissiveIntensity: 0.3, roughness: 0.7, metalness: 0.1
+    emissiveIntensity: BN.signIdle, roughness: 0.7, metalness: 0.1
   });
 
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(ST.signWidth, ST.signHeight), mat);
-  sign.position.copy(arc(v, yaw, ST.signRadius, ST.signY));
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(BN.signWidth, BN.signHeight), mat);
+  sign.position.copy(arc(v, yaw, BN.signRadius, BN.signY));
   faceEye(sign);
   cockpit.add(sign);
   return mat;
-}
-
-/* ---------- station boards ---------- */
-
-/**
- * Repaint a station board, but only when the words would change. A canvas
- * upload every frame is the kind of thing that quietly costs ten frames a
- * second on a phone.
- * @param {Object} st
- * @param {string|null} pick what the bench would build next
- * @param {boolean} canPatch is a hull patch legal right now
- */
-function refreshBoard(st, pick, canPatch) {
-  if (!st.ctx) return;
-
-  if (st.id === 'craft') {
-    const key = 'c|' + (pick || '-');
-    if (key === st.lastKey) return;
-    st.lastKey = key;
-    drawCraftBoard(st.ctx, pick ? RECIPES.find(x => x.id === pick) : null);
-  } else {
-    const key = 'r|' + S.hull + '/' + S.hullMax + '|' + (canPatch ? 1 : 0);
-    if (key === st.lastKey) return;
-    st.lastKey = key;
-    drawRepairBoard(st.ctx, safeRepairCost(), canPatch);
-  }
-  st.tex.needsUpdate = true;
-}
-
-/**
- * The board is a 512 by 350 canvas mapped onto a plate that subtends about 23
- * degrees across when the pilot is turned to it, so a pixel here is roughly a
- * pixel and a half on a 1600 wide window. That is the whole reason the type is
- * this size: anything smaller stops being readable at a glance, which is the
- * only thing these boards are for.
- */
-const BOARD_W = 512, BOARD_H = 350, BOARD_M = 30;
-/** usable width inside the margins */
-const BOARD_INNER = BOARD_W - BOARD_M * 2;
-
-/**
- * Set a font at the largest size that fits the width, stepping down rather than
- * letting a substituted face run off the plate.
- * @param {CanvasRenderingContext2D} g
- * @param {string} text
- * @param {number} size starting pixel size
- * @param {string} family
- * @param {number} maxW
- */
-function fitFont(g, text, size, family, maxW) {
-  let s = size;
-  g.font = '600 ' + s + 'px ' + family;
-  while (s > 14 && g.measureText(text).width > maxW) {
-    s -= 2;
-    g.font = '600 ' + s + 'px ' + family;
-  }
-}
-
-/** Shared board furniture: plate, bevel, rivets and the stencil eyebrow. */
-function boardPlate(g, caption) {
-  g.clearRect(0, 0, BOARD_W, BOARD_H);
-  const bg = g.createLinearGradient(0, 0, 0, BOARD_H);
-  bg.addColorStop(0, '#2c3439');
-  bg.addColorStop(1, '#171d21');
-  g.fillStyle = bg;
-  g.fillRect(0, 0, BOARD_W, BOARD_H);
-  g.strokeStyle = 'rgba(255,255,255,0.10)';
-  g.lineWidth = 5;
-  g.strokeRect(8, 8, BOARD_W - 16, BOARD_H - 16);
-  rivets(g, BOARD_W, BOARD_H, 19, 62);
-
-  g.textAlign = 'left';
-  g.textBaseline = 'alphabetic';
-  g.font = '600 28px ' + MONO;
-  g.fillStyle = '#c9a227';
-  g.fillText(caption, BOARD_M, 60);
-  g.fillRect(BOARD_M, 74, BOARD_INNER, 3);
-}
-
-/**
- * A pill at the foot of a board carrying the one instruction.
- * @param {CanvasRenderingContext2D} g
- * @param {string} text
- * @param {boolean} ready green when the action will work, red when it will not
- */
-function boardPill(g, text, ready) {
-  const w = BOARD_INNER, h = 64, x = BOARD_M, y = 252;
-  g.fillStyle = ready ? '#16221c' : '#241413';
-  g.fillRect(x, y, w, h);
-  g.strokeStyle = ready ? '#7fd1a6' : '#c4342b';
-  g.lineWidth = 4;
-  g.strokeRect(x, y, w, h);
-  g.fillStyle = ready ? '#bdf5d8' : '#ffb3a3';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  fitFont(g, text, 38, STENCIL, w - 24);
-  g.fillText(text, x + w / 2, y + h / 2 + 2);
-  g.textAlign = 'left';
-  g.textBaseline = 'alphabetic';
-}
-
-/**
- * @param {CanvasRenderingContext2D} g
- * @param {Object|null} recipe the thing the bench would build next
- */
-function drawCraftBoard(g, recipe) {
-  boardPlate(g, 'WORKBENCH');
-
-  if (!recipe) {
-    g.font = '600 46px ' + STENCIL;
-    g.fillStyle = '#8f887a';
-    g.fillText('NOTHING TO', BOARD_M, 148);
-    g.fillText('BUILD YET', BOARD_M, 200);
-    boardPill(g, 'MINE MORE ORE', false);
-    return;
-  }
-
-  const name = recipe.name.toUpperCase();
-  fitFont(g, name, 48, STENCIL, BOARD_INNER);
-  g.fillStyle = '#e9e2d2';
-  g.fillText(name, BOARD_M, 146);
-
-  // The bill of ore, as coloured chips a child can match to the manifest.
-  // Two chips have to share the width, so the chip type is sized from the
-  // longest label rather than fixed.
-  const keys = Object.keys(recipe.cost);
-  const labels = keys.map(k => recipe.cost[k] + ' ' + ORE[k].name.toUpperCase());
-  const pad = 44, gap = 12;
-  let size = 26;
-  g.font = '600 ' + size + 'px ' + MONO;
-  while (size > 14 && chipRun(g, labels, pad, gap) > BOARD_INNER) {
-    size -= 2;
-    g.font = '600 ' + size + 'px ' + MONO;
-  }
-
-  let x = BOARD_M;
-  for (let i = 0; i < keys.length; i++) {
-    const w = g.measureText(labels[i]).width + pad;
-    g.fillStyle = '#0f1315';
-    g.fillRect(x, 172, w, 44);
-    g.fillStyle = css(ORE[keys[i]].col);
-    g.fillRect(x + 10, 186, 16, 16);
-    g.fillStyle = '#e9e2d2';
-    g.fillText(labels[i], x + 34, 203);
-    x += w + gap;
-  }
-
-  boardPill(g, 'PRESS E TO BUILD', true);
-}
-
-/**
- * Total width of a row of ore chips at the current font.
- * @param {CanvasRenderingContext2D} g
- * @param {string[]} labels @param {number} pad @param {number} gap
- * @returns {number}
- */
-function chipRun(g, labels, pad, gap) {
-  let w = -gap;
-  for (let i = 0; i < labels.length; i++) w += g.measureText(labels[i]).width + pad + gap;
-  return w;
-}
-
-/**
- * @param {CanvasRenderingContext2D} g
- * @param {{ore:string, amount:number, hull:number}|null} cost
- * @param {boolean} can
- */
-function drawRepairBoard(g, cost, can) {
-  boardPlate(g, 'REPAIR BAY');
-
-  const frac = S.hullMax > 0 ? Math.max(0, Math.min(1, S.hull / S.hullMax)) : 0;
-
-  const big = 'HULL ' + Math.round(S.hull);
-  fitFont(g, big, 58, STENCIL, BOARD_INNER);
-  g.fillStyle = frac <= COCKPIT.hullCriticalAt ? '#ff5a3c'
-    : frac <= COCKPIT.hullWarnAt ? '#f0a03f' : '#e9e2d2';
-  g.fillText(big, BOARD_M, 152);
-  g.font = '600 26px ' + MONO;
-  g.fillStyle = '#8f887a';
-  g.fillText('OF ' + S.hullMax, BOARD_M, 188);
-
-  // Hull bar.
-  g.fillStyle = '#0b0e10';
-  g.fillRect(BOARD_M, 204, BOARD_INNER, 28);
-  g.fillStyle = frac <= COCKPIT.hullCriticalAt ? '#c4342b'
-    : frac <= COCKPIT.hullWarnAt ? '#c9a227' : '#7fd1a6';
-  g.fillRect(BOARD_M + 3, 207, Math.max(2, (BOARD_INNER - 6) * frac), 22);
-
-  if (!cost) {
-    boardPill(g, 'NO PATCH KIT', false);
-    return;
-  }
-  const oreName = ORE[cost.ore] ? ORE[cost.ore].name.toUpperCase() : 'ORE';
-  if (S.hull >= S.hullMax) boardPill(g, 'HULL IS SOUND', false);
-  else if (!can) boardPill(g, 'NEED ' + cost.amount + ' ' + oreName, false);
-  else boardPill(g, 'PRESS E, ' + cost.amount + ' ' + oreName, true);
-}
-
-/* ============================================================
-   THE ECONOMY, HELD AT ARM'S LENGTH
-
-   `economy.js` belongs to another module and grows its own way. Every call out
-   of the cockpit is guarded, because a missing function must never be able to
-   throw inside the frame loop.
-   ============================================================ */
-
-/** @returns {string|null} the recipe the bench would build next */
-function safeNextCraft() {
-  try {
-    if (typeof economy.nextCraftId === 'function') return economy.nextCraftId();
-    if (typeof economy.canCraftNow === 'function') {
-      for (let i = 0; i < RECIPES.length; i++) {
-        if (economy.canCraftNow(RECIPES[i].id)) return RECIPES[i].id;
-      }
-    }
-  } catch (err) { /* a broken rule must not stop the ship flying */ }
-  return null;
-}
-
-/** @returns {boolean} did a crate get made */
-function safeCraft() {
-  try {
-    if (typeof economy.craftNow === 'function') return !!economy.craftNow();
-    const pick = safeNextCraft();
-    if (pick && typeof economy.craft === 'function') return !!economy.craft(pick);
-  } catch (err) { /* ignore */ }
-  return false;
-}
-
-/** @returns {{ore:string, amount:number, hull:number}|null} */
-function safeRepairCost() {
-  try {
-    if (typeof economy.repairCost !== 'function') return null;
-    const c = economy.repairCost();
-    if (!c) return null;
-    // Tolerate a bare number, in case the rule ever becomes a flat price.
-    if (typeof c === 'number') return { ore: ORE_KEYS[0], amount: c, hull: 0 };
-    return { ore: c.ore || ORE_KEYS[0], amount: c.amount || 0, hull: c.hull || 0 };
-  } catch (err) { return null; }
-}
-
-/** @returns {boolean} */
-function safeCanRepair() {
-  try {
-    if (typeof economy.canRepairNow === 'function') return !!economy.canRepairNow();
-  } catch (err) { /* ignore */ }
-  return false;
-}
-
-/** @returns {boolean} did the hull get patched */
-function safeRepair() {
-  try {
-    if (typeof economy.repairNow === 'function') return !!economy.repairNow();
-  } catch (err) { /* ignore */ }
-  return false;
 }
 
 /* ============================================================
@@ -1548,25 +1209,7 @@ function safeRepair() {
    ============================================================ */
 
 function buildDamage(brass) {
-  /* ---------- cracked canopy ---------- */
-
-  // A shell just inside the glass covering the forward hemisphere. phi runs
-  // from PI at the pilot's right, through 3*PI/2 dead ahead, to 2*PI at the
-  // left, so u = 0.5 on the texture is straight down the nose.
-  const { ctx, tex } = canvasTexture(1024, 512);
-  dmg.crackCtx = ctx;
-  dmg.crackTex = tex;
-  dmg.crackMat = new THREE.MeshBasicMaterial({
-    map: tex, transparent: true, opacity: 0, depthWrite: false, fog: false, side: THREE.BackSide
-  });
-  const shell = new THREE.Mesh(
-    new THREE.SphereGeometry(DM.crackRadius, 24, 16, Math.PI, Math.PI, Math.PI * 0.22, Math.PI * 0.56),
-    dmg.crackMat
-  );
-  shell.renderOrder = 6;
-  shell.visible = false;
-  dmg.crackShell = shell;
-  cockpit.add(shell);
+  buildCracks();
 
   /* ---------- warning lamp bank ---------- */
 
@@ -1631,80 +1274,396 @@ function smokeTexture() {
   return tex;
 }
 
+/* ---------- the cracked canopy ---------- */
+
+/*
+ * Cracked GLASS, which is to say hairlines.
+ *
+ * Read COCKPIT.damage in data.js first: it says what was wrong with the web
+ * this replaced and gives the reason for every number used below. In short:
+ *
+ *   The shell covers only the glass a crack can be on, and its canvas is laid
+ *   out at one scale both ways, so a pixel of canvas is very nearly a pixel of
+ *   screen and a line is the same width whichever way it runs.
+ *
+ *   A crack is GROWN, once, at build, from a fixed seed: a line that wanders,
+ *   forks into thinner and shorter children, and is tied to its neighbours by
+ *   short breaks across near the strike. Every point on it remembers how far
+ *   it is from the strike, so a stage of damage is drawn by stopping at a
+ *   distance, and the same cracks lengthen as the hull goes.
+ *
+ *   A crack belongs to its pane. Each site is drawn through a clip the shape
+ *   of the pane it is in, so nothing is ever painted across a brass frame or
+ *   up onto the roof, and nothing can stray into the glass she aims through.
+ */
+
+/** Canvas pixels to a degree of glass. The same across and down, by design. */
+const CRACK_PPD = DM.crackCanvas.w / DM.crackSpanDeg;
+/** Polar angle of the top edge of the shell, degrees: the roof line. */
+const CRACK_TOP_DEG = COCKPIT.glazing.roofAngle / DEG;
+
 /**
- * Repaint the crack web for a damage stage. Called at most four times a leg.
+ * Canvas x for a yaw in degrees, positive to the left like every other angle
+ * in this file. The shell is seen from inside, so the canvas is mirrored: more
+ * x is further LEFT on the screen.
+ */
+function crackX(yawDeg) { return (0.5 + yawDeg / DM.crackSpanDeg) * DM.crackCanvas.w; }
+
+/** Canvas y for a pitch in degrees, positive up. Eye level is 90 from straight up. */
+function crackY(pitchDeg) { return (90 - pitchDeg - CRACK_TOP_DEG) * CRACK_PPD; }
+
+/**
+ * One line of a fracture.
+ * @typedef {Object} CrackLine
+ * @property {Float32Array} pts  x, y, d for each point: canvas pixels, and how
+ *                               far that point is from the strike along the glass
+ * @property {number} n          points in it
+ * @property {number} width      canvas pixels at its root
+ * @property {boolean} taper     thins toward its tip, in thirds
+ * @property {boolean} glints    long enough to be worth catching the light
+ */
+
+/**
+ * @typedef {Object} CrackSite
+ * @property {number} reach  canvas pixels its longest crack runs
+ * @property {number[]} clip x, y, w, h of the pane it is in
+ * @property {CrackLine[]} lines
+ * @property {Float32Array} chip  x, y pairs round the chipped core
+ */
+
+/** @type {CrackSite[]} grown once in buildCracks, only ever read after that */
+const crackSites = [];
+
+/** The eraser for the clear cone, made once. */
+let crackHole = null;
+
+function buildCracks() {
+  // The forward arc of the glazed band and no more. `phi` is three's own
+  // angle round the sphere: 3*PI/2 is dead ahead and it grows to the left, so
+  // u = 0.5 on the canvas is straight down the nose. The band starts at the
+  // roof line, which keeps the whole shell off the deckhead, and is as tall
+  // as the canvas makes it at the same scale it has across.
+  const W = DM.crackCanvas.w, H = DM.crackCanvas.h;
+  const span = DM.crackSpanDeg * DEG;
+  const { ctx, tex } = canvasTexture(W, H);
+  dmg.crackCtx = ctx;
+  dmg.crackTex = tex;
+  // Normal blending, not additive. COCKPIT.damage.crackInk says why.
+  dmg.crackMat = new THREE.MeshBasicMaterial({
+    map: tex, transparent: true, opacity: 0, depthWrite: false, fog: false, side: THREE.BackSide
+  });
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(
+      DM.crackRadius, 28, 14,
+      Math.PI * 1.5 - span / 2, span,
+      COCKPIT.glazing.roofAngle, span * H / W
+    ),
+    dmg.crackMat
+  );
+  shell.renderOrder = 6;
+  shell.visible = false;
+  dmg.crackShell = shell;
+  cockpit.add(shell);
+
+  for (let i = 0; i < DM.crackSites.length; i++) crackSites.push(growSite(DM.crackSites[i], i));
+
+  if (ctx) {
+    const r0 = DM.clearConeDeg * CRACK_PPD;
+    const r1 = (DM.clearConeDeg + DM.clearConeFadeDeg) * CRACK_PPD;
+    crackHole = ctx.createRadialGradient(crackX(0), crackY(0), r0, crackX(0), crackY(0), r1);
+    crackHole.addColorStop(0, 'rgba(0,0,0,1)');
+    crackHole.addColorStop(1, 'rgba(0,0,0,0)');
+  }
+}
+
+/**
+ * Grow every crack of one impact, out to its full reach.
  *
- * Sites are fixed, so a stage is always the same picture and a repair always
- * clears the same glass. They sit off to the sides on purpose: a ten year old
- * must still be able to see what is flying at them.
+ * Seeded per site, so each one is a different break and none of them ever
+ * changes. This is the only place the dice are rolled.
  *
- * @param {number} stage 0 to 4
+ * @param {{yaw:number, pitch:number, reach:number}} site degrees
+ * @param {number} index
+ * @returns {CrackSite}
+ */
+function growSite(site, index) {
+  const F = DM.fracture;
+  const rnd = mulberry32(DM.crackSeed + index * 7919);
+  const pick = pair => pair[0] + rnd() * (pair[1] - pair[0]);
+
+  const cx = crackX(site.yaw), cy = crackY(site.pitch);
+  const reach = site.reach * CRACK_PPD;
+  const lines = [];
+
+  /* The pane this strike is in. Frame members stand every `step` degrees,
+     half a step off dead ahead, so the pane is the step that contains it. */
+  const step = 360 / COCKPIT.meridians;
+  const lo = Math.floor((site.yaw - step / 2) / step) * step + step / 2;
+  const x0 = crackX(lo + DM.paneMarginDeg), x1 = crackX(lo + step - DM.paneMarginDeg);
+  const y0 = DM.headerMarginDeg * CRACK_PPD, y1 = crackY(DM.crackFloorDeg);
+  const clip = [x0, y0, x1 - x0, y1 - y0];
+
+  /* ---------- the spokes, and everything that forks off them ---------- */
+
+  const spokes = Math.round(pick(F.spokes));
+  const turn = rnd() * Math.PI * 2;
+  const mains = [];
+  for (let i = 0; i < spokes; i++) {
+    const a = turn + (i + (rnd() - 0.5) * F.spokeJitter) * (Math.PI * 2 / spokes);
+    mains.push(growLine(lines, rnd, pick, cx, cy, a, reach * pick(F.spokeLength), F.width, 0, 0));
+  }
+
+  /* ---------- breaks across, between neighbouring spokes ---------- */
+
+  for (let r = 0; r < F.linkRings.length; r++) {
+    const ring = F.linkRings[r];
+    for (let i = 0; i < spokes; i++) {
+      // Rolled whether or not it is used, so one ring's luck does not shift
+      // every roll after it.
+      const chance = rnd(), at = ring[0] + rnd() * (ring[1] - ring[0]), skew = 0.8 + rnd() * 0.4;
+      const bow = (rnd() - 0.5) * 0.3;
+      if (chance > ring[2]) continue;
+      const a = pointAlong(mains[i], reach * at, _linkA);
+      const b = pointAlong(mains[(i + 1) % spokes], reach * at * skew, _linkB);
+      if (!a || !b) continue;
+      // Three points: both ends, and a middle pushed off the straight line so
+      // the break is not ruled.
+      const d = reach * at * Math.max(1, skew);
+      const mx = (a.x + b.x) / 2 + (b.y - a.y) * bow, my = (a.y + b.y) / 2 - (b.x - a.x) * bow;
+      lines.push({
+        pts: new Float32Array([a.x, a.y, d, mx, my, d, b.x, b.y, d]),
+        n: 3, width: F.linkWidth, taper: false, glints: false
+      });
+    }
+  }
+
+  /* ---------- the strike: a few short broken arcs round a chipped core ---------- */
+
+  const arcs = Math.round(pick(F.arcs));
+  for (let i = 0; i < arcs; i++) {
+    const rad = pick(F.arcRadiusDeg) * CRACK_PPD;
+    const from = rnd() * Math.PI * 2;
+    const sweep = pick(F.arcSweepDeg) * DEG;
+    const n = 5;
+    const pts = new Float32Array(n * 3);
+    for (let j = 0; j < n; j++) {
+      const a = from + sweep * j / (n - 1);
+      const rr = rad * (0.93 + rnd() * 0.14);
+      pts[j * 3] = cx + Math.cos(a) * rr;
+      pts[j * 3 + 1] = cy + Math.sin(a) * rr;
+      pts[j * 3 + 2] = rad;
+    }
+    lines.push({ pts, n, width: F.arcWidth, taper: false, glints: false });
+  }
+
+  const chipR = pick(F.chipRadiusDeg) * CRACK_PPD;
+  const chip = new Float32Array(F.chipPoints * 2);
+  for (let i = 0; i < F.chipPoints; i++) {
+    const a = turn + i * Math.PI * 2 / F.chipPoints;
+    const rr = chipR * (0.6 + rnd() * 0.8);
+    chip[i * 2] = cx + Math.cos(a) * rr;
+    chip[i * 2 + 1] = cy + Math.sin(a) * rr;
+  }
+
+  return { reach, clip, lines, chip };
+}
+
+const _linkA = { x: 0, y: 0 }, _linkB = { x: 0, y: 0 };
+
+/**
+ * One crack: walk outward a step at a time, wandering, and now and then throw
+ * a child off to one side. The children are grown the same way, thinner and
+ * shorter, which is all a branching crack is.
+ *
+ * @param {CrackLine[]} lines every line grown is pushed here
+ * @param {function():number} rnd
+ * @param {function(number[]):number} pick a roll between a [least, most] pair
+ * @param {number} x @param {number} y where it starts
+ * @param {number} heading radians
+ * @param {number} length canvas pixels
+ * @param {number} width canvas pixels at the root
+ * @param {number} depth 0 for a spoke, 1 for its children, and so on
+ * @param {number} d0 distance from the strike at its root
+ * @returns {CrackLine}
+ */
+function growLine(lines, rnd, pick, x, y, heading, length, width, depth, d0) {
+  const F = DM.fracture;
+  const step = F.stepDeg * CRACK_PPD;
+  // The shortest step is three quarters of one, so this is always room enough.
+  const room = Math.ceil(length / (step * 0.75)) + 2;
+  const pts = new Float32Array(room * 3);
+  pts[0] = x; pts[1] = y; pts[2] = d0;
+
+  let n = 1, run = 0, a = heading;
+  while (run < length - 0.5 && n < room) {
+    const s = Math.min(length - run, step * (0.75 + rnd() * 0.5));
+    a += (rnd() - 0.5) * F.wander;
+    if (rnd() < F.kinkChance) a += (rnd() < 0.5 ? -1 : 1) * pick(F.kink);
+    x += Math.cos(a) * s;
+    y += Math.sin(a) * s;
+    run += s;
+    pts[n * 3] = x; pts[n * 3 + 1] = y; pts[n * 3 + 2] = d0 + run;
+    n++;
+
+    // Not from the very root, where the strike mark is, nor from the last of
+    // it, where there is no crack left to fork from.
+    if (depth < F.depth && run > step && run < length * 0.85 && rnd() < F.branchChance) {
+      const side = rnd() < 0.5 ? -1 : 1;
+      growLine(lines, rnd, pick, x, y,
+        a + side * pick(F.branchAngle),
+        (length - run) * pick(F.branchLength),
+        width * F.branchWidth, depth + 1, d0 + run);
+    }
+  }
+
+  const line = { pts, n, width, taper: true, glints: depth < 2 };
+  lines.push(line);
+  return line;
+}
+
+/**
+ * The point a given distance along a spoke from the strike.
+ * @param {CrackLine} line @param {number} d canvas pixels from the strike
+ * @param {{x:number,y:number}} out
+ * @returns {{x:number,y:number}|null} null when the spoke does not run that far
+ */
+function pointAlong(line, d, out) {
+  const p = line.pts;
+  for (let i = 1; i < line.n; i++) {
+    const d0 = p[(i - 1) * 3 + 2], d1 = p[i * 3 + 2];
+    if (d > d1) continue;
+    const k = d1 > d0 ? (d - d0) / (d1 - d0) : 0;
+    out.x = p[(i - 1) * 3] + (p[i * 3] - p[(i - 1) * 3]) * k;
+    out.y = p[(i - 1) * 3 + 1] + (p[i * 3 + 1] - p[(i - 1) * 3 + 1]) * k;
+    return out;
+  }
+  return null;
+}
+
+/**
+ * Stroke one line as far as `limit` from the strike, shifted by (ox, oy).
+ *
+ * In thirds, each thinner than the last, when the line tapers. The thirds are
+ * cut from the WHOLE line and not from the part showing, so a stretch of crack
+ * stays the width it was when the crack grows on past it.
+ *
+ * @param {CanvasRenderingContext2D} g
+ * @param {CrackLine} line
+ * @param {number} limit canvas pixels from the strike
+ * @param {number} ox @param {number} oy
+ */
+function strokeLine(g, line, limit, ox, oy) {
+  const p = line.pts;
+  let last = 0;
+  while (last + 1 < line.n && p[(last + 1) * 3 + 2] <= limit) last++;
+  if (last < 1) return;
+
+  const parts = line.taper ? DM.fracture.taper.length : 1;
+  for (let c = 0; c < parts; c++) {
+    const i0 = Math.floor((line.n - 1) * c / parts);
+    const i1 = Math.min(last, Math.floor((line.n - 1) * (c + 1) / parts));
+    if (i1 <= i0) continue;
+    g.lineWidth = line.width * (line.taper ? DM.fracture.taper[c] : 1);
+    g.beginPath();
+    g.moveTo(p[i0 * 3] + ox, p[i0 * 3 + 1] + oy);
+    for (let i = i0 + 1; i <= i1; i++) g.lineTo(p[i * 3] + ox, p[i * 3 + 1] + oy);
+    g.stroke();
+  }
+}
+
+/**
+ * Lay the glint over the stretches of a line that lie near the catching angle.
+ * @param {CanvasRenderingContext2D} g
+ * @param {CrackLine} line
+ * @param {number} limit canvas pixels from the strike
+ */
+function glintLine(g, line, limit) {
+  const K = DM.crackInk;
+  const p = line.pts;
+  const want = K.glintAngleDeg * DEG, spread = K.glintSpreadDeg * DEG;
+  const parts = DM.fracture.taper.length;
+  for (let i = 1; i < line.n && p[i * 3 + 2] <= limit; i++) {
+    const dx = p[i * 3] - p[(i - 1) * 3], dy = p[i * 3 + 1] - p[(i - 1) * 3 + 1];
+    // A crack has no direction, so fold the angle onto half a turn.
+    let off = Math.abs(Math.atan2(dy, dx) - want) % Math.PI;
+    if (off > Math.PI / 2) off = Math.PI - off;
+    if (off > spread) continue;
+    const third = Math.min(parts - 1, Math.floor((i - 1) * parts / Math.max(1, line.n - 1)));
+    g.lineWidth = line.width * DM.fracture.taper[third] + K.glintGain;
+    g.beginPath();
+    g.moveTo(p[(i - 1) * 3], p[(i - 1) * 3 + 1]);
+    g.lineTo(p[i * 3], p[i * 3 + 1]);
+    g.stroke();
+  }
+}
+
+/**
+ * Repaint the canopy for a damage stage. Called only when the stage changes,
+ * which is a handful of times a leg.
+ *
+ * Site `i` appears at stage `i + 1`, part grown, and has run its full reach by
+ * the last stage. Nothing here rolls a die: the cracks were grown at build, so
+ * a stage is always the same picture and a repair always clears the same glass.
+ *
+ * @param {number} stage 0 to DM.stages.length
  */
 function drawCracks(stage) {
   const g = dmg.crackCtx;
   if (!g) return;
-  g.clearRect(0, 0, 1024, 512);
-  if (stage <= 0) { dmg.crackTex.needsUpdate = true; return; }
+  const K = DM.crackInk;
+  const last = DM.stages.length;
+  g.clearRect(0, 0, DM.crackCanvas.w, DM.crackCanvas.h);
 
-  // u = 0 is hard right, 0.5 is dead ahead, 1 is hard left.
-  const sites = [
-    [0.17, 0.40, 190], [0.84, 0.58, 175], [0.33, 0.71, 150], [0.67, 0.28, 165]
-  ];
+  g.lineCap = 'butt';
+  g.lineJoin = 'round';
 
-  for (let s = 0; s < Math.min(stage, sites.length); s++) {
-    const cx = sites[s][0] * 1024;
-    const cy = sites[s][1] * 512;
-    const reach = sites[s][2];
-    // Deterministic wobble, so no two sites look alike and none ever change.
-    const seed = s * 7.13;
+  for (let s = 0; s < crackSites.length && s < stage; s++) {
+    const site = crackSites[s];
+    const born = s + 1;
+    const grown = born >= last ? 1
+      : DM.crackFirstReach + (1 - DM.crackFirstReach) * (stage - born) / (last - born);
+    const limit = site.reach * grown;
 
-    g.lineCap = 'round';
+    g.save();
+    g.beginPath();
+    g.rect(site.clip[0], site.clip[1], site.clip[2], site.clip[3]);
+    g.clip();
 
-    // A dark bruise first, then the bright fracture over it, so the web reads
-    // against a blazing amber sky as well as against cloud.
-    for (let pass = 0; pass < 2; pass++) {
-      g.strokeStyle = pass === 0 ? 'rgba(10,12,14,0.55)' : 'rgba(226,244,255,0.92)';
-      g.lineWidth = pass === 0 ? 7 : 2.6;
+    // The hair of shadow first, off to one side, then the fracture over it.
+    g.strokeStyle = K.edge;
+    for (let i = 0; i < site.lines.length; i++) {
+      strokeLine(g, site.lines[i], limit, K.edgeOffset[0], K.edgeOffset[1]);
+    }
+    g.strokeStyle = K.body;
+    for (let i = 0; i < site.lines.length; i++) strokeLine(g, site.lines[i], limit, 0, 0);
 
-      const spokes = 7;
-      for (let i = 0; i < spokes; i++) {
-        const a = (i / spokes) * Math.PI * 2 + seed;
-        let x = cx, y = cy, len = 0;
-        const total = reach * (0.55 + ((i * 3 + s) % 5) * 0.11);
-        g.beginPath();
-        g.moveTo(x, y);
-        while (len < total) {
-          const step = total / 4;
-          const jitter = (((i * 13 + s * 29 + len) % 17) / 17 - 0.5) * 0.55;
-          x += Math.cos(a + jitter) * step;
-          y += Math.sin(a + jitter) * step * 0.6;
-          len += step;
-          g.lineTo(x, y);
-        }
-        g.stroke();
-      }
-
-      // Two ragged rings around the impact.
-      for (let r = 1; r <= 2; r++) {
-        g.beginPath();
-        const rad = reach * 0.16 * r;
-        for (let i = 0; i <= 12; i++) {
-          const a = (i / 12) * Math.PI * 2 + seed;
-          const wob = 1 + (((i * 5 + r) % 4) / 4 - 0.5) * 0.35;
-          const x = cx + Math.cos(a) * rad * wob;
-          const y = cy + Math.sin(a) * rad * wob * 0.6;
-          if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
-        }
-        g.closePath();
-        g.stroke();
-      }
+    g.strokeStyle = K.glint;
+    for (let i = 0; i < site.lines.length; i++) {
+      if (site.lines[i].glints) glintLine(g, site.lines[i], limit);
     }
 
-    // The struck point itself, milky white.
-    g.fillStyle = 'rgba(255,255,255,0.85)';
+    // The chipped core, where the glass has actually gone.
+    const c = site.chip;
     g.beginPath();
-    g.arc(cx, cy, 9, 0, Math.PI * 2);
+    g.moveTo(c[0], c[1]);
+    for (let i = 2; i < c.length; i += 2) g.lineTo(c[i], c[i + 1]);
+    g.closePath();
+    g.fillStyle = K.chip;
     g.fill();
+    g.lineWidth = DM.fracture.arcWidth;
+    g.strokeStyle = K.body;
+    g.stroke();
+
+    g.restore();
+  }
+
+  // Nothing across the glass she aims through, whatever the sites say.
+  if (crackHole && stage > 0) {
+    const r = (DM.clearConeDeg + DM.clearConeFadeDeg) * CRACK_PPD;
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = crackHole;
+    g.fillRect(crackX(0) - r, crackY(0) - r, r * 2, r * 2);
+    g.globalCompositeOperation = 'source-over';
   }
 
   dmg.crackTex.needsUpdate = true;
@@ -1718,17 +1677,22 @@ function drawCracks(stage) {
  * @param {number} frac 0 to 1
  */
 function applyDamage(frac) {
+  const stages = DM.stages.length;
   let stage = 0;
-  for (let i = 0; i < DM.stages.length; i++) if (frac <= DM.stages[i]) stage = i + 1;
+  for (let i = 0; i < stages; i++) if (frac <= DM.stages[i]) stage = i + 1;
 
   if (stage !== dmg.stage) {
     dmg.stage = stage;
     drawCracks(stage);
   }
 
-  dmg.crackMat.opacity = (stage / DM.stages.length) * DM.crackOpacity;
-  // Sound glass is not drawn at all, rather than drawn empty.
-  dmg.crackShell.visible = dmg.crackMat.opacity > 0.01;
+  // Sound glass is not drawn at all, rather than drawn empty. Cracked glass is
+  // most of its full strength from the first stage: see crackOpacityFirst.
+  dmg.crackShell.visible = stage > 0;
+  dmg.crackMat.opacity = stage > 0
+    ? DM.crackOpacityFirst + (DM.crackOpacity - DM.crackOpacityFirst)
+      * (stages > 1 ? (stage - 1) / (stages - 1) : 1)
+    : 0;
 
   // Soot. The brass goes black and the panels go charred, in step with the hull.
   const soot = (1 - frac) * DM.scorchMax;
@@ -1777,7 +1741,7 @@ function stepDamageFx(dt) {
       pos[i * 3] += vel[i * 3] * dt;
       pos[i * 3 + 1] += vel[i * 3 + 1] * dt;
       pos[i * 3 + 2] += vel[i * 3 + 2] * dt;
-      vel[i * 3 + 1] -= 1.6 * dt;
+      vel[i * 3 + 1] -= DM.sparkGravity * dt;
     }
     dmg.sparks.geometry.attributes.position.needsUpdate = true;
     dmg.sparks.material.opacity = Math.max(0, dmg.sparkLife / DM.sparkLife);
@@ -1796,14 +1760,17 @@ function stepDamageFx(dt) {
   if (smoking) {
     dmg.smokeTimer -= dt;
     if (dmg.smokeTimer <= 0) {
-      dmg.smokeTimer = 0.16 + Math.random() * 0.12;
+      dmg.smokeTimer = DM.smokeGapMin + Math.random() * DM.smokeGapJitter;
       for (let i = 0; i < dmg.smoke.length; i++) {
         const s = dmg.smoke[i];
         if (s.visible) continue;
         s.visible = true;
+        // Born out to one side or the other and never down the middle, for
+        // the same reason no crack is: she has to see what is coming.
+        const side = DM.smokeSideMin + Math.random() * (DM.smokeSideMax - DM.smokeSideMin);
         s.position.set(
-          (Math.random() - 0.5) * 1.4,
-          -0.6 + Math.random() * 0.5,
+          Math.random() < 0.5 ? -side : side,
+          DM.smokeLowY + Math.random() * (DM.smokeHighY - DM.smokeLowY),
           DM.smokeStartZ
         );
         break;
@@ -1829,7 +1796,7 @@ function stepDamageFx(dt) {
    ============================================================ */
 
 /**
- * Drive the instruments, the stations and the damage.
+ * Drive the instruments, the benches and the damage.
  *
  * Cheap by design: a handful of rotations and material writes, no geometry
  * churn and no allocation. Canvases are repainted only when their words change.
@@ -1849,18 +1816,15 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   const dt = lastT < 0 ? 0 : Math.min(0.05, Math.max(0, t - lastT));
   lastT = t;
 
-  // The stations are the mid flight economy, and they must keep working when
-  // the cabin itself is not being drawn. Bailing out on `cockpit.visible` here
-  // meant a player who chose the chase camera on the deck could never craft or
-  // patch for the whole leg, and was told to look left or right in a view with
-  // no head to turn.
-  if (!cockpit.visible) {
-    updateStations(dt, t, leg);
-    return;
-  }
+  // Nothing in here does anything but draw, so a cabin that is not being
+  // drawn has nothing to do. That was not always safe to say: the benches
+  // used to BE the mid flight economy, and bailing out here meant a player in
+  // the chase camera could not craft or patch for a whole leg. The work is on
+  // the HUD now and does not care which camera is up.
+  if (!cockpit.visible) return;
 
   const sweep = COCKPIT.needleSweep * DEG;
-  const blink = 0.5 + 0.5 * Math.sin(t * 12);
+  const blink = 0.5 + 0.5 * Math.sin(t * MO.lampBlinkRate);
 
   const hullFrac = S.hullMax > 0 ? Math.max(0, Math.min(1, S.hull / S.hullMax)) : 0;
   const holdFrac = S.hold > 0 ? Math.max(0, Math.min(1, oreTotal() / S.hold)) : 0;
@@ -1916,278 +1880,112 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   }
   stepDamageFx(dt);
 
-  updateStations(dt, t, leg);
+  updateBenches(dt, t, leg);
 }
 
 /**
- * Focus, lighting and read outs for the three stations.
+ * Light the benches from what the workshop can do right now.
+ *
+ * The same rows the panel draws, asked for through `workshopState`, which
+ * hands back what it already worked out unless something has changed. So a
+ * mould is lit in the frame its row lights, and neither can be lit alone.
+ *
  * @param {number} dt @param {number} t @param {{t:number}|null} leg
  */
-/**
- * Which station the pilot is at: 0 the controls, 1 the workbench, 2 the
- * repair bay. Index into `stations`.
- */
-let selected = 0;
-
-/**
- * Turn to a station, swinging the chair round to face it.
- * @param {number} i index into stations
- */
-export function selectStation(i) {
-  const n = (i | 0);
-  if (n === selected) return;
-  if (n < 0 || n >= stations.length) return;
-  selected = n;
-
-  // The camera only swings in first person. In chase view there is no head to
-  // turn, so the station simply becomes the active one and its board lights.
-  const st = stations[selected];
-  setLookLock(selected === 0 || S.view !== 'cockpit' ? null : st.yaw);
-  if (st) st.flash = 1;
-  emit('station:select', { id: st ? st.id : 'pilot', index: selected });
-}
-
-/**
- * Press the key for a station you are already at and you turn back to the
- * controls. One key, two directions, which is one less thing to explain.
- * @param {number} i
- */
-export function toggleStation(i) {
-  selectStation(selected === i ? 0 : i);
-}
-
-/** @returns {boolean} is the pilot away from the flight controls */
-export function stationActive() { return selected !== 0; }
-
-/** @returns {string} id of the station in use */
-export function activeStation() {
-  const st = stations[selected];
-  return st ? st.id : 'pilot';
-}
-
-function updateStations(dt, t, leg) {
+function updateBenches(dt, t, leg) {
   const flying = !!leg && S.mode === 'flight';
+  const ws = workshopState();
+  const canCraft = flying && ws.craftReady;
+  const canPatch = flying && ws.ready[PATCH_ROW] === true;
 
-  // Which station the pilot is at is now a DECISION, not a consequence of
-  // where the mouse happens to be resting. That matters three ways: turning
-  // to the bench is deliberate, the boards cannot flicker as the head drifts
-  // past a boundary, and it works identically in chase view and on touch,
-  // neither of which can turn a head at all.
-  if (!flying && selected !== 0) selectStation(0);
-  focused = stations[selected] || stations[0];
+  // The signs pulse when there is work on their side of the cabin, which is
+  // the cabin's own way of saying what the chip on the HUD says. Held steady
+  // for a player who asked for less movement: lit is the information, the
+  // pulse is only there to catch the eye.
+  const pulse = reduceMotion ? 0.5 : 0.5 + 0.5 * Math.sin(t * MO.signPulseRate);
+  const lit = BN.signPulseMin + pulse * BN.signPulseSwing;
+  work.craftSign.emissiveIntensity = canCraft ? lit : BN.signIdle;
+  work.repairSign.emissiveIntensity = canPatch ? lit : BN.signIdle;
 
-  const pulse = 0.5 + 0.5 * Math.sin(t * 4.5);
-
-  // Asked once a frame and handed round, rather than three times each.
-  const pick = safeNextCraft();
-  const canPatch = safeCanRepair();
-
-  for (let i = 0; i < stations.length; i++) {
-    const st = stations[i];
-    const want = st === focused ? 1 : 0;
-    // Boards leave faster than they arrive, so turning back to the flight view
-    // clears the periphery promptly rather than trailing half a second of sign.
-    st.ease += (want - st.ease) * Math.min(1, dt * (want > st.ease ? 9 : 16));
-    if (st.flash > 0) st.flash = Math.max(0, st.flash - dt * 1.6);
-
-    if (st.boardMat) {
-      // A board only exists while the pilot is turned to it. Below the
-      // threshold the whole fitting is dropped from the draw, which is what
-      // keeps the forward view clean at any window aspect.
-      const shown = st.ease > ST.boardShowAt;
-      st.boardGroup.visible = shown;
-
-      if (shown) {
-        refreshBoard(st, pick, canPatch);
-        const glow = ST.dimEmissive + (ST.litEmissive - ST.dimEmissive) * st.ease + st.flash * 1.4;
-        st.boardMat.emissiveIntensity = glow;
-        for (let j = 0; j < st.fade.length; j++) st.fade[j].opacity = st.ease;
-        for (let j = 0; j < st.lit.length; j++) st.lit[j].emissiveIntensity = st.ease * 0.55 + st.flash;
-      }
-    }
-
-    // The signs pulse when their station has something worth doing, which is
-    // how a child finds out the stations exist at all.
-    if (st.signMat) {
-      const wants = flying && (st.id === 'craft' ? !!pick : canPatch);
-      st.signMat.emissiveIntensity = wants ? 0.5 + pulse * 1.5 : 0.25 + st.ease * 0.4;
-    }
+  // The moulds: every recipe that can be built stands lit and raised, and the
+  // one that has just been struck flares.
+  for (let i = 0; i < work.slots.length; i++) {
+    const slot = work.slots[i];
+    if (slot.flash > 0) slot.flash = Math.max(0, slot.flash - dt * MO.flashDecay);
+    const on = flying && ws.ready[slot.id] === true;
+    slot.padMat.emissiveIntensity = (on ? BN.mouldGlow : BN.mouldIdle) + slot.flash * BN.flashGain;
+    slot.ringMat.emissiveIntensity = on ? BN.mouldRingGlow : 0;
+    const bob = reduceMotion ? 0 : Math.sin(t * BN.mouldBobRate) * BN.mouldBobAmp;
+    slot.holder.position.y = slot.baseY + (on ? BN.mouldLift + bob : 0);
   }
 
-  // The workbench moulds: the one that is next up stands lit and raised.
-  const craft = stations[1];
-  if (craft.slots && craft.slots.length) {
-    for (let i = 0; i < craft.slots.length; i++) {
-      const slot = craft.slots[i];
-      const on = slot.id === pick;
-      // Banked down hard when the pilot is not turned to the bench. A bright
-      // ember low in the periphery competes with the drifters for attention,
-      // and the arrow signs are already carrying that job.
-      slot.padMat.emissiveIntensity = on ? 0.15 + craft.ease * 0.8 + craft.flash * 2 : 0.04;
-      slot.ringMat.emissiveIntensity = on ? 0.25 + craft.ease * 1.35 : 0;
-      const lift = on && !reduceMotion ? 0.010 + Math.sin(t * 3) * 0.003 : 0;
-      slot.holder.position.y = slot.baseY + lift;
-    }
-  }
-
-  // The repair hopper lights when there is ore in it, and the wheel unwinds
-  // after a patch.
-  const rep = stations[2];
-  if (rep.hopperMat) rep.hopperMat.emissiveIntensity = canPatch ? 0.15 + rep.ease * 0.95 : 0.05;
-  if (rep.wheel && rep.wheelSpin > 0) {
-    const step = Math.min(rep.wheelSpin, dt * 9);
-    rep.wheel.rotation.z += step;
-    rep.wheelSpin -= step;
-  }
-
-  // Attention is a zero sum thing. When the pilot turns away, the destination
-  // projection steps back rather than shouting over the bench.
-  if (hud.mesh) {
-    const away = Math.max(stations[1].ease, stations[2].ease);
-    hud.mesh.material.opacity = 1 - away * 0.7;
-  }
-
-  // A finger cannot turn the pilot's head, so touch players get the two
-  // actions as buttons instead. Written only when the answer changes.
-  const wantBar = flying && touchActive;
-  if (touchBar && wantBar !== touchBarOn) {
-    touchBarOn = wantBar;
-    touchBar.style.display = wantBar ? 'flex' : 'none';
+  // The hopper lights when a patch would work, and the wheel unwinds after one.
+  if (work.rigFlash > 0) work.rigFlash = Math.max(0, work.rigFlash - dt * MO.flashDecay);
+  work.hopperMat.emissiveIntensity =
+    (canPatch ? BN.hopperGlow : BN.hopperIdle) + work.rigFlash * BN.flashGain;
+  if (work.wheelSpin > 0) {
+    const step = Math.min(work.wheelSpin, dt * BN.wheelSpinRate);
+    work.wheel.rotation.z += step;
+    work.wheelSpin -= step;
   }
 }
 
 /* ============================================================
-   THE ACTION KEY
+   WIRING
    ============================================================ */
 
 /**
- * Do the work at whichever station the pilot is facing.
- * One key, one action, whatever you are looking at.
- * @param {'craft'|'repair'} [force] used by the touch buttons, which have no head
+ * The cabin listens and never acts. It has no keys of its own any more: the
+ * work is done from the workshop panel, and all the cabin does is show it.
  */
-function act(force) {
-  if (S.mode !== 'flight') return;
-
-  // Read the SELECTION, not the drawn focus. `focused` is set in the frame
-  // loop, so a keypress in a frame that has not run yet, or in a view where
-  // the cabin is not drawn at all, would otherwise act on a stale station.
-  const st0 = stations[selected];
-  const id = force || (st0 ? st0.id : 'pilot');
-
-  if (id === 'craft') {
-    const st = stations[1];
-    if (safeCraft()) st.flash = 1;
-    return;
-  }
-  if (id === 'repair') {
-    const st = stations[2];
-    if (safeRepair()) { st.flash = 1; st.wheelSpin = Math.PI * 2; }
-    return;
-  }
-
-  // At the controls. Name the keys rather than doing nothing at all.
-  emit('toast', { msg: 'Q FOR THE BENCH, E FOR REPAIRS', tone: 'info' });
-}
-
 function wire() {
-  // Our own listener, because flight/input.js is another module's and these
-  // are not flight controls.
-  //
-  //   Q  turn to the workbench, press again to turn back
-  //   E  turn to the repair bay, press again to turn back
-  //   SPACE  do the work, while you are at a station
-  //
-  // Space is the gun at the pilot station and the tool at the other two. You
-  // cannot shoot while you are turned round working a bench, which is the
-  // whole tension of leaving the controls mid leg.
-  window.addEventListener('keydown', e => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (S.mode !== 'flight') return;
-    const k = e.key.toLowerCase();
-
-    if (k === 'q') { e.preventDefault(); toggleStation(1); return; }
-    if (k === 'e') { e.preventDefault(); toggleStation(2); return; }
-    if (k === 'escape') { e.preventDefault(); selectStation(0); return; }
-
-    // Enter still works for anyone who reaches for it, and space is the
-    // natural "use it" key once the gun is out of the way.
-    if ((k === ' ' || k === 'enter') && selected !== 0) {
-      e.preventDefault();
-      act();
-    }
-  });
-
   // A hit throws sparks off the panel wherever it landed on the hull.
   on('ship:damage', () => { if (S.mode === 'flight') fireSparks(); });
 
   // Anything that changes the hull re-derives the whole cabin next frame.
   on('ship:heal', () => { dmg.lastFrac = -1; });
-  on('ship:patch', () => { dmg.lastFrac = -1; });
-  on('leg:start', () => {
+  on('leg:start', () => { dmg.lastFrac = -1; });
+
+  // The bench answers the panel: the mould that was struck flares, and a
+  // patch spins the valve wheel a turn. Only while the cabin is being drawn,
+  // or the flare would sit waiting and go off late when the view came back.
+  on('ui:craft', p => {
+    if (!cockpit.visible || !p || p.where !== 'flight') return;
+    for (let i = 0; i < work.slots.length; i++) {
+      if (work.slots[i].id === p.id) work.slots[i].flash = 1;
+    }
+  });
+  on('ship:patch', () => {
     dmg.lastFrac = -1;
-    for (let i = 0; i < stations.length; i++) stations[i].lastKey = '';
+    if (!cockpit.visible) return;
+    work.rigFlash = 1;
+    if (!reduceMotion) work.wheelSpin = Math.PI * 2;
   });
 
-  // The per frame update stops when the cabin is hidden, so the bar has to be
-  // put away explicitly rather than waiting for a frame that never comes.
-  on('leg:end', hideTouchBar);
-
-  buildTouchBar();
+  watchReducedMotion();
 }
 
 /**
- * Touch players steer by dragging, so the mouse free look is not available to
- * them and they can never turn to a station. They get the same two actions as
- * plain buttons instead.
+ * Follow the player's reduced motion setting, rather than reading it once.
  *
- * Built here rather than in the HUD because these controls belong to the
- * cockpit and only exist while the cockpit does.
+ * It can be changed without reloading, and a game that only looked at boot is
+ * ignoring the request. Turning it on also clears away whatever was already
+ * in the air: the smoke only moves while the setting is off, so a puff caught
+ * mid flight would otherwise hang in front of the glass for the rest of the leg.
  */
-function buildTouchBar() {
-  // On touch the two buttons are the switch AND the tool: the first tap turns
-  // the chair, the second does the work. Same two step as the keyboard, with
-  // no key to know about.
-  if (typeof document === 'undefined') return;
-
-  const bar = document.createElement('div');
-  bar.id = 'cp_stationbar';
-  // Sat above the gauges rather than beside them, because on a narrow phone
-  // the bottom row is already full.
-  bar.style.cssText =
-    'position:fixed;left:50%;bottom:104px;transform:translateX(-50%);' +
-    'display:none;gap:10px;z-index:4;pointer-events:auto';
-
-  const make = (label, id) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = label;
-    b.style.cssText =
-      'font-family:"Black Ops One",Impact,sans-serif;font-size:13px;letter-spacing:.1em;' +
-      'padding:12px 18px;color:#1a1206;border:2px solid #0b0d0e;border-radius:3px;' +
-      'background:linear-gradient(180deg,#e2bc48,#c9a227 55%,#8a6f1c);' +
-      'box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 3px 0 #4a3a10';
-    // Stop the press reaching the window listeners that steer and fire.
-    b.addEventListener('pointerdown', e => {
-      e.stopPropagation(); e.preventDefault();
-      // First tap turns the chair to that station, second does the work.
-      const want = id === 'craft' ? 1 : 2;
-      if (selected !== want) selectStation(want);
-      else act(id);
-    });
-    b.addEventListener('click', e => { e.stopPropagation(); });
-    return b;
-  };
-
-  bar.appendChild(make('BUILD', 'craft'));
-  bar.appendChild(make('PATCH', 'repair'));
-  document.body.appendChild(bar);
-  touchBar = bar;
-}
-
-/** Put the touch controls away. */
-function hideTouchBar() {
-  touchBarOn = false;
-  if (touchBar) touchBar.style.display = 'none';
+function watchReducedMotion() {
+  if (typeof window === 'undefined' || !window.matchMedia) return;
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reduceMotion = mq.matches;
+  const listen = mq.addEventListener ? mq.addEventListener.bind(mq) : mq.addListener.bind(mq);
+  listen('change', e => {
+    reduceMotion = e.matches;
+    if (!reduceMotion) return;
+    for (let i = 0; i < dmg.smoke.length; i++) dmg.smoke[i].visible = false;
+    if (dmg.sparks) dmg.sparks.visible = false;
+    dmg.sparkLife = 0;
+    work.wheelSpin = 0;
+  });
 }
 
 /** Show or hide the whole cabin. @param {boolean} v */

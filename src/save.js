@@ -12,7 +12,7 @@
  * coerced on the way in.
  */
 
-import { SAVE_KEY, SAVE_VERSION, SAVE_DEBOUNCE_MS, ORE_KEYS, GOOD_KEYS, GOOD_NAME, STATIONS, JOBS, START, GUN, UPGRADES } from './data.js';
+import { SAVE_KEY, SAVE_VERSION, SAVE_DEBOUNCE_MS, ORE_KEYS, GOOD_KEYS, GOOD_NAME, STATIONS, JOBS, START, GUN, BEAM, UPGRADES } from './data.js';
 import { S, freshStats } from './state.js';
 
 /**
@@ -132,6 +132,7 @@ export function writeSave() {
       hullMax: S.hullMax,
       hold: S.hold,
       gunLevel: S.gunLevel,
+      beamLevel: S.beamLevel,
       jobs: S.jobs,
       mission: S.mission,
       runs: S.runs,
@@ -196,6 +197,9 @@ export function loadGame() {
   }
   S.hold     = Math.max(1, Math.round(num(d.hold, START.hold)));
   S.gunLevel = intIn(d.gunLevel, 1, GUN.maxLevel, START.gunLevel);
+  // A logbook from before there was a beam has no level for it. It gets the
+  // one every ship starts with.
+  S.beamLevel = intIn(d.beamLevel, 1, BEAM.maxLevel, START.beamLevel);
   S.runs     = Math.max(0, Math.round(num(d.runs, 0)));
 
   ORE_KEYS.forEach(k => { S.ore[k] = Math.max(0, Math.round(num(d.ore && d.ore[k], 0))); });

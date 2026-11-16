@@ -36,6 +36,33 @@ export const keys = {};
 /** Is a pointer button or finger currently down. */
 export let pointerDown = false;
 
+/**
+ * Is the mining beam's button held: the right mouse button.
+ *
+ * Kept apart from `pointerDown`, which is the gun. They are two tools on two
+ * buttons, and a pilot may well hold both at once.
+ */
+export let beamDown = false;
+
+/**
+ * Read which mouse buttons are down off the event itself.
+ *
+ * Not from which event it was. A mouse sends `pointerdown` for the FIRST
+ * button pressed and `pointerup` for the LAST one released, and nothing in
+ * between: press the right button while the left is held and all that arrives
+ * is a `pointermove` whose `buttons` has changed. Counting downs and ups
+ * loses track the first time anyone holds both, which with a gun on one
+ * button and a beam on the other is most of the time. `buttons` is always the
+ * truth, so it is read on every pointer event.
+ *
+ * @param {PointerEvent} e
+ */
+function syncMouseButtons(e) {
+  if (e.pointerType !== 'mouse') return;
+  pointerDown = (e.buttons & 1) !== 0;
+  beamDown = (e.buttons & 2) !== 0;
+}
+
 /** Normalised steering aim in -1..1, or null when the pointer is not steering. */
 export let pointerAim = null;
 
@@ -144,7 +171,9 @@ export function initInput() {
   window.addEventListener('pointerdown', e => {
     touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
-    pointerDown = true;
+    // A finger is the gun and the throttle. A mouse says which button.
+    if (e.pointerType === 'mouse') syncMouseButtons(e);
+    else pointerDown = true;
     if (steersWithPointer(e.pointerType)) {
       // A deliberate press always claims, whatever the jitter threshold says.
       pointerAim = normPos(e);
@@ -155,6 +184,7 @@ export function initInput() {
   window.addEventListener('pointermove', e => {
     touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
+    syncMouseButtons(e);
 
     if (steersWithPointer(e.pointerType)) {
       // A mouse steers on hover, a finger only steers while it is down.
@@ -174,17 +204,25 @@ export function initInput() {
 
   window.addEventListener('pointerup', e => {
     touchActive = e.pointerType === 'touch';
-    pointerDown = false;
+    if (e.pointerType === 'mouse') syncMouseButtons(e);
+    else pointerDown = false;
   });
 
   window.addEventListener('pointercancel', e => {
     touchActive = e.pointerType === 'touch';
     pointerDown = false;
+    beamDown = false;
   });
 
   // A pointer leaving the window is no longer driving anything.
   window.addEventListener('pointerleave', e => {
-    if (e.pointerType === 'mouse') { pointerDown = false; touchActive = false; }
+    if (e.pointerType === 'mouse') { pointerDown = false; beamDown = false; touchActive = false; }
+  });
+
+  // The right button is the mining beam, so in the air it must not also open
+  // the browser's menu over the game. Everywhere else it is left alone.
+  window.addEventListener('contextmenu', e => {
+    if (S.mode === 'flight') e.preventDefault();
   });
 
   window.addEventListener('touchmove', e => {
@@ -205,6 +243,7 @@ function steersWithPointer(type) {
 export function releaseAll() {
   Object.keys(keys).forEach(k => { keys[k] = false; });
   pointerDown = false;
+  beamDown = false;
   // Autofire is a held input like any other. It re-arms on the next touch.
   touchActive = false;
 }
@@ -293,4 +332,31 @@ const ZERO_LOOK = { yaw: 0, pitch: 0 };
  */
 export function readFire() {
   return !!keys[' '] || pointerDown || touchActive;
+}
+
+/**
+ * Is the mining beam being asked for.
+ *
+ * The right mouse button, or F for a hand that is on the keys. On touch there
+ * is no second button to give it, so it runs by itself the way the gun does:
+ * it only ever cuts a chunk it is actually pointed at, so leaving it on costs
+ * nothing and mines nothing by accident.
+ *
+ * @returns {boolean}
+ */
+export function readBeam() {
+  return !!keys.f || beamDown || touchActive;
+}
+
+/**
+ * Is the pilot HOLDING the beam on purpose, with a button or a key.
+ *
+ * Not the same as the beam being on: on touch it is always on. This is what
+ * tells the ship to stop bringing her own nose back to the horizon, because a
+ * pilot holding the beam is trying to keep it on something.
+ *
+ * @returns {boolean}
+ */
+export function readBeamHeld() {
+  return !!keys.f || beamDown;
 }

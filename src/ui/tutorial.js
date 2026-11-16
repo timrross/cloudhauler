@@ -13,8 +13,8 @@
  *     adult can put it back with one button on the deck.
  *
  * Lessons are data, see LESSONS below. Other modules can add their own with
- * `addLesson()` or by emitting `tutorial:add` on the bus, which is how the
- * cockpit stations could teach themselves without this file knowing they exist.
+ * `addLesson()` or by emitting `tutorial:add` on the bus, which is how a new
+ * part of the ship could teach itself without this file knowing it exists.
  *
  * Timing discipline, because this is a state machine and not a race:
  *  - exactly one lesson timer exists, `hold()` is the only thing that sets it
@@ -29,12 +29,14 @@
  * never take the game down.
  */
 
-import { TUTORIAL, CAMERA, GOOD_NAME, FLIGHT_WORK } from '../data.js';
+import { TUTORIAL, CAMERA, GOOD_NAME } from '../data.js';
 import { S, missionReady } from '../state.js';
 import { on, emit } from '../bus.js';
 import { saveGame } from '../save.js';
-import { missionRecipe, canCraft, nextCraftId, canRepairNow } from '../economy.js';
+import { missionRecipe, canCraft } from '../economy.js';
+import { workshopState, PATCH_ROW } from '../workshop-rows.js';
 import { viewBlend } from '../scene/camera.js';
+import { isWorkshopOpen, workshopRowId } from './workshop.js';
 import { $ } from './screens.js';
 
 /* ============================================================
@@ -47,8 +49,8 @@ import { $ } from './screens.js';
  * @property {'dock'|'flight'|'arrival'} where  which mode it belongs to
  * @property {string|function(Object):string} text     the instruction
  * @property {string|function(Object):string} [touch]  instruction on a touch screen
- * @property {string[]} [keys]                  key caps drawn under the text
- * @property {string} [anchor]                  element id to ring
+ * @property {string[]|function():string[]} [keys]     key caps drawn under the text
+ * @property {string|function():string} [anchor]       element id to ring
  * @property {function():boolean} [gate]        is it worth teaching right now
  * @property {string[]} [doneOn]                bus events that complete it
  * @property {function(Object):boolean} [doneWhen]   extra test on the payload
@@ -127,11 +129,11 @@ const LESSONS = [
   {
     id: 'shoot',
     where: 'flight',
-    text: 'Hold space and shoot a rock. Rocks give you ore.',
-    touch: 'Line up a rock. Your gun fires by itself.',
-    keys: ['SPACE'],
-    // A full hold still means they shot one, and it is the only other event a
-    // hit rock can produce, so it must not be able to strand the lesson.
+    text: 'Point at a rock and hold the right mouse button, or F. The beam cuts the ore out.',
+    touch: 'Line up a rock. Your mining beam works by itself.',
+    keys: ['F'],
+    // A full hold still means they found one, and it is the only other event
+    // a beamed rock can produce, so it must not be able to strand the lesson.
     doneOn: ['rock:mine', 'hold:full'],
     // The one warning that has to land, delivered the moment it makes sense.
     reward: ctx => ctx.event === 'hold:full'
@@ -171,7 +173,7 @@ const LESSONS = [
     armOnly: true,
     urgent: true,
     armOn: ['rock:crash'],
-    text: 'Rocks bite. Shoot them, do not fly into them.',
+    text: 'Rocks bite. Mine them, do not fly into them.',
     anchor: 'hullgauge',
     advisory: true
   },
@@ -209,20 +211,29 @@ const LESSONS = [
     advisory: true
   },
 
-  /* ---------- the cabin, once there is a reason to turn round ---------- */
+  /* ---------- the workshop, once there is a reason to open it ---------- */
+
+  /*
+   * Two steps, one at a time. Shut, the lesson says to open it and rings the
+   * chip. Open, it names the one key that will work right now and rings that
+   * row. The panel opening or closing is listed under `doneOn` only so that
+   * the card is rewritten when it happens: `doneWhen` turns it down as an
+   * answer, and the engine restates an instruction it has not finished with.
+   */
   {
     id: 'bench',
     where: 'flight',
     armOnly: true,
-    // The moment pressing E would actually build something, and not before.
+    // The moment a row would actually build something, and not before.
     armOn: ['rock:mine'],
     armWhen: () => benchUseful(),
-    gate: () => S.view === 'cockpit' && benchUseful(),
-    text: 'Look left to the workbench. Press E to build a crate in the air.',
-    touch: 'Tap BUILD to make a crate without landing.',
-    keys: ['E'],
-    doneOn: ['ui:craft'],
-    doneWhen: p => !p || p.where !== 'deck',
+    gate: () => benchUseful(),
+    text: () => isWorkshopOpen() ? buildLine(false) : 'Press E to open the workshop. You can build cargo in the air.',
+    touch: () => isWorkshopOpen() ? buildLine(true) : 'Tap WORKSHOP. You can build cargo in the air.',
+    keys: () => isWorkshopOpen() ? rowKeys(readyCraftRow()) : ['E'],
+    anchor: () => isWorkshopOpen() ? rowAnchor(readyCraftRow()) : 'workchip',
+    doneOn: ['ui:craft', 'workshop:toggle'],
+    doneWhen: p => !isToggle(p) && (!p || p.where !== 'deck'),
     reward: 'Built in the air. No need to wait for the deck.'
   },
   {
@@ -231,11 +242,17 @@ const LESSONS = [
     armOnly: true,
     armOn: ['ship:damage'],
     armWhen: p => hurtEnough(p) && patchAvailable(),
-    gate: () => S.view === 'cockpit' && patchAvailable(),
-    text: 'Look right to the repair bay. Press E to patch the hull with ferrite.',
-    touch: 'Tap PATCH to trade ferrite for hull.',
-    keys: ['E'],
-    doneOn: ['ship:patch'],
+    gate: () => patchAvailable(),
+    text: () => isWorkshopOpen()
+      ? 'Press ' + patchRow().key + ' to patch the hull. It costs ferrite.'
+      : 'The hull is hurt. Press E to open the workshop.',
+    touch: () => isWorkshopOpen()
+      ? 'Tap the patch row to mend the hull. It costs ferrite.'
+      : 'The hull is hurt. Tap WORKSHOP.',
+    keys: () => isWorkshopOpen() ? rowKeys(patchRow()) : ['E'],
+    anchor: () => isWorkshopOpen() ? rowAnchor(patchRow()) : 'workchip',
+    doneOn: ['ship:patch', 'workshop:toggle'],
+    doneWhen: p => !isToggle(p),
     reward: 'Patched. Ore well spent.'
   },
 
@@ -277,18 +294,64 @@ function missionCraftable() {
   return !!r && !!safe(() => canCraft(r), false);
 }
 
-/**
- * Would pressing E at the workbench build anything at all. The station picks
- * the recipe itself, so this asks the station rather than second guessing it.
+/*
+ * The workshop lessons read the same rows the panel draws, so the key the
+ * card names is the key that is lit, whatever the contract has put on top.
  */
-function benchUseful() {
-  return !!safe(nextCraftId, null);
+
+/** @returns {Array<Object>} the workshop's rows, or none if it cannot say */
+function workRows() {
+  const ws = safe(workshopState, null);
+  return ws && Array.isArray(ws.rows) ? ws.rows : [];
 }
 
-/** Is a patch legal right now, ore, cooldown, plates left and all. */
+/** The first recipe that would build right now. The contract's, if it can. */
+function readyCraftRow() {
+  const rows = workRows();
+  for (let i = 0; i < rows.length; i++) if (rows[i].kind === 'craft' && rows[i].ready) return rows[i];
+  return null;
+}
+
+/** The hull patch row, ready or not. */
+function patchRow() {
+  const rows = workRows();
+  for (let i = 0; i < rows.length; i++) if (rows[i].id === PATCH_ROW) return rows[i];
+  return { key: '4', ready: false };
+}
+
+/** Would opening the workshop let her build anything at all. */
+function benchUseful() {
+  return !!readyCraftRow();
+}
+
+/** Is a patch legal right now: hurt, a kit left, and the ferrite to pay for it. */
 function patchAvailable() {
-  if (!FLIGHT_WORK || !FLIGHT_WORK.patch) return false;
-  return !!safe(canRepairNow, false);
+  return patchRow().ready === true;
+}
+
+/** "Press 1 to build a lamp coil." With the panel open, name the lit key. */
+function buildLine(touch) {
+  const row = readyCraftRow();
+  // The ore can go between the lesson arming and the panel opening, to a
+  // grabber or to a patch, and then there is no key worth naming.
+  if (!row) return 'Mine more rocks. A row lights up when you can build it.';
+  const what = 'a ' + String(row.name).toLowerCase();
+  return touch ? 'Tap the lit row to build ' + what + '.' : 'Press ' + row.key + ' to build ' + what + '.';
+}
+
+/** The key cap for a row, or none when there is no row to press. */
+function rowKeys(row) {
+  return row ? [row.key] : [];
+}
+
+/** The element to ring for a row: the row itself, or the chip if it has gone. */
+function rowAnchor(row) {
+  return row ? workshopRowId(Number(row.key) - 1) : 'workchip';
+}
+
+/** Was that payload the panel opening or closing, rather than work being done. */
+function isToggle(p) {
+  return !!p && typeof p.open === 'boolean';
 }
 
 /** Is the ship hurt enough to be worth spending ore on. */
@@ -718,7 +781,6 @@ function showLesson(lesson, ctx) {
   lookTravel = 0;
 
   refreshText();
-  setRing(lesson.anchor || null);
   showCard();
 
   // Every lesson expires. An advisory has said its piece by then, an
@@ -830,11 +892,24 @@ function now() {
 
 /* ---------- the card ---------- */
 
-/** Rewrite the current instruction from the state it describes. */
+/**
+ * Rewrite the current instruction from the state it describes: the words, the
+ * key caps under them and the control the ring is round. All three can follow
+ * the state, because a lesson with two steps points somewhere else for the
+ * second.
+ */
 function refreshText() {
   if (!current) return;
   const body = isTouch() && current.touch ? current.touch : current.text;
-  setCard(resolve(body, currentCtx), current.keys, false);
+  setCard(resolve(body, currentCtx), resolveKeys(current.keys), false);
+  const anchor = resolve(current.anchor, currentCtx) || null;
+  if (anchor !== ringAnchor) setRing(anchor);
+}
+
+/** A lesson's key caps may be a list or a function that returns one. */
+function resolveKeys(v) {
+  if (typeof v !== 'function') return v;
+  try { return v(); } catch (e) { return null; }
 }
 
 /** A lesson's copy may be a string or a function of the arming context. */

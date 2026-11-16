@@ -93,3 +93,64 @@ export function advanceShip(distance) {
   if (!distance) return;
   shipPos.addScaledVector(shipFwd, distance);
 }
+
+const _levelRight = new THREE.Vector3();
+const _levelUp = new THREE.Vector3();
+const _levelBack = new THREE.Vector3();
+const _levelM = new THREE.Matrix4();
+const _levelQ = new THREE.Quaternion();
+
+/**
+ * Bring her back upright, and back level.
+ *
+ * SHE IS A GASBAG WITH A GONDOLA SLUNG UNDER IT. The weight hangs below the
+ * lift, so left alone she settles keel down and nose on the horizon, the way
+ * a pendulum settles. The helm in `turnShip` knows nothing about that. It
+ * turns her in her OWN frame, which is right for the moment of turning and
+ * wrong for what is left afterwards: yaw a ship whose nose is up and her
+ * wings are no longer level, and since nothing ever took that off again, a
+ * few turns and a climb left her flying along on her ear with the horizon
+ * running up the glass, and no key on the board to put it back.
+ *
+ * Two parts, because they are different things.
+ *
+ * ROLL always comes off, quickly, whatever the pilot is doing. There is no
+ * roll control, so any roll she has is an accident of how she got here, and
+ * the lean she shows in a turn is drawn separately on the hull (see
+ * `flyShip`) and is not this.
+ *
+ * PITCH comes off gently and only when asked, which is when the pilot has let
+ * go of the climb and dive keys. Holding a climb holds it. Letting go lets
+ * her nose come back to the horizon.
+ *
+ * @param {number} roll  how much of the roll to take off this frame, 0 to 1
+ * @param {number} pitch how much of the pitch to take off this frame, 0 to 1
+ */
+export function levelShip(roll, pitch) {
+  if (pitch > 0) {
+    // The angle her nose is above the horizon, taken off about her own beam.
+    const nose = Math.asin(Math.max(-1, Math.min(1, shipFwd.y)));
+    if (Math.abs(nose) > 1e-5) {
+      // On her back, lifting her own nose lowers it. The roll below will have
+      // her the right way up in a moment; until then, push the right way.
+      const way = shipUp.y >= 0 ? -1 : 1;
+      _e.set(way * nose * Math.min(1, pitch), 0, 0, 'YXZ');
+      shipQuat.multiply(_q.setFromEuler(_e)).normalize();
+      refresh();
+    }
+  }
+
+  if (roll <= 0) return;
+  // Standing on her nose or her tail there is no "wings level" to go back to:
+  // every way round is as level as every other. Left alone until she is not.
+  if (Math.abs(shipFwd.y) > 0.985) return;
+
+  // The same heading and the same nose up or down, with her beam laid flat.
+  _levelRight.crossVectors(shipFwd, UP).normalize();
+  _levelUp.crossVectors(_levelRight, shipFwd);
+  _levelBack.copy(shipFwd).negate();
+  _levelM.makeBasis(_levelRight, _levelUp, _levelBack);
+  _levelQ.setFromRotationMatrix(_levelM);
+  shipQuat.slerp(_levelQ, Math.min(1, roll)).normalize();
+  refresh();
+}

@@ -34,8 +34,7 @@ export function setView() {}
 export function toggleView() { return 'cockpit'; }
 export function viewBlend() { return 1; }
 export function adaptFov(baseFov) { return baseFov; }
-export function resetLook() { lookLock = null; }
-export function headYaw() { return 0; }
+export function resetLook() {}
 /**
  * Where the pilot is looking, which headless means straight down the nose.
  *
@@ -49,32 +48,11 @@ export function lookDirection() { return shipFwd; }
 export function updateFlightCamera() {}
 export function updateIdleCamera() {}
 
-// The look lock is real state even headless, because the cockpit sets it when
-// the chair swings to a bench and clears it on the way back.
-let lookLock = null;
-export function setLookLock(yawRadians) {
-  lookLock = (typeof yawRadians === 'number') ? yawRadians : null;
-}
-export function isLookLocked() { return lookLock !== null; }
-export function lookSettle() { return lookLock === null ? 0 : 0; }
-
 // cockpit.js
 export let cockpit = null;
 export function buildCockpit() {}
 export function updateCockpit() {}
 export function setCockpitVisible() {}
-
-// Which station the pilot is at decides whether the gun fires, so the stub
-// keeps it rather than answering a constant. 0 is the flight controls.
-const STATION_IDS = ['pilot', 'bench', 'repair'];
-let selected = 0;
-export function selectStation(i) {
-  const n = (i | 0);
-  if (n >= 0 && n < STATION_IDS.length) selected = n;
-}
-export function toggleStation(i) { selectStation(selected === i ? 0 : i); }
-export function stationActive() { return selected !== 0; }
-export function activeStation() { return STATION_IDS[selected]; }
 
 // sky.js
 export function buildSky() {}

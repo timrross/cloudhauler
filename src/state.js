@@ -36,6 +36,7 @@ import { ORE_KEYS, GOOD_KEYS, START } from './data.js';
  * @property {number} hullMax
  * @property {number} hold
  * @property {number} gunLevel
+ * @property {number} beamLevel  how well tuned the mining beam is, 1 up
  * @property {Job[]} jobs
  * @property {Job|null} mission
  * @property {number} runs
@@ -65,6 +66,7 @@ export function freshState() {
     hullMax: START.hullMax,
     hold: START.hold,
     gunLevel: START.gunLevel,
+    beamLevel: START.beamLevel,
     jobs: [],
     mission: null,
     runs: 0,

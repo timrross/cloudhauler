@@ -75,6 +75,7 @@ export const START = {
   hullMax: 30,
   hold: 24,
   gunLevel: 1,
+  beamLevel: 1,
   /** Default camera. Cockpit is the headline view, chase is the alternative. */
   view: 'cockpit'
 };
@@ -171,20 +172,47 @@ export const LEG = {
   brakeSeconds: 3.0,
   /** below this fraction of top speed she is treated as stopped */
   stoppedBelow: 0.02,
-  /** waves per leg */
-  maxWaves: 4,
+  /**
+   * THE RUN IS A HAUL, NOT A GAUNTLET.
+   *
+   * It used to be four waves a leg, the first after seven seconds and the
+   * rest four to seven seconds apart, three hostiles rising to six: eighteen
+   * things to shoot in an eighty second run, with never ten seconds together
+   * in which nothing was coming. That is a shooting game with some ore in it.
+   * The game this is meant to be is the other way up: she mines, she builds
+   * cargo on the way, and now and then something turns up that has to be seen
+   * off. So a leg has two visits at most, small ones, with most of a minute
+   * of clear sky around them, and the sky says CLEAR while it is.
+   *
+   * Everything about a wave is still here to be turned back up. `maxWaves` is
+   * how many may come in a leg, `firstWaveGap` the quiet before the first and
+   * `waveGap` the quiet after one is cleared. `waveGapStep` shortens that gap
+   * with each wave cleared, and is nought now, so the run does not wind
+   * itself up. `waveSizeBase` plus the wave's number is how many arrive.
+   *
+   * `firstWaveGap` must stay above about seven seconds: the chunk warning
+   * trial flies for that long and counts every blow as a chunk.
+   */
+  maxWaves: 2,
   /** seconds of quiet before the first wave */
-  firstWaveGap: 7,
+  firstWaveGap: 24,
   /** seconds between a clear and the next wave, before the ramp below */
-  waveGap: 9,
-  /** each cleared wave brings the next one this much sooner, so the leg builds */
-  waveGapStep: 2,
+  waveGap: 26,
+  /** each cleared wave brings the next one this much sooner. Nought: it does not build. */
+  waveGapStep: 0,
   /** never less breathing room than this */
-  waveGapMin: 4,
+  waveGapMin: 18,
   /** seconds before a wave lands that the klaxon goes */
-  waveWarnAt: 2.5,
+  waveWarnAt: 4,
+  /**
+   * How long before a wave the bar at the top stops saying the sky is clear
+   * and starts counting it in. Most of a leg is quiet now, and a clock
+   * running down to the next fight for the whole of that quiet tells a pilot
+   * the mining is only the wait between fights.
+   */
+  waveAlertAt: 9,
   /** hostiles in wave n = base + n */
-  waveSizeBase: 2,
+  waveSizeBase: 1,
 
   /**
    * Waves stop being launched once she is this near the dock, so a run cannot
@@ -256,6 +284,33 @@ export const SHIP = {
    * than a rudder.
    */
   turnDamping: 0.88,
+  /**
+   * SHE RIGHTS HERSELF. See `levelShip` in flight/pose.js.
+   *
+   * `levelRoll` is how fast any roll comes off, per second, and it is always
+   * on: at 3 a ship on her ear is upright again in about a second. There is
+   * no roll control, so roll is only ever left over from pitching and yawing
+   * together, and it used to stay for the rest of the leg.
+   *
+   * `levelPitch` is how fast her nose comes back to the horizon, per second,
+   * once the pilot lets go of climb and dive. Slower, so a climb eases out
+   * and does not snap. `levelPitchBelow` is how little helm counts as having
+   * let go, for a pointer that is resting near the middle and not quite on
+   * it. Set either rate to nought to switch that half off.
+   */
+  levelRoll: 3,
+  levelPitch: 1.1,
+  levelPitchBelow: 0.12,
+  /**
+   * Seconds she goes on holding her nose where it is after the mining beam
+   * was last held or last had hold of a chunk. A chunk is a few seconds of
+   * holding the beam on it, and the helm sets a RATE of climb, not an angle:
+   * with her nose drifting back to the horizon the moment the keys were let
+   * go, a chunk above or below her could not be lined up, let alone held.
+   * While the pilot has the beam button down, and while she is cutting, she
+   * stays where she is pointed.
+   */
+  levelPitchBeamHold: 1.2,
   /** per frame velocity retention, applied as a 60fps-normalised damping */
   damping: 0.90,
   /**
@@ -263,6 +318,21 @@ export const SHIP = {
    * of, the lean is most of what makes a turn read as a turn at all.
    */
   bankPerYaw: 0.42,
+  /**
+   * SHE LEANS HARDER THE FASTER SHE IS GOING.
+   *
+   * The lean into a turn was the same at a crawl as at full ahead, which is
+   * not how anything that flies behaves: a ship barely under way swings her
+   * nose round almost upright, and one at full ahead has to lay over to make
+   * the same turn. So the lean above is multiplied by `bankAtRest` when she
+   * is stopped, rising to `bankAtFull` at full ahead. Under one is less lean
+   * than there used to be and over one is more.
+   *
+   * This is the lean drawn on the hull and felt in the cabin. It is not the
+   * roll that `levelRoll` takes off, which was only ever an accident.
+   */
+  bankAtRest: 0.2,
+  bankAtFull: 1.7,
   tiltPerPitch: 0.3,
   /** idle bob, slow and shallow so the ship feels heavy rather than bouncy */
   bobAmp: 0.055,
@@ -330,6 +400,16 @@ export const SHIP = {
    * the old game's half and two thirds.
    */
   systemChance: 0.15,
+  /**
+   * Seconds after a bolt or a ram lands during which another cannot.
+   *
+   * Chunks have always had this. Bolts and rams did not, so a hauler's two
+   * bolt salvo was two plates every time and a stinger could ram her in the
+   * same instant its last shot arrived. One blow, a moment to get the ship
+   * moving, then the next. Anything that would have hit inside it is spent
+   * harmlessly, with its puff, so it is plain that it was let off.
+   */
+  hitGrace: 0.9,
   /** seconds a knocked out system stays down before the crew patch it */
   systemDownSeconds: 6,
   /** seconds of immunity after a system comes back, so nobody is chain jammed */
@@ -361,36 +441,86 @@ export const GUN = {
   muzzleStandoff: 2.4,
   muzzleStandoffZ: 0.6,
   /**
-   * Slug hit radius against a chunk, added to the chunk's own radius.
+   * A slug against a chunk of ore.
    *
-   * Generous, and it has to be. She is aimed by swinging a heavy nose now
-   * rather than sliding sideways in a lane, so lining a chunk up is a real
-   * piece of flying: at a hundred units, half a degree of heading is a unit
-   * of miss. At 0.8 a ten year old could fly a whole leg without hitting one
-   * thing they aimed at.
+   * The gun BREAKS ore and wastes it. It is the tool for clearing a chunk out
+   * of the way, or for losing your temper with one, and nothing it breaks
+   * comes aboard: only the mining beam gathers. A slug hits a chunk when it
+   * passes within the chunk's own scale times `slugRockGrip`, plus
+   * `slugRockPad` for the slug itself. That is the stone as it is drawn. It
+   * used to be two and a half units of slack plus a tenth of a unit for every
+   * unit flown, which at a hundred units took any chunk within thirteen of
+   * the slug's path, and is why a pilot never had to aim at one.
    */
-  slugRockPad: 2.4,
-  /**
-   * How much wider the harvest gun's bite gets with every unit it travels.
-   *
-   * A scatter, and the reason it exists is that she is aimed by swinging a
-   * heavy nose now rather than by sliding sideways in a lane. At a hundred
-   * units, lining a chunk up inside a couple of units means holding heading
-   * to under two degrees while the ship is still coming round. Measured, a
-   * good pilot's shots were passing within nine or ten units of the chunk
-   * they were aimed at and scoring nothing at all.
-   *
-   * So the harvest gun throws grit rather than a rifle round: tight up close,
-   * forgiving out at range, which is exactly the right way round for a tool
-   * meant to break rocks up. Hostiles are unaffected, they have to be aimed at.
-   */
-  slugSpreadPerUnit: 0.11,
+  slugRockGrip: 1.0,
+  slugRockPad: 0.35,
   /** slug hit radius against a hostile */
   slugFoeRadius: 2.1,
   /** slug hit radius against a hauler's exposed weak point */
   slugWeakRadius: 1.9,
   /** cooldown multiplier while the gun is jammed */
   jamFactor: 1.9
+};
+
+/**
+ * THE MINING BEAM.
+ *
+ * She used to mine with the gun. To make that possible on a ship aimed by
+ * swinging a heavy nose, a slug's bite on a chunk had to be made enormous and
+ * then made to GROW with range: two and a half units of slack plus a tenth of
+ * a unit for every unit flown, so at a hundred units a slug took any chunk
+ * within thirteen of where it passed. A pilot could hold the trigger, point
+ * roughly at the sky, and the ore came in. Nothing was being aimed at, so
+ * nothing was being done.
+ *
+ * So there are two tools now, and each is honest. The GUN is for hostiles.
+ * It will break a chunk of ore that is in the way, but it has to hit the
+ * stone to do it and nothing it breaks comes aboard. The BEAM is for ore: it
+ * breaks a chunk up AND gathers it in, and does nothing to a hostile. It has no scatter and no slack to speak of: it has to
+ * be ON the chunk, and held there while the chunk comes apart.
+ *
+ * IT IS A STRAIGHT LINE, the way she is looking. From the cabin that is where
+ * the pilot's eye is turned; from outside it is down the hull. It does not
+ * bend toward a chunk and it has no scatter. A chunk is in the beam when that
+ * line passes within the chunk's own scale times `grip`, plus `pad`, which is
+ * the stone as drawn and the width of the beam itself. `range` is how far it
+ * reaches.
+ *
+ * AND IT TAKES A WHILE. A chunk does not pop. `mineSeconds` is how long the
+ * beam has to be held on an ordinary chunk before it gives, by beam level:
+ * three seconds to begin with, coming down as the beam is tuned at the dock,
+ * which makes the beam a thing worth spending scrip on. A small chunk takes
+ * `sizeSpan[0]` of that and the biggest `sizeSpan[1]`. Work done on a chunk
+ * stays done if the beam slips off it. `shrink` is how much of its size a
+ * chunk has lost by the time it gives way, and `chipEvery` how often it
+ * throws off a puff of grit while it is being cut.
+ *
+ * The rest is how it is drawn: see scene/beam.js.
+ */
+export const BEAM = {
+  maxLevel: 3,
+  range: 85,
+  grip: 1.0,
+  pad: 0.5,
+  mineSeconds: [3.0, 2.0, 1.2],
+  sizeSpan: [0.75, 1.25],
+  shrink: 0.3,
+  chipEvery: 0.16,
+  /** where it leaves the hull, below and ahead of her centre, units */
+  below: 1.1,
+  coreWidth: 0.07,
+  glowWidth: 0.34,
+  /** how wide the near end of the beam is, as a share of the far end */
+  taper: 0.12,
+  colour: 0x8ff0bd,
+  /** the colour it goes when the hold is full and it can take no more */
+  fullColour: 0xff8a3c,
+  opacity: 0.7,
+  /** how dim it runs when it is on but touching nothing */
+  idleOpacity: 0.22,
+  flickerRate: 38,
+  /** the flare where it meets the stone, units across at the start and at the end of a cut */
+  flare: [1.6, 3.4]
 };
 
 export const ROCKS = {
@@ -406,11 +536,106 @@ export const ROCKS = {
   /** geometry radius range */
   radiusMin: 0.9,
   radiusMax: 1.8,
-  /** the three jagged silhouettes, as [spike length, body radius] */
-  jagged: [[1.55, 0.78], [1.30, 0.86], [1.75, 0.70]],
+  /**
+   * HOW A CHUNK IS GROWN. See the ore section of scene/entities.js.
+   *
+   * Every chunk is one of `variants` shapes grown per ore at load, from
+   * `seed`. Each is a ball pushed about by two noises: `lump` is how far the
+   * broad swellings go and `lumpScale` how many of them there are, `pit` and
+   * `pitScale` the same for the finer dents. `cuts` flat faces are sheared
+   * off it, each between `cutDepth` of the way out from the middle. It is
+   * stretched by up to `squash` on each axis. Each entry in `fused` is the
+   * chance of one more smaller lump stuck to its side, sized `fusedSize` and
+   * set `fusedOut` from the centre.
+   *
+   * `stone` is the colour of the rock and `stoneTint` how far it leans toward
+   * the ore, so the kind shows in the body of it. Faces vary by `shade`. Where
+   * a third noise (`seamScale`) rises above `seamAbove` a face is pure ore: a
+   * seam. `crystals` of the ore stand out of it, `crystalLength` long and
+   * `crystalWidth` of that across, rooted `crystalRoot` out from the middle.
+   *
+   * `extent` is how far the furthest point of the finished chunk sits from
+   * its centre, in units of the chunk's own scale. What collides is a ball of
+   * exactly that scale, so this is how far stone may be seen beyond what
+   * hits. `glow` is how strongly it shines in its ore's colour.
+   *
+   * Every pair is a [least, most].
+   */
+  shape: {
+    seed: 41077,
+    variants: 9,
+    lump: 0.62,
+    lumpScale: 1.5,
+    pit: 0.26,
+    pitScale: 4.2,
+    cuts: [2, 4],
+    cutDepth: [0.62, 0.9],
+    squash: [0.72, 1.18],
+    fused: [0.7, 0.35],
+    fusedSize: [0.42, 0.68],
+    fusedOut: [0.62, 0.95],
+    stone: 0x8a7b6c,
+    stoneTint: 0.14,
+    shade: [0.72, 1.15],
+    seamScale: 2.3,
+    seamAbove: 0.63,
+    /** how far past its plain colour the ore in a seam or crystal is pushed, so it catches the light */
+    oreLift: 1.5,
+    crystals: [2, 5],
+    crystalLength: [0.3, 0.58],
+    crystalWidth: 0.3,
+    crystalRoot: 0.72,
+    extent: 1.22,
+    /**
+     * Low. At the old 0.28 the glow drowned the stone and every chunk was
+     * simply a red, blue or green lump: the ore's colour belongs on the seams
+     * and crystals, with only enough of it in the air around the chunk to
+     * carry through the murk.
+     */
+    glow: 0.07
+  },
   /** ore granted when shot */
-  yieldMin: 2,
-  yieldMax: 4,
+  /**
+   * Slugs it takes to break a chunk with the gun, which gets nothing out of
+   * it. A few, so that clearing ore out of the way is a burst of fire and not
+   * a single stray shot, and so a slug meant for a drifter does not cost her
+   * the chunk behind it. Each hit knocks `shards.perBreak` pieces off.
+   */
+  gunHits: 3,
+  /**
+   * THE PIECES A CHUNK BREAKS INTO under the beam. See `spawnShards`.
+   *
+   * It sheds `perBreak` of them each time the cut passes one of `breakAt`
+   * (shares of the way through), and `atEnd` when it gives. Of that last
+   * burst `collect` is the share that is ore and flies back to the ship; the
+   * rest is rubble. A piece is `size` of the chunk across, leaves at `speed`
+   * units a second, and rubble lasts `ttl` seconds, shrinking away as it
+   * goes and slowed by `drag` each second. Ore hangs for `homeAfter` seconds
+   * so the break can be seen, then closes on the ship at `homeRate`, and is
+   * aboard when it comes within `homeWithin` units.
+   *
+   * Every pair is a [least, most].
+   */
+  shards: {
+    perBreak: 3,
+    breakAt: [0.34, 0.68],
+    atEnd: 10,
+    collect: 0.6,
+    size: [0.16, 0.36],
+    speed: [5, 13],
+    ttl: [0.8, 1.3],
+    drag: 0.35,
+    homeAfter: 0.22,
+    homeRate: 7,
+    homeWithin: 2.6
+  },
+  /**
+   * More to a chunk than there was. A chunk is a few seconds of holding the
+   * beam on it now, where it used to be one slug among hundreds, so it has to
+   * be worth the stop: about twice the ore, from about a third as many chunks.
+   */
+  yieldMin: 4,
+  yieldMax: 7,
   /** spawn spread */
   spreadX: 30,
   spreadY: 15,
@@ -516,8 +741,34 @@ export const FOES = {
     closeSpeed: 0.72,
     /** how strongly it tracks the player, per second */
     track: 0.55,
-    /** damage when it rams the ship. The heaviest single blow in the game. */
-    ramDamage: 3,
+    /**
+     * Damage when it rams the ship.
+     *
+     * It used to be three, the heaviest single blow in the game, from a thing
+     * whose whole way of flying was to steer straight at her: inside its own
+     * firing range a stinger held its fire and simply closed. Being rammed was
+     * not a mistake a pilot made, it was what stingers did. They break off
+     * now (see `breakRange`), so a ram is the rare one that left it too late,
+     * and it costs what a clumsy pass should.
+     */
+    ramDamage: 2,
+    /**
+     * BREAKING OFF. Inside this range a stinger that is not in the middle of
+     * a shot stops coming at her and swings wide, for `breakSeconds`, turning
+     * `breakTurn` times harder than it can when it is hunting. Then it has to
+     * come about for another pass, which at full ahead it cannot do before
+     * she has left it behind. A pass is something to watch go by. A ram was
+     * something that happened to you.
+     */
+    breakRange: 38,
+    breakSeconds: 2.4,
+    breakTurn: 7,
+    /**
+     * Having made a pass, a stinger this far astern of her has been outrun
+     * and turns for home, so a wave is not held open by something that can
+     * no longer reach her. See `updateFoes`.
+     */
+    giveUpRange: 150,
     /**
      * Seconds between shots.
      *
@@ -529,9 +780,19 @@ export const FOES = {
      */
     fireCoolMin: 1.8,
     fireCoolMax: 3.0,
-    /** first shot delay, long enough that a wave never opens with a volley */
-    firstCoolMin: 1.8,
-    firstCoolMax: 3.4,
+    /**
+     * First shot delay.
+     *
+     * Short, now. It was 1.8 to 3.4 seconds so a wave would not open with a
+     * volley, but a stinger may only start a shot from beyond `fireFromRange`
+     * and she is closing at nearly sixty units a second: by the time that
+     * delay had run, most of them were already inside it and never fired at
+     * all, they just arrived. A stinger that shoots from a long way off, with
+     * its eye lit and a mark round it, is the fair version of this enemy. One
+     * that saves it up until it is on top of her is not.
+     */
+    firstCoolMin: 0.6,
+    firstCoolMax: 1.6,
     /**
      * It will only fire while further out than this z.
      *
@@ -540,8 +801,36 @@ export const FOES = {
      * ship: the bolt had a third of a second to cross, which is less than it
      * takes to see it, decide, and get the ship moving. Out here the shot has
      * well over a second in the air, which is time to do something about it.
+     *
+     * Pushed out again, from 48. That figure was only ever checked when the
+     * wind up BEGAN, and she is closing the whole time the eye is lit: at full
+     * ahead a shot started at 48 left the barrel at about 13, with a fifth of
+     * a second to fly. From here the same shot leaves at 30 or more. It has to
+     * stay inside SKY.puff.clearRange, where cloud thins, or a stinger could
+     * wind up behind a wall of it.
      */
-    fireFromRange: 48,
+    fireFromRange: 80,
+    /**
+     * A SHOT CAN MISS. Scatter on the heading of every bolt, in radians.
+     *
+     * There was none. A bolt went exactly where the nose pointed, the nose
+     * steers for the ship, and enemies arrive from dead ahead, so a pilot
+     * holding her course was hit by every shot that was ever fired at her. The
+     * only way to be missed was to dodge, and a ten year old flying toward a
+     * dock does not always dodge. With this, about two in three go wide of a
+     * ship that does nothing at all, more from further out and fewer from
+     * close in, and dodging is still what makes the rest miss. Much wider and
+     * nothing lands at all, which is not a kinder game, only a duller one.
+     */
+    spread: 0.07,
+    /**
+     * THEY ONLY SHOOT FROM WHERE SHE CAN SEE THEM. A stinger may start a shot
+     * only while it is forward of her beam by this much, as the cosine of the
+     * angle off her nose: -0.2 is a little abaft the beam. One she has flown
+     * past has to get back in front of her before it is a threat again. A bolt
+     * from dead astern cannot be seen coming, so it cannot be anybody's fault.
+     */
+    seenFrom: -0.2,
     /**
      * How far off its own nose a stinger can still shoot, in radians.
      *
@@ -563,7 +852,7 @@ export const FOES = {
      * shoot you", and it is what turns getting hit into a mistake rather than
      * bad luck.
      */
-    aimSeconds: 0.6,
+    aimSeconds: 0.8,
     /** its own body radius. The collision radius is this plus SHIP.hitRadius */
     hitRadius: 1.5,
     /** how fast it rolls as it comes, radians per second */
@@ -573,11 +862,16 @@ export const FOES = {
      * The colour of the eye while it is winding up a shot.
      *
      * Nothing else in the game is this colour. Ore is amber, blue and green,
-     * the player's gun is pale green, a latched grabber is yellow, and a
-     * hazard chunk glows red. A stinger about to fire is white hot, so it
-     * cannot be confused with anything worth flying toward.
+     * the player's gun is pale green and a hazard chunk glows red.
+     *
+     * It was white hot, which was the right answer against a brown sky and
+     * the wrong one against this: the cloud tops are now that exact cream, so
+     * the one warning that makes a bolt dodgeable had the sky's own colour.
+     * Magenta is the colour furthest from everything amber and cream, and
+     * everything that means "this is about to hurt you" is now some shade of
+     * it: this eye, the bolts, and the mark round a hostile.
      */
-    aimColour: 0xfff4d6
+    aimColour: 0xff3df2
   },
   grabber: {
     /**
@@ -591,7 +885,19 @@ export const FOES = {
     hp: 7,
     /** hit points once it has latched on and opened its claws, see latchSeconds */
     latchHp: 2,
-    closeSpeed: 2.0,
+    /**
+     * How fast it closes, as a multiple of her own speed, and the slowest it
+     * will come whatever she does.
+     *
+     * It was 2.0 with no floor. At full ahead that is a hundred units a second
+     * of closing speed through fog that hides anything past a hundred and
+     * twenty: about one second from first sight to the claws going on, which
+     * is less than the gun needs to stop it. That is what "they come out of
+     * nowhere" was. And stopped dead she was perfectly safe, because twice
+     * nothing is nothing and the grabber hung in the murk for ever.
+     */
+    closeSpeed: 0.95,
+    minClose: 11,
     track: 1.1,
     /** inside this range it has committed and stops weaving wide */
     commitRange: 120,
@@ -626,7 +932,7 @@ export const FOES = {
      * the whole point: contact is no longer a guaranteed steal, it is a second
      * of "shoot it off me" that a child can win.
      */
-    latchSeconds: 1.0,
+    latchSeconds: 1.5,
     /**
      * Where it clings, as a radius around the nose. Kept under the slug's
      * hit radius so that firing straight ahead in chase view still connects,
@@ -638,7 +944,13 @@ export const FOES = {
     /** how fast it thrashes about while latched, radians per second */
     latchSpin: 7,
     /** the claws glow this colour while it is latched and shootable */
-    latchColour: 0xffd166
+    latchColour: 0xd4ff3a,
+    /**
+     * Claws and eye. They were cream and amber, which is the cloud and the
+     * fog. Acid green is nowhere in this sky and nowhere on a stinger.
+     */
+    clawColour: 0xa6f04a,
+    eyeColour: 0x8dff3a
   },
 
   /**
@@ -655,6 +967,13 @@ export const FOES = {
     weakHits: 6,
     /** it only shows up once the player has this many deliveries behind them */
     fromRun: 2,
+    /**
+     * How often the last visit of a leg is a hauler, once they have started
+     * turning up at all. It was every time. With two visits to a leg that
+     * would make half of all the fighting in the game the boss, and a thing
+     * that happens every run is not an event.
+     */
+    chance: 0.3,
     /** escorts that arrive with it */
     escorts: 2,
     /**
@@ -687,22 +1006,34 @@ export const FOES = {
     /** the puff colour when a slug clangs off its armour */
     clangColour: 0xdedede,
     /** seconds between salvos, slow because the fight runs a long time */
-    fireCoolMin: 1.6,
-    fireCoolMax: 2.8,
+    fireCoolMin: 2.2,
+    fireCoolMax: 3.4,
+    /**
+     * Seconds of warning before each salvo. It had none: no wind up and no
+     * sound, just two bolts already in flight from fifty units off. The
+     * stinger's whole design is that a shot is announced, and the biggest
+     * thing in the sky was the one exception.
+     */
+    aimSeconds: 0.7,
     /** bolts per salvo, fanned out */
     salvo: 2,
     /**
      * How wide the fan scatters, as a jitter on the heading rather than a
      * spread measured at the ship. Bolts leave along the barrel now, so a
      * scatter is an angle, not a distance.
+     *
+     * Wide enough to miss by. At 0.06 the fan was narrower than the ship is
+     * at the range a hauler holds, so both bolts of every salvo landed on
+     * anyone who was not already turning.
      */
-    salvoSpread: 0.06,
+    salvoSpread: 0.16,
     /** body radius, for the clang test */
     hitRadius: 4.6,
     /** where the drive pod sits on the body */
     weakOffset: { x: 3.4, y: -0.6, z: 1.2 },
     colour: 0x6b4a7a,
-    weakColour: 0xffb03a,
+    /** The pod to shoot at. Was amber, the colour of the fog behind it. */
+    weakColour: 0xff4fa8,
     /** ore chunks it sheds when the pod goes */
     dropRocks: 5,
     /** how far the cargo scatters from the wreck */
@@ -731,7 +1062,15 @@ export const FOES = {
      */
     damage: 1,
     /** its own radius. The collision radius is this plus SHIP.hitRadius */
-    hitRadius: 0.4,
+    hitRadius: 0.25,
+    /**
+     * How big it is DRAWN, which is nothing to do with how big it hits. A
+     * bolt has to be seen to be dodged, so it is drawn at twice the size it
+     * collides at, in the one colour that means danger, and it does not fade
+     * into the fog: a bolt she cannot see is not a fair one.
+     */
+    drawRadius: 0.5,
+    colour: 0xff2e8a,
     despawnZ: 25,
     /** how far a bolt flies before it fizzles, units */
     range: 320
@@ -858,41 +1197,41 @@ export const UPGRADES = {
    */
   hold:   { cost: 140, amount: 12, max: 48 },
   gun:    { cost: 300 },
+  /**
+   * The mining beam. Each level cuts a chunk loose sooner (BEAM.mineSeconds).
+   * Priced a little under the gun, because in a game that is mostly mining it
+   * is the one a pilot feels on every chunk of every leg and should be within
+   * reach first.
+   */
+  beam:   { cost: 260 },
   /** plating stops here, for the same reason. Plates, on the hull scale. */
   plate:  { cost: 280, amount: 10, maxHullMax: 50 }
 };
 
 /**
- * Work the pilot can do mid flight, at the crafting and maintenance stations
- * either side of the cockpit. The cockpit owns the geometry and the looking,
- * `economy.js` owns these rules.
+ * Work the pilot can do mid flight, from the workshop panel: crate ore into
+ * cargo, and beat ore into the hull. `ui/workshop.js` draws the panel and takes
+ * the keys, `workshop-rows.js` says what each row can do, and `economy.js`
+ * owns these rules.
+ *
+ * There is no number here for which recipe to build any more. The bench used
+ * to choose for the pilot, and needed a threshold for when a jammed hold
+ * outranked the contract. The pilot chooses now, from a row for each recipe,
+ * and a row that would spend the contract's ore says so instead.
  */
 export const FLIGHT_WORK = {
   /**
-   * Seconds between crafts at the workbench. A held action key must never be
-   * able to empty the hold inside a single frame.
+   * Seconds between crafts. A mashed number key must never be able to empty
+   * the hold inside a single frame.
    */
   craftCooldown: 0.35,
 
   /**
    * Seconds before a refused craft will complain again. Matched to the toast
-   * dwell, so holding the key at an empty bench says it once, not three times
+   * dwell, so hammering a row that is not ready says it once, not three times
    * a second.
    */
   denyCooldown: 1.2,
-
-  /**
-   * Free ore slots at or below which the bench will clear the hold even if
-   * that means spending ore the contract still wants.
-   *
-   * Ore arrives in equal parts but the recipes do not want it in equal parts,
-   * so a contract for lamp coils leaves ferrite with nowhere to go. Left alone
-   * that ferrite fills the hold, mining stops dead because there is no room for
-   * a chunk, and the contract can never be finished. A jammed hold is strictly
-   * worse than a spent one, so at this much space left the bench crates
-   * something, choosing whatever costs the contract least.
-   */
-  relieveHoldAt: 5,
 
   /**
    * Patching the hull mid flight is paid for in ore, not scrip.
@@ -927,7 +1266,7 @@ export const FLIGHT_WORK = {
     cost: 4,
     /** plates restored per kit */
     hull: 2,
-    /** seconds between patches, so the pilot is tied up while drifters close */
+    /** seconds between patches, so a mashed key can never spend two kits at once */
     cooldown: 1.2,
     /** patch kits carried per leg. Never enough to out-heal a bad run. */
     perLeg: 1
@@ -1160,8 +1499,10 @@ export const COCKPIT = {
   meridians: 8,
   ribThickness: 0.008,
   /**
-   * Kept under capsuleRadius minus FX.crackRadius, or the frames would erupt
-   * through the shell the battle damage cracks are drawn on.
+   * The shell the battle damage cracks are drawn on sits just inside this, at
+   * COCKPIT.damage.crackRadius, and the cracks are clipped clear of every
+   * frame member by an angle worked out from this thickness. Fatten the
+   * frames and `damage.paneMarginDeg` has to grow with them.
    */
   mullionThickness: 0.023,
   /** the deck plate the capsule sits on, below the eye */
@@ -1359,53 +1700,33 @@ export const COCKPIT = {
   },
 
   /**
-   * The three stations.
+   * The workbench and the repair rig.
    *
-   * The cabin is a place, not a dashboard. The pilot flies looking dead ahead,
-   * turns left to the workbench and right to the maintenance bay, using the
-   * free look that is already on the mouse. Angles are head yaw in degrees,
-   * positive to the left, matching CAMERA.look.
+   * These two benches either side of the pilot used to be where the work was
+   * done: Q and E swung the chair round to face one, a lit board hung over it
+   * and a second key did the job. All of that went to the workshop panel, see
+   * `ui/workshop.js` for why. What is left is the furniture, and it earns its
+   * place: the moulds and the hopper light when the panel has something
+   * ready, so the cabin and the panel say the same thing in the same moment,
+   * and the cabin is a workshop you fly from rather than a glass box.
+   *
+   * Angles are yaw in degrees, positive to the left, matching CAMERA.look.
    */
-  stations: {
+  benches: {
     craftYaw: 60,
     repairYaw: -60,
-    /**
-     * A station is in focus inside this many degrees of its centre. Set so the
-     * pilot window and the two side windows abut exactly and between them cover
-     * the whole CAMERA.look.yawMax hemisphere, leaving no angle at which the
-     * cabin is looking at nothing.
-     */
-    focusHalfDeg: 30,
-    /** the pilot station owns everything inside this, so the console never dims */
-    pilotHalfDeg: 30,
 
     /**
-     * The bench top and the sign board above it, metres from the eye.
+     * The bench top, metres from the eye.
      *
-     * ASPECT TRAP, read before moving these. The vertical fov is fixed at
-     * CAMERA.cockpit.fov, so the HORIZONTAL fov grows without limit as the
-     * window gets wider: half of it is atan(tan(37deg) * aspect), which is 45
-     * degrees at 4:3, 53 at 16:9, 58 at 2.13:1 and over 65 on an ultrawide.
-     * Nothing short of 90 degrees of yaw is reliably outside the forward view,
-     * so a board's position can NEVER be what keeps it out of the pilot's way.
-     * An unfocused board is therefore not drawn at all, see `boardShowAt`.
-     *
-     * The radius is set for reading rather than for framing: at 0.72 the board
-     * subtends about 23 degrees across, roughly a fifth of the screen width at
-     * 16:9, which is a sign on a wall rather than a billboard against the nose.
-     *
-     * The bench radius is not free either. The outermost console panel reaches
-     * radius 0.574 at yaw 42, and the canopy is only 0.739 across at bench
-     * height, so the bench top has to thread between them: at 0.64 with a
-     * 0.30 by 0.13 top its corners run 0.594 to 0.721, which clears the panel
-     * by 20 mm and the glass by 18 mm.
+     * The radius is not free. The outermost console panel reaches radius
+     * 0.574 at yaw 42, and the canopy is only 0.739 across at bench height,
+     * so the bench top has to thread between them: at 0.64 with a 0.30 by
+     * 0.13 top its corners run 0.594 to 0.721, which clears the panel by
+     * 20 mm and the glass by 18 mm.
      */
     benchRadius: 0.64,
-    boardRadius: 0.72,
     benchY: -0.25,
-    boardY: 0.06,
-    boardWidth: 0.30,
-    boardHeight: 0.205,
     benchWidth: 0.30,
     benchDepth: 0.13,
     /** bench top thickness, and the drop from its underside to the deck plate */
@@ -1415,22 +1736,27 @@ export const COCKPIT = {
     /** the three recipe moulds, offset sideways along the bench */
     slotOffsetX: 0.095,
     mouldRadius: 0.032,
-    mouldRingRadius: 0.040,
-    /** how far the next up mould stands proud, and how it breathes */
+    mouldRingRadius: 0.046,
+    /** how far a mould that can be built stands proud, and how it breathes */
     mouldLift: 0.010,
     mouldBobAmp: 0.003,
     mouldBobRate: 3,
-
     /**
-     * A board is drawn only once its station has this much of the pilot's
-     * attention, so looking dead ahead gives a clean forward view with nothing
-     * in the periphery but the brass arrow signs.
+     * How brightly a mould burns when its recipe can be built, and when it
+     * cannot. Banked down hard on purpose: a bright ember low in the
+     * periphery competes with the drifters for attention, and the arrow
+     * signs and the workshop chip are already carrying that job.
      */
-    boardShowAt: 0.03,
-
-    /** emissive strength of a board and its trim, in focus and out */
-    litEmissive: 1.05,
-    dimEmissive: 0.16,
+    mouldGlow: 0.15,
+    mouldRingGlow: 0.25,
+    mouldIdle: 0.04,
+    /** the patch hopper, lit when a patch would work, and not */
+    hopperGlow: 0.15,
+    hopperIdle: 0.05,
+    /** how hard a mould or the hopper flares in the moment its job is done */
+    flashGain: 2,
+    /** how fast the valve wheel unwinds after a patch, radians per second */
+    wheelSpinRate: 9,
 
     /** the little brass signs at the edge of the console that point the way */
     signYaw: 31,
@@ -1438,6 +1764,14 @@ export const COCKPIT = {
     signY: -0.055,
     signWidth: 0.15,
     signHeight: 0.05,
+    /**
+     * A sign rests at `signIdle` and, when the workshop has something ready
+     * on its side of the cabin, pulses from `signPulseMin` by `signPulseSwing`.
+     * Under reduced motion it holds at the middle of that instead of moving.
+     */
+    signIdle: 0.25,
+    signPulseMin: 0.5,
+    signPulseSwing: 1.5,
 
     /** colour of each recipe's mould, so a good has an identity in the world */
     goodColour: { valve: 0xe0603f, coil: 0x7fd1a6, ballast: 0xe8c27a }
@@ -1449,39 +1783,16 @@ export const COCKPIT = {
    * under prefers-reduced-motion.
    */
   motion: {
-    /** how fast a station takes and gives up the pilot's attention */
-    focusEaseIn: 9,
-    focusEaseOut: 16,
-    /** the green flash after a successful craft or patch */
+    /** the flare on a mould or the hopper after a craft or a patch */
     flashDecay: 1.6,
-    /** the arrow signs pulsing when their station has work */
+    /** the arrow signs pulsing when the workshop has work on their side */
     signPulseRate: 4.5,
     /** warning lamp blink */
-    lampBlinkRate: 12,
-    /** how far the destination projection steps back when the pilot turns away */
-    hudDimWhenAway: 0.7,
-    /** seconds between repeats of the toast that says where the work is */
-    hintCooldown: 1.6
+    lampBlinkRate: 12
   },
 
   /** the three ore lamps on the centre panel, degrees apart */
   oreLampSpreadDeg: 5.2,
-
-  /**
-   * The on screen BUILD and PATCH controls, for players who cannot turn the
-   * pilot's head: touch, which steers by dragging, and chase view, which has
-   * no head to turn. Laid out in the injected stylesheet, not here, because
-   * clearing the gauges and the manifest needs media queries and safe area
-   * insets rather than arithmetic.
-   */
-  touchBar: {
-    /** stacks under the VIEW button on screens too short for a bottom row */
-    shortScreenMaxHeight: 420,
-    /** moves above the gauges on screens too narrow for a bottom centre gap */
-    narrowScreenMaxWidth: 620,
-    /** z order: over the HUD plates, under the tutorial coach card at 60 */
-    zIndex: 5
-  },
 
   /**
    * Battle damage. The hull is the one number a child has to track, so it is
@@ -1494,39 +1805,176 @@ export const COCKPIT = {
     /**
      * Hull fractions at which each new crack, scorch mark and dead lamp lands.
      * Four stages, so the cabin visibly worsens four times across a bad leg.
+     *
+     * The stage is worked out from the hull and nothing else, so it comes back
+     * DOWN when the hull does: a patch that lifts her over a threshold takes
+     * the newest fracture off the glass again. That is not how glass behaves
+     * and it is the right call anyway, because the canopy is a gauge first,
+     * and a gauge that only ever read worse than the truth would be one more
+     * thing telling a child the leg is lost when it is not.
      */
     stages: [0.78, 0.55, 0.32, 0.15],
+
     /**
-     * Damage only ever gets worse inside a leg, never better. A patch that
-     * lifts the hull back across a threshold must not un-crack the glass:
-     * a bolted plate does not mend a canopy, and letting the stage fall would
-     * also have the crack web repainting itself every time a patch and a bolt
-     * traded blows around a boundary. Cracks clear on refit, at leg start.
+     * THE CRACKED CANOPY.
+     *
+     * A shell just inside the glass, with the fractures painted on a canvas.
+     * It used to be a web of thick chalk lines scrawled across the side
+     * windows and straight over the brass frames, and the complaint was that
+     * it looked terrible, which it did. Three things were wrong and each has
+     * a number below.
+     *
+     * It was drawn too coarse. A 1024 canvas over half the cabin is under six
+     * texels to a degree, and the screen has fifteen, so every line came out
+     * three times its width and soft. The shell now covers only the glass a
+     * crack can be on, `crackSpanDeg` across and down from the roof line, and
+     * the canvas is twice the size, which makes a texel very nearly a pixel.
+     * The band is as tall as the canvas makes it at the same scale both ways,
+     * so a line is the same width whichever way it runs.
+     *
+     * It ignored the frames. A crack belongs to the pane it is in: it runs to
+     * the edge of the glass and stops, because the next pane is a different
+     * piece of glass. Each site is clipped to its own pane, `paneMarginDeg`
+     * inside the centre line of the frame member either side, which clears
+     * the widest of them (the mullions, 1.7 degrees to the edge) with a
+     * little glass to spare, and `headerMarginDeg` under the roof line for
+     * the same reason. `crackFloorDeg` is how far below eye level anything is
+     * drawn at all: under that it is behind the console and the benches.
+     *
+     * And it sat on the sky like paint. See `crackInk`.
      */
     crackRadius: 0.755,
-    crackOpacity: 0.55,
+    crackCanvas: { w: 2048, h: 1024 },
+    crackSpanDeg: 140,
+    paneMarginDeg: 2.6,
+    headerMarginDeg: 3.2,
+    crackFloorDeg: -14,
+
     /**
-     * A cone around the reticle that cracks, and only cracks, are erased from.
+     * How solid the fractures are, at the first stage and at the last.
      *
-     * The brief says no death spiral. Without this the fourth stage of damage
-     * puts a bright fracture web straight across the aiming point, so the more
-     * hull you have lost the harder it is to avoid losing more.
+     * Lower than it was at the top, and no longer nothing at the bottom. The
+     * old web faded up from a seventh of its strength, which a chalk line can
+     * survive and a hairline cannot: at that strength the first crack was not
+     * there at all. What gets worse with the hull now is how MUCH glass is
+     * cracked, more sites and each one run further, and the strength of the
+     * line moves only a little.
      */
-    clearConeDeg: 13,
+    crackOpacityFirst: 0.42,
+    crackOpacity: 0.5,
+
+    /**
+     * How far a fracture has run when it first appears, as a share of its
+     * full reach. It then grows to the whole of it by the last stage, so the
+     * same cracks lengthen as the hull goes rather than being swapped for
+     * different ones.
+     */
+    crackFirstReach: 0.62,
+
+    /**
+     * A cone around dead ahead that cracks, and only cracks, are erased from.
+     *
+     * The brief says no death spiral. A fracture across the aiming point
+     * means the more hull you have lost the harder it is to avoid losing
+     * more. No site below is in the forward pane, and a crack cannot leave
+     * its pane, so today this erases nothing: it is here so that it stays
+     * true if a site is ever moved. Sixteen degrees and its fade reach the
+     * mullions at eye level, which is the whole of the glass she aims through.
+     */
+    clearConeDeg: 16,
     /** how soft the edge of that cone is, in degrees */
     clearConeFadeDeg: 5,
+
     /**
-     * Impact sites in texture space: u is 0 hard right, 0.5 dead ahead, 1 hard
-     * left, v is 0 top of the band, 1 bottom. Fixed, so a stage is always the
-     * same picture and a refit always clears the same glass. Ordered so the
-     * first hits land wide and only the later ones creep inward.
+     * Where the glass is struck: yaw and pitch of each impact in degrees, yaw
+     * positive to the left and pitch positive up, and how far its longest
+     * crack runs. One per stage, in order.
+     *
+     * Fixed, and grown from a fixed seed, so a stage is always the same
+     * picture and a refit always clears the same glass. All four are in the
+     * side windows, the first two wide and the later two further in, and all
+     * of them above the dials and the arrow signs so that what is drawn can
+     * be seen. The side panes run from 22.5 to 67.5 degrees either side.
      */
     crackSites: [
-      [0.15, 0.40, 190],
-      [0.86, 0.58, 175],
-      [0.30, 0.73, 150],
-      [0.71, 0.26, 165]
+      { yaw: -46, pitch: 13, reach: 11 },
+      { yaw: 44, pitch: 6, reach: 12 },
+      { yaw: -32, pitch: 4, reach: 9 },
+      { yaw: 31, pitch: 17, reach: 10 }
     ],
+    /** the dice the fractures are grown with. Change it for different cracks. */
+    crackSeed: 1907,
+
+    /**
+     * How a fracture grows. Angles in radians unless they say degrees, lengths
+     * as a share of the site's reach, widths in canvas pixels.
+     *
+     * A strike throws `spokes` cracks outward. Each one wanders a little every
+     * step and now and then kinks, which is what keeps it from looking ruled.
+     * Along the way it forks into children that are thinner and shorter and
+     * leave at a real angle, to `depth` generations. Glass also breaks ACROSS
+     * between neighbouring cracks close to the strike, which is what the two
+     * `linkRings` are: [nearest, furthest, chance] for each.
+     *
+     * The strike itself is small and tight: a few short broken arcs round a
+     * chipped core a third of a degree across. Not a milky dot.
+     */
+    fracture: {
+      spokes: [5, 7],
+      spokeJitter: 0.7,
+      spokeLength: [0.5, 1],
+      stepDeg: 0.75,
+      wander: 0.12,
+      kinkChance: 0.18,
+      kink: [0.25, 0.6],
+      branchChance: 0.17,
+      branchAngle: [0.3, 0.8],
+      branchLength: [0.35, 0.7],
+      branchWidth: 0.72,
+      depth: 3,
+      /** at the root, and how it thins over each third of its length */
+      width: 1.5,
+      taper: [1, 0.72, 0.45],
+      linkRings: [[0.12, 0.26, 0.85], [0.3, 0.5, 0.4]],
+      linkWidth: 0.8,
+      arcs: [5, 8],
+      arcRadiusDeg: [0.5, 2.1],
+      arcSweepDeg: [25, 80],
+      arcWidth: 0.9,
+      chipRadiusDeg: [0.22, 0.38],
+      chipPoints: 7
+    },
+
+    /**
+     * What a fracture is drawn in.
+     *
+     * NOT ADDITIVE, and that was looked at. Light added to a sky that is
+     * already bright cream has nowhere to go: the pixel is at white before the
+     * crack gets there, and the fracture vanishes exactly where the pilot is
+     * most likely to be looking. Added over the dark deep it would blaze. A
+     * crack in real glass against a bright sky reads mostly as a fine DARK
+     * line, where the break turns the light away, with a bright one beside it
+     * where the edge catches. So each crack is those two: a pale body, and a
+     * hair of shadow down one side of it only. The shadow carries it over
+     * cream and amber, the body carries it over cloud shadow and the deep.
+     * The old web had a seven pixel bruise under every line; this is a
+     * glint, under one pixel off to the lower right as the pilot sees it
+     * (the canvas is mirrored on the inside of a sphere, hence the sign).
+     *
+     * `glint` is laid over the stretches of crack that happen to lie near
+     * one angle, as if the sun were catching those and not the rest.
+     */
+    crackInk: {
+      edge: 'rgba(28,20,12,0.62)',
+      edgeOffset: [-0.9, 0.9],
+      body: 'rgba(232,243,250,0.82)',
+      glint: 'rgba(255,255,255,1)',
+      glintAngleDeg: 52,
+      glintSpreadDeg: 18,
+      glintGain: 0.35,
+      chip: 'rgba(236,245,252,0.42)'
+    },
+
     /** the warning lamp bank across the top of the console */
     lampCount: 5,
     lampSpreadDeg: 30,
@@ -1675,6 +2123,86 @@ export const DOCK = {
   boardNameSize: 118,
   boardNameMin: 48,
   boardNameMaxWidth: 900
+};
+
+/**
+ * SUN SHAFTS AND BLOOM, added to the finished picture. See scene/post.js.
+ *
+ * Desktop tier only. Everything is worked out from a copy of the frame shrunk
+ * by `scale`. `threshold` is how bright a part of the picture has to be, 0 to
+ * 1 as it reaches the screen, before it glows at all, and `knee` how gently
+ * it comes in above that. The sky here is bright nearly everywhere, so the
+ * threshold is set right up against white: only the sun, its glare, and the
+ * very tops of the lit cloud get over it.
+ *
+ * `bloom` and `bloomWide` are how much of the tight and the broad glow is
+ * added. `shafts` is how strong the beams are, in `shaftTint`. A beam is
+ * smeared `shaftReach` of the way from each pixel back to the sun, over
+ * `shaftSamples` steps, each counting `shaftDecay` as much as the one before.
+ * Only bright within `shaftRadius` screen heights of the sun throws beams.
+ *
+ * `shaftFacing` is how far round toward the sun she has to be looking for
+ * them to begin and to be at full strength, as the cosine of the angle, and
+ * `shaftEdge` how far off the glass the sun can be before they have faded
+ * out, in half screens from the middle.
+ */
+export const POST = {
+  scale: 4,
+  threshold: 0.9,
+  knee: 0.1,
+  bloom: 0.22,
+  bloomWide: 0.3,
+  shafts: 1.5,
+  shaftTint: 0xffe2b0,
+  shaftReach: 0.92,
+  shaftSamples: 36,
+  shaftDecay: 0.955,
+  shaftRadius: 0.75,
+  shaftFacing: [0.05, 0.45],
+  shaftEdge: [1.05, 1.9]
+};
+
+/**
+ * THE MARKS ON HOSTILES, and the arrows to the ones off the glass.
+ *
+ * A mark is four corner brackets round a drifter, drawn through fog and
+ * cloud, so a pilot knows something is coming from the moment it exists and
+ * not from the moment the murk lets go of it. See scene/threats.js.
+ *
+ * `sizePerUnit` scales a mark with its distance so it covers the same piece
+ * of glass at any range, between `sizeMin` and `sizeMax` units across. It is
+ * at `opacityFar` beyond `farRange`, where the fog has the thing itself, and
+ * eases down to `opacityNear` by `nearRange`, where the drifter can be seen
+ * and the mark should get out of its way. A hostile winding up a shot is
+ * marked in the aiming colour, larger, and pulsing.
+ *
+ * `edgeX` and `edgeY` are how far across the screen, from the middle, a
+ * hostile can be before it counts as off the glass and gets an arrow.
+ *
+ * The colours are none of them cream or amber, because the sky is.
+ */
+export const THREATS = {
+  max: 12,
+  arrows: 4,
+  sizePerUnit: 0.06,
+  sizeMin: 4.6,
+  sizeMax: 14,
+  haulerScale: 2.6,
+  aimScale: 1.3,
+  nearRange: 30,
+  farRange: 110,
+  opacityNear: 0.4,
+  opacityFar: 0.95,
+  opacityAim: 0.85,
+  pulseRate: 14,
+  edgeX: 0.9,
+  edgeY: 0.84,
+  colours: {
+    stinger: 0xff2e63,
+    grabber: 0xa6f04a,
+    hauler: 0xff4fa8,
+    aiming: 0xff3df2
+  }
 };
 
 export const SKY = {
@@ -1964,6 +2492,8 @@ export const FX = {
   puffRockCrash: 14,
   puffFoeDie: 26,
   puffFoeHit: 8,
+  /** the grit a chunk throws off while the beam is cutting it */
+  puffBeamChip: 3,
   puffBolt: 10,
   puffRam: 20,
   /** how long the red damage vignette holds, milliseconds */
@@ -2069,8 +2599,62 @@ export const AUDIO = {
    */
   limiter: { threshold: -4, knee: 8, ratio: 14, attack: 0.004, release: 0.22 },
 
-  /** Gentle top end roll off. Cheap insurance against a fatiguing mix. */
-  tame: { hz: 6200, gainDb: -7 },
+  /**
+   * Gentle top end roll off. Cheap insurance against a fatiguing mix.
+   *
+   * The shelf alone was not enough, and the arithmetic says why: a -7 dB
+   * shelf at 6.2 kHz is only 0.3 dB down at 3 kHz and 1 dB down at 4 kHz, so
+   * it does nothing at all for the octave the ear is most sensitive to, and
+   * that octave is exactly where the hit ticks, coin shimmers and bell
+   * strikes were all parked. `dip*` is a broad peaking cut beside the shelf.
+   * At Q 0.9 it is about two octaves wide: 0.5 dB at 1 kHz, 2.2 dB at 2 kHz,
+   * 3.5 dB at 3 kHz, 2.7 dB at 4 kHz. Together with the shelf the response is
+   * a flat step of 3.3 to 3.8 dB from 2.5 to 5 kHz that then hands over to
+   * the shelf, with no notch to hear. Kept shallow on purpose: 3 kHz is also
+   * where a phone speaker is clearest, and a deep cut there would be a
+   * blanket over everything.
+   */
+  tame: { hz: 6200, gainDb: -7, dipHz: 3000, dipDb: -3.5, dipQ: 0.9 },
+
+  /**
+   * One shot envelopes.
+   *
+   * Every one shot is a pluck unless it asks otherwise: a short attack, then
+   * an exponential fall from its peak to silence across its whole `dur`. That
+   * fall is a straight line in decibels, about 66 dB of it from a peak of 0.2,
+   * so a sound is 20 dB down after the first third of its length. Right for a
+   * gunshot, a bell and a shattering rock. Wrong for a horn: a 0.34 second
+   * klaxon blast was effectively over in a tenth of a second.
+   *
+   * A sound may therefore ask for a `hold` (seconds kept at its peak before
+   * the fall starts) or a swell (start at a fraction of the peak and RISE to
+   * it). `release` is the shortest tail either is allowed to leave itself, so
+   * a hold that is too long for its sound still ends in a fade, not a click.
+   */
+  envelope: { release: 0.05 },
+
+  /**
+   * THE KEY. G major pentatonic: G A B D E.
+   *
+   * Nothing here is music, but everything with a pitch is heard against
+   * everything else with a pitch, and they used to be tuned one at a time:
+   * repairs in A major, the purchase pips on no scale at all, the ore on
+   * 190/285/430. A pentatonic scale has no semitones in it, so any two of its
+   * notes sounded together or one after the other are at worst neutral, which
+   * is the property you want when the game, not a composer, decides what
+   * overlaps. Pitched one shots take their notes from this list:
+   *
+   *   G2 98   G3 196  A3 220  B3 247  D4 294  E4 330
+   *   G4 392  A4 440  B4 494  D5 587  E5 659
+   *   G5 784  A5 880  B5 988  D6 1175
+   *
+   * The klaxon is deliberately NOT in it (415 against 293 is a tritone): an
+   * alarm that agrees with everything else is not an alarm.
+   *
+   * `semitones` is the scale as steps above G and `octave` the number of
+   * semitones in one, which is all the code needs to climb it from any note.
+   */
+  key: { semitones: [0, 2, 4, 7, 9], octave: 12 },
 
   /**
    * Simultaneous SOURCES, counted as oscillators and buffer players actually
@@ -2098,7 +2682,11 @@ export const AUDIO = {
   mute: { topPx: 62, rightPx: 12, zIndex: 55, flashMs: 260 },
 
   /**
-   * Stereo placement of world events, taken from the x of whatever happened.
+   * Stereo placement of world events, taken from how far off HER beam the
+   * thing happened: its distance to starboard of the ship, in units, along
+   * the ship's own right hand axis. (It used to be the world x of the event,
+   * which was the same thing only while she sat at the origin pointing down
+   * the axis.) `divisor` is the distance abeam that would be a full pan.
    * Never hard panned: a sound stuck in one ear is disorienting on headphones,
    * and half of players are on a phone speaker that cannot do it anyway.
    */
@@ -2107,12 +2695,19 @@ export const AUDIO = {
   /**
    * The diesel engine loop.
    *
-   * A diesel is a train of firing impulses, so the sound is a source stack
-   * amplitude modulated by a sawtooth AT the firing rate. An inverted saw is
-   * an instant attack followed by a linear decay, which is the shape of a
-   * cylinder going off. The firing rate IS the perceived pitch, which is why
-   * `chugRatio` is 1: modulating at half the fundamental gives a drone that
-   * flaps, and that reads as an outboard motor rather than an engine.
+   * A diesel is a train of firing impulses, so the source stack is amplitude
+   * modulated twice: lightly AT the firing rate, which is what gives the
+   * noise bands a pitch, and more deeply by a slow LOPE a few times a second,
+   * which is the part an ear counts as chugging.
+   *
+   * It used to be modulated once, by a sawtooth at the firing rate swinging
+   * the gain between 0.13 and 0.97. Thirty four to fifty eight times a second
+   * is far too fast to hear as a rhythm. A deep, sharp edged modulation at
+   * that rate is the textbook recipe for ROUGHNESS, and on top of a full
+   * scale sawtooth fundamental it made an electric razor. Worked through,
+   * that sawtooth sat 28 dB above the grind band that the paragraph below
+   * says is supposed to carry the engine, and it was the loudest thing in
+   * every band from 30 Hz to 2 kHz.
    *
    * VOICED FOR SMALL SPEAKERS. A phone rolls off hard below about 500 Hz and
    * a laptop below about 200, so a bed whose energy all sits at 30 to 90 Hz
@@ -2120,10 +2715,27 @@ export const AUDIO = {
    * down there is kept for headphones, but most of the gain budget goes to
    * the grind and clatter bands between 200 Hz and 1 kHz, where the AM chops
    * a broadband source into chuffs that a tablet can reproduce.
+   *
+   * THE BALANCE, estimated per band from these numbers at cruise (nobody has
+   * measured it on a speaker). Before: -19 dBFS rms in total, the sawtooth
+   * leading every band. Now: -28 dBFS in total. The fundamental is alone
+   * under 120 Hz at -31, the clatter leads 250 to 500 Hz at -37, and the
+   * grind leads 500 Hz to 2 kHz at -35 with the hiss under it at -41. The
+   * part a small speaker can reproduce (250 Hz and up) is 5 dB quieter than
+   * it was and is now noise and one soft tone instead of a stack of two
+   * dozen harmonics. If you change a gain in here, change it knowing that
+   * the noise bands are narrow: a unit of gain on the grind is about 10 dB
+   * less signal than a unit of gain on an oscillator.
    */
   engine: {
-    /** Bed level. Has to stay under the limiter threshold above. */
-    gain: 0.3,
+    /**
+     * Bed level. Has to stay under the limiter threshold above.
+     *
+     * 0.16, down from 0.3. The bed never stops, so it is the one sound whose
+     * level is paid for every second of every leg, and at 0.3 it was about as
+     * loud as the one shots that are meant to sit on top of it.
+     */
+    gain: 0.16,
     /**
      * Cylinder firing frequency, and therefore the pitch. A big slow diesel
      * fires roughly 35 times a second at idle and 60 under way.
@@ -2141,45 +2753,139 @@ export const AUDIO = {
      * Bed level moored versus under way. The deck is a place and a moored
      * airship idles, but a child spends minutes in the workshop, so the idle
      * is a distant rumble and not a running engine.
+     *
+     * 0.28 of a bed that is itself about half what it was, so the idle is
+     * 0.045 where it used to be 0.06: still there, a little further away.
      */
-    levelIdle: 0.2,
+    levelIdle: 0.28,
     levelCruise: 1,
     /** No engine at all on the title screen. You have not boarded yet. */
     levelTitle: 0,
-    /** The chug. Base gain, modulation depth, and firings per pitch cycle. */
-    chugBase: 0.55,
-    chugDepth: 0.42,
+    /**
+     * The fundamental. A triangle, not the sawtooth it was. A sawtooth's
+     * harmonics fall off as 1/n, so at 58 Hz it put twenty seven of them under
+     * the body filter and every one was louder than the noise bands. A
+     * triangle's fall off as 1/n squared and only the odd ones exist: the
+     * third is 19 dB down and the fifth 28. What is left is weight, which is
+     * all a 34 to 58 Hz voice was ever going to contribute, and at half the
+     * gain because weight on headphones is the cheapest thing there is.
+     */
+    fundType: 'triangle',
+    fundGain: 0.5,
+    /**
+     * The chug at the firing rate. Base gain, modulation depth, firings per
+     * pitch cycle and the shape of the modulation.
+     *
+     * Depth 0.14 on a base of 0.58 is a 24 percent ripple, where 0.42 on 0.55
+     * was 76 percent. Enough that the grind still takes its pitch from the
+     * engine, since it has no other way to have one, and not enough to buzz.
+     * A triangle because the old sawtooth's instant edge was itself a click
+     * fifty times a second.
+     *
+     * THE GAIN MUST NEVER GO NEGATIVE: a negative gain is the same sound
+     * upside down, so the modulation folds over and doubles its own rate.
+     * The worst case is a knocked out drive, `chugBase` minus
+     * `chugDepth * faultChugMul` minus `lopeDepth * faultLopeMul`, which with
+     * these numbers is 0.58 - 0.21 - 0.34 = 0.03. (The old numbers gave
+     * 0.55 - 0.63, so the broken engine was in fact folding over.)
+     */
+    chugBase: 0.58,
+    chugDepth: 0.14,
     chugRatio: 1,
-    /** Sub weight. Real on headphones, absent on a phone, hence the low gain. */
+    chugType: 'triangle',
+    /**
+     * THE LOPE, which is the rhythm.
+     *
+     * A second, slow modulation of the same gain: five beats a second moored
+     * and eight and a half at full ahead, so the engine audibly picks up its
+     * feet as she gathers way. This is the rate an ear hears as separate
+     * strokes. Below about fifteen a second a modulation is a rhythm, above
+     * about twenty it is a texture, and the old chug lived entirely in the
+     * second range. Depth 0.24 on 0.58 swings the bed between 0.34 and 0.82,
+     * about 8 dB from the bottom of a stroke to the top: a clear pulse, well
+     * short of the bed cutting out between beats. A sine, the one shape with
+     * no edge in it to click.
+     *
+     * `lopeEpsilonHz` is its own write threshold because the whole range is
+     * three and a half hertz, and the pitch's 0.15 Hz step would be audible
+     * as the rhythm changing gear.
+     */
+    lopeType: 'sine',
+    lopeHzIdle: 5,
+    lopeHzCruise: 8.5,
+    lopeDepth: 0.24,
+    lopeEpsilonHz: 0.05,
+    /**
+     * Sub weight. Real on headphones, absent on a phone, hence the low gain.
+     * A triangle where it was a square, for the same reason as the
+     * fundamental: this voice is here for 68 to 116 Hz and nothing else.
+     */
+    bodyType: 'triangle',
     bodyMul: 2,
-    bodyGain: 0.16,
+    bodyGain: 0.2,
     bodyDetune: 9,
-    /** Mechanical clatter. At 6x the pitch this lands at 200 to 350 Hz. */
+    /**
+     * Mechanical clatter. At 6x the pitch this lands at 200 to 350 Hz.
+     *
+     * Still a sawtooth, because this is the one voice that is meant to have
+     * an edge, but it sits behind a bandpass centred on its own fundamental
+     * that takes its second harmonic down 12 dB and its third 20. It is the
+     * only steady tone a laptop can hear, so it is kept a couple of dB UNDER
+     * the grind: on its own in front it would be a hum, not an engine.
+     */
+    clatterType: 'sawtooth',
     clatterMul: 6,
-    clatterGain: 0.22,
+    clatterGain: 0.3,
     clatterQ: 1.2,
     /**
      * The mechanical grind, and the single most important part of the bed on
      * a tablet. Broadband, chopped into chuffs by the AM, right in the middle
      * of what a small speaker can actually move.
+     *
+     * Gain 1.1, up from 0.16, and that is not as wild as it reads. A band of
+     * white noise 1 kHz wide holds about a fifteenth of the noise's power, so
+     * at the old gain the "single most important part of the bed" sat 28 dB
+     * under the fundamental and was not contributing at all.
+     *
+     * `grindRates` are the playback rates of two copies of the one noise
+     * loop, as the wind does and for the wind's reason: a single 1.6 second
+     * loop has a repeat you can hear once it is carrying a band by itself,
+     * which it now is. Two loops at rates with no simple ratio only line up
+     * again after minutes. Rates at or under 1 only: faster than 1 would fold
+     * the top of the noise back down as aliasing.
      */
     grindHz: 900,
     grindQ: 0.9,
-    grindGain: 0.16,
-    /** Exhaust hiss. */
+    grindGain: 1.1,
+    grindRates: [1, 0.77],
+    /** Exhaust hiss. Raised with the grind, and looped the same way. */
     hissHz: 380,
     hissQ: 0.9,
-    hissGain: 0.06,
+    hissGain: 0.6,
+    hissRates: [0.89, 0.63],
     /**
      * Body filter. Q stays under 0.71 so this is a roll off and not a
      * resonance: a peak here would put a whistle on top of the engine.
+     *
+     * 950 Hz at cruise, down from 1600. Everything the bed needs to say is
+     * under 1 kHz, and 1 to 2 kHz is where its noise turns from a chuff into
+     * a fizz. The grind band straddles the cutoff on purpose: its lower half
+     * passes and its upper half is what the strain opening lets through.
      */
-    lowpassHz: 1600,
+    lowpassHz: 950,
     lowpassQ: 0.7,
-    /** The filter opens as the engine works, which reads as effort. */
-    lowpassStrainHz: 800,
-    /** Idle sits darker still, so the deck gets a rumble and not a buzz. */
-    lowpassIdleHz: 700,
+    /**
+     * The filter opens as the engine works, which reads as effort. Half the
+     * cruise cutoff, the same proportion as before (800 on 1600).
+     */
+    lowpassStrainHz: 475,
+    /**
+     * Idle sits darker still, so the deck gets a rumble and not a buzz.
+     * Brought down with the cruise cutoff so that there is still nearly an
+     * octave between the two: the filter opening is half of what casting off
+     * sounds like, and 700 to 950 would have been no opening at all.
+     */
+    lowpassIdleHz: 500,
     /** Stereo lean with the steering. */
     pan: 0.22,
     panGlide: 0.18,
@@ -2221,10 +2927,20 @@ export const AUDIO = {
     /**
      * While the drive is knocked out the engine misfires: it drops in pitch,
      * loses power and chugs much harder. You can hear that it is broken.
+     *
+     * Under the two rate chug that means three things at once. The pitch and
+     * the lope both slow by `faultHzMul`, so the strokes come further apart
+     * (8.5 a second at cruise becomes 6.1). The lope deepens by
+     * `faultLopeMul`, so each stroke nearly cuts out before the next one
+     * catches: the bed swings between about 0.24 and 0.92 where a healthy
+     * engine swings between 0.34 and 0.82. And the ripple at the firing rate
+     * grows by `faultChugMul`, which is the roughness. See `chugBase` for why
+     * these two multipliers cannot simply be turned up.
      */
     faultHzMul: 0.72,
     faultLevelMul: 0.6,
     faultChugMul: 1.5,
+    faultLopeMul: 1.4,
     /**
      * The model only writes an AudioParam when the value has actually moved.
      * Sitting on the deck the engine is a constant, and a constant should not
@@ -2277,13 +2993,42 @@ export const AUDIO = {
       minDur: 0.04, attack: 0.002, levelCap: 8
     },
 
-    /** Hostile shot. Thin and high so incoming never sounds like outgoing. */
-    bolt: { hz: 820, drop: 300, dur: 0.13, gain: 0.09, bpHz: 1200, bpQ: 2, cooldown: 0.07 },
+    /**
+     * Hostile shot. Thin and high so incoming never sounds like outgoing.
+     *
+     * The voice is a triangle where it was a square. Through this band a
+     * square starting at 820 Hz put its third harmonic at 2460 Hz only 15 dB
+     * under the note, and its fifth and seventh at 4.1 and 5.7 kHz behind
+     * that; a triangle's third is 24 dB under and the rest is gone. The fall
+     * from 820 to 300 Hz is what says "shot", and that is untouched. A
+     * triangle's fundamental is 4 dB weaker than a square's at the same gain,
+     * so the gain comes up from 0.09 to 0.12 and the note itself lands 1.5 dB
+     * under where it was.
+     *
+     * `jitter*` are the gun's trick: a few cents and a little level, so a
+     * salvo is not one sample stamped out four times.
+     */
+    bolt: {
+      hz: 820, drop: 300, dur: 0.13, gain: 0.12, bpHz: 1200, bpQ: 2, cooldown: 0.07,
+      jitterCents: 40, jitterGain: 0.1
+    },
 
-    /** Hostile took a hit but is still flying. Must not sound like a kill. */
+    /**
+     * Hostile took a hit but is still flying. Must not sound like a kill.
+     *
+     * This plays on EVERY hit, which under sustained fire is several times a
+     * second, so it is the last sound that should live at 2.6 kHz. The tick
+     * band comes down to 1500 Hz and widens from Q 3 to Q 2, which takes the
+     * whistle out of it; with the lower gain it carries about 2.5 dB less
+     * power than it did. The pip was a bare square with nothing after it at
+     * all (harmonics at 2.7, 4.5 and 6.3 kHz at full strength). It is a
+     * triangle now, at the same gain, which is 4 dB less fundamental and
+     * next to nothing above it.
+     */
     foeHit: {
-      tickHz: 2600, tickQ: 3, tickDur: 0.05, tickGain: 0.11,
+      tickHz: 1500, tickQ: 2, tickDur: 0.05, tickGain: 0.09,
       pipHz: 900, pipDrop: 620, pipDur: 0.06, pipGain: 0.07,
+      jitterCents: 45, jitterGain: 0.12,
       cooldown: 0.035
     },
 
@@ -2293,22 +3038,55 @@ export const AUDIO = {
       /** A grabber goes down lower and dirtier than a stinger. */
       grabberScale: 0.7,
       boomHz: 900, boomDrop: 160, boomDur: 0.42, boomGain: 0.24,
-      thumpHz: 120, thumpDrop: 45, thumpDur: 0.28, thumpGain: 0.2,
+      /**
+       * The thump is a sine falling from 120 to 45 Hz, which a phone cannot
+       * reproduce at all, so `over*` is the same fall three times higher
+       * (360 to 135 Hz) and much quieter. See `damage` for the rule: what the
+       * overtone adds is taken off the thump, so the two together peak
+       * exactly where the thump alone used to (0.155 + 0.045 = 0.2).
+       */
+      thumpHz: 120, thumpDrop: 45, thumpDur: 0.28, thumpGain: 0.155,
+      overMul: 3, overGain: 0.045,
+      /** No two kills quite alike. Cents on the screech and thump, and level. */
+      jitterCents: 35, jitterGain: 0.1,
       cooldown: 0.045
     },
 
     /** Hostile arriving. Rising screech. */
     /**
-     * A stinger winding up a shot.
+     * A hostile winding up a shot: a stinger its bolt, a hauler its salvo.
      *
      * The audible half of the telegraph, and the half that works when the
      * thing about to shoot you is not on screen. A rising whine, because a
      * pitch climbing toward a point is the one sound shape everybody already
      * reads as "something is about to happen". It runs for the whole wind up,
      * so it stops exactly when the bolt leaves.
+     *
+     * IT ALSO GETS LOUDER AS IT RISES, which it did not. It used to be a
+     * pluck like everything else, loudest in its first few milliseconds and
+     * 20 dB down a third of the way in, so the one warning the player gets
+     * had faded out long before the thing it warns of. And it was a sawtooth
+     * heard through a slot fixed at 1900 Hz with a Q of 9, which passed only
+     * whichever harmonic happened to be crossing the slot: under 0.005 at
+     * its loudest, some 30 dB below the engine bed it had to be heard over.
+     *
+     * Now the band rides the note at `bpMul` times its pitch, so the
+     * fundamental is what you hear for the whole climb, with the second
+     * harmonic 13 dB under it for a reedy edge and nothing much above. Q 3 is
+     * wide enough not to whistle. It starts at `swellFrom` of its level and
+     * climbs 10 dB to the full `gain` at the instant of the shot. About 0.45
+     * of the gain survives the band, so 0.14 here is 0.06 in the mix at the
+     * top of the swell, ending at 1250 Hz: plainly there on a phone, level
+     * with the bolt it announces, and with almost nothing in the 2 to 5 kHz
+     * band that makes a sound shrill.
+     *
+     * `dur` is only the fallback for a payload with no `seconds`, and mirrors
+     * the stinger's wind up. `haulerScale` drops the whole whine for a
+     * hauler, which is lower than a drifter in everything else it does.
      */
     foeAim: {
-      hz: 300, rise: 1250, dur: 0.6, bpHz: 1900, bpQ: 9, gain: 0.05,
+      hz: 300, rise: 1250, dur: 0.8, bpMul: 1.2, bpQ: 3, gain: 0.14,
+      attack: 0.03, swellFrom: 0.3, haulerScale: 0.7,
       cooldown: 0.12
     },
     foeSpawn: {
@@ -2338,16 +3116,42 @@ export const AUDIO = {
        * literal is a prototype chain lookup: 'constructor', 'toString' and
        * '__proto__' all return something truthy, the fallback never fires and
        * every derived number comes out NaN.
+       *
+       * The notes are G3, D4 and A4: a stack of fifths, as 190/285/430 very
+       * nearly was, moved a few percent onto the key (see `AUDIO.key`).
+       * `degree` is where each note sits in that scale, counting G as 0, so
+       * the run of pips below can climb from it and stay in key.
        */
       byType: {
-        ferrite:   { hz: 190, ring: 0.16, noiseHz: 900,  noiseQ: 1.1, tone: 0.55 },
-        cobalt:    { hz: 285, ring: 0.24, noiseHz: 1500, noiseQ: 1.4, tone: 0.75 },
-        aetherite: { hz: 430, ring: 0.42, noiseHz: 2300, noiseQ: 1.8, tone: 0.95 }
+        ferrite:   { hz: 196, degree: 0, ring: 0.16, noiseHz: 900,  noiseQ: 1.1, tone: 0.55 },
+        cobalt:    { hz: 294, degree: 3, ring: 0.24, noiseHz: 1500, noiseQ: 1.4, tone: 0.75 },
+        aetherite: { hz: 440, degree: 1, ring: 0.42, noiseHz: 2300, noiseQ: 1.8, tone: 0.95 }
       },
-      /** Fallback for an ore type that did not exist when this was written. */
-      fallback:  { hz: 260, ring: 0.22, noiseHz: 1400, noiseQ: 1.3, tone: 0.7 },
+      /** Fallback for an ore type that did not exist when this was written. B3. */
+      fallback:  { hz: 247, degree: 2, ring: 0.22, noiseHz: 1400, noiseQ: 1.3, tone: 0.7 },
+      /**
+       * A RUN OF ORE CLIMBS. Mined inside `runResetAfter` seconds of the last
+       * one, each "got it" pip starts one note further up the scale than the
+       * one before, to a ceiling of `runMax` notes, which is an octave. The
+       * shatter itself stays on the ore's own note, because that note is how
+       * a child tells the three apart; only the pip moves. Working a seam
+       * used to be the same sound over and over, and now says it is going well.
+       */
+      runMax: 5, runResetAfter: 1.4,
+      /**
+       * And no two shatters are quite alike. Far less detune than the gun
+       * gets, because here the pitch means something.
+       */
+      jitterCents: 12, jitterGain: 0.1,
       /** Where the crack sweeps to, as a fraction of where it started. */
       crackSweep: 0.45,
+      /**
+       * The gun on a chunk: the same crack of stone, with no rising pip after it,
+       * because the pip is the sound of ore coming aboard and the gun gathers
+       * none. A chip for each slug that lands and a fuller break when it goes.
+       */
+      gunChipScale: 0.3,
+      gunShatterScale: 0.65,
       /** Each partial rings shorter than the one below it, by this much. */
       partialDecay: 0.22,
       /** Inharmonic ratios. These are what make it a shard and not a note. */
@@ -2372,7 +3176,28 @@ export const AUDIO = {
 
     /** Taking hull damage. A common thud, plus a layer that names the cause. */
     damage: {
-      thudHz: 90, thudDrop: 38, thudDur: 0.3, thudGain: 0.3, thudAttack: 0.002,
+      /**
+       * THE OVERTONE RULE, used here and on every other cue built on a sub
+       * bass sine (the wave landing, the hauler's horn, the ledger stamp, a
+       * drifter's thump).
+       *
+       * A sine falling from 90 to 38 Hz is the whole weight of a hit on
+       * headphones and is simply not there on a phone or a laptop, whose
+       * speakers have given up by 200 Hz. So each of these gets a quiet
+       * second voice a whole number of times higher, a triangle, following
+       * the same fall. Here that is four times: 360 down to 152 Hz, inside
+       * the 150 to 400 Hz that small speakers do have. Because it is an exact
+       * multiple it reads as part of the same thud and not as a second note,
+       * and an ear handed the overtones of a low note will supply the low
+       * note itself.
+       *
+       * What the overtone adds is TAKEN OFF the sub (0.3 became 0.245 +
+       * 0.055), so the two together peak exactly where the sub alone did and
+       * the limiter sees nothing new. On headphones the thud is 1.8 dB
+       * lighter, which is the price.
+       */
+      thudHz: 90, thudDrop: 38, thudDur: 0.3, thudGain: 0.245, thudAttack: 0.002,
+      overMul: 4, overGain: 0.055,
       bedHz: 500, bedDur: 0.2, bedGain: 0.12,
       /**
        * Louder for a bigger hit, but only within these bounds.
@@ -2397,22 +3222,72 @@ export const AUDIO = {
       grab:  { hz: 160, drop: 120, dur: 0.09, gain: 0.12, lowpassHz: 800 }
     },
 
-    /** Hull is getting low. Fires once per leg, on the way down only. */
+    /**
+     * Hull is getting low. Fires once per leg, on the way down only.
+     *
+     * It was three bright square bips on G5, and the trouble with that was not
+     * the tuning. One static oscillator at one pitch with a flat envelope is
+     * what a microwave does, and it sat in the same register as the klaxon,
+     * so the two warnings a pilot most needs to tell apart were cousins.
+     *
+     * Now it is the klaxon's opposite in every way that can be counted.
+     * LOWER: B3 falling to G3 (247 and 196 Hz) where the klaxon is 415 and
+     * 293. SLOWER: a pulse every 0.66 seconds against the klaxon's 0.46.
+     * SOFTER: each pulse takes 80 ms to arrive where a klaxon note takes 20
+     * and scoops into its pitch. And STEADY: no vibrato and no scoop, two
+     * falling pairs of the same two notes, like something tolling. The notes
+     * are in the key (the klaxon is not), and a falling major third is the
+     * least alarming interval there is, which is the point: this one does
+     * not shout, it tells you.
+     *
+     * Each pulse is a sawtooth behind a lowpass at 800 Hz, so its second to
+     * fourth harmonics (roughly 400 to 1000 Hz) are what a phone plays of it,
+     * with one more sawtooth 8 cents sharp at `unisonGain` of its level. Two
+     * voices that close beat about once a second, which is the slow throb
+     * under the tone; kept shallow (the pair swings between 0.48 and 1 of
+     * its peak) so no pulse can land in a hole. `over*` is the overtone rule
+     * from `damage`: the same note an octave up, a quiet triangle, because
+     * even with its harmonics a 196 Hz note is thin on a small speaker.
+     *
+     * The peak is higher than the old bips had (0.11 + 0.035 against 0.08),
+     * and still well under the 0.2 a one shot is allowed: most of a low
+     * note's level is in a fundamental that small speakers throw away, and
+     * this is the sound that says the run is about to end. It ducks the bed
+     * a little for its length, as the other sounds that matter do.
+     */
     hullAlarm: {
-      at: 0.25, hz: 720, dur: 0.16, gap: 0.2, reps: 3, gain: 0.09,
+      at: 0.25,
+      hzHigh: 247, hzLow: 196,
+      /** Which note each pulse uses. Two falling pairs. */
+      pattern: [1, 0, 1, 0],
+      dur: 0.5, hold: 0.26, attack: 0.08, gap: 0.16,
+      unison: [8], unisonGain: 0.35,
+      lowpassHz: 800, lowpassQ: 0.7,
+      gain: 0.11, overMul: 2, overGain: 0.035,
       /** Held back so it lands after the hit, not on top of it. */
-      delay: 0.35, lowpassHz: 2200
+      delay: 0.35,
+      duck: 0.3
     },
 
-    /** Repairs. Warm, and quiet enough to be a nice surprise. */
-    heal: { notes: [440, 554, 659], dur: 0.18, gap: 0.09, gain: 0.07 },
+    /**
+     * Repairs. Warm, and quiet enough to be a nice surprise.
+     * G4 B4 D5, the home chord of the key. It was A major, a tone away from
+     * everything else that rings.
+     */
+    heal: { notes: [392, 494, 587], dur: 0.18, gap: 0.09, gain: 0.07 },
 
     /**
      * Run aborted. There is no hard fail in this game, so this is a heavy
      * sigh and a turn for home, not a death.
+     *
+     * `groanHold` keeps the groan at its level for the first part of the
+     * fall, so it is a groan and not a thump with a pitch bend nobody hears:
+     * as a pluck it had lost 20 dB by the time it had fallen from 200 Hz to
+     * 125. The gain is a little lower to pay for the length.
      */
     abort: {
-      groanHz: 200, groanDrop: 42, groanDur: 1.2, groanLowpassHz: 500, groanGain: 0.2,
+      groanHz: 200, groanDrop: 42, groanDur: 1.2, groanLowpassHz: 500, groanGain: 0.17,
+      groanHold: 0.45,
       boomHz: 400, boomDur: 0.9, boomGain: 0.22,
       bellHz: 180, bellRatio: 1.41, bellIndex: 2, bellDur: 1.6, bellDelay: 0.9,
       bellGain: 0.1, groanLowpassQ: 1,
@@ -2422,14 +3297,73 @@ export const AUDIO = {
     /**
      * Wave klaxon. Two alternating tones, the shape every child already reads
      * as an alarm. Lowpassed hard so it is urgent without being piercing.
+     *
+     * The two tones are a tritone apart and in no key, on purpose. See
+     * `AUDIO.key`: this is the one sound that is supposed to clash.
+     *
+     * WHY IT SOUNDED CHEAP, AND WHAT A HORN HAS THAT IT DID NOT. Each blast
+     * was one oscillator, at one pitch, switched on, held flat and switched
+     * off. Nothing about it moved, and a real horn is all movement: it takes
+     * a moment to speak and comes UP to its note as it does, it brightens as
+     * the pressure builds, it is more than one reed and they are never quite
+     * in tune, and it wavers while it is held. Each of those is a line below
+     * and none of them is louder than what was there.
+     *
+     * It is also a rarer and bigger event than it was. The warning is four
+     * seconds ahead of the wave now and there are at most two waves a leg, so
+     * it is two falling pairs with a breath between them, HEE-haw, HEE-haw,
+     * two seconds in all, where it was three stabs in one.
      */
     klaxon: {
       hzHigh: 415, hzLow: 293,
-      /** Which tone each blast uses. */
-      pattern: [1, 0, 1],
-      blast: 0.34, gap: 0.07,
+      /**
+       * Which tone each blast uses, how many blasts make a phrase, and the
+       * extra silence between phrases. High then low, twice: a falling pair
+       * is a call, and three the same in a row was a stutter.
+       */
+      pattern: [1, 0, 1, 0], phrase: 2, rest: 0.26,
+      /**
+       * `hold` is how long each blast stays at full level before it falls
+       * away. Without it a blast was a pluck, 20 dB down after a tenth of a
+       * second, and a klaxon is a sustained note that stops. Held for 0.28
+       * the blast is level for three quarters of its length and takes the
+       * last 100 ms to die. `attack` is 20 ms where it was 12: with the
+       * filter opening underneath it (see `bloom`) the note speaks rather
+       * than switches on.
+       */
+      blast: 0.4, hold: 0.28, gap: 0.06, attack: 0.02,
+      /**
+       * THE WHOOP. Each note starts three semitones flat (0.84 of its pitch)
+       * and is on the note 70 ms later. Short enough that the note is still
+       * heard as the note, long enough to be heard as arriving.
+       */
+      scoopFrom: 0.84, scoop: 0.07,
       /** Each blast droops at the end, like real air running out. */
       droop: 0.97,
+      /**
+       * BODY. Two more sawtooths either side of the note, 7 cents flat and 9
+       * sharp, each at `unisonGain` of the middle one. That close they do not
+       * sound as three notes, they beat: about 1.7 and 2.2 times a second on
+       * the high tone, uneven on purpose so the two beats never fall in step.
+       * It is the difference between one thin line and a horn with some
+       * width to it. tone() divides the three down so that all of them in
+       * phase is exactly `gain`, so this adds no peak. It costs the note
+       * about 4 dB of AVERAGE level against one oscillator at that peak,
+       * which is the honest price of the instruction to leave the peak alone.
+       */
+      unison: [-7, 9], unisonGain: 0.4,
+      /**
+       * And it wavers: 5.5 times a second, 10 cents either way, fading in
+       * over the first 0.16 s so the scoop is not smeared by it.
+       */
+      vibHz: 5.5, vibCents: 10, vibIn: 0.16,
+      /**
+       * THE BLOOM. The lowpass starts at 380 Hz, under the high tone's own
+       * fundamental, and opens to `lowpassHz` in 90 ms. So a note begins as
+       * a dull push and brightens into itself, the way a horn does as the
+       * air gets going, and there is no edge at the start to click.
+       */
+      bloomHz: 380, bloom: 0.09,
       /**
        * A roll off, not a resonance. Q must stay at or under 0.71: at Q 3 a
        * lowpass puts a +9.5 dB peak AT the cutoff, and 1250 Hz is exactly the
@@ -2437,14 +3371,38 @@ export const AUDIO = {
        * amplifying the single most piercing partial in the sound.
        */
       lowpassHz: 950, lowpassQ: 0.7,
-      gain: 0.2, subGain: 0.4,
+      /**
+       * 0.17, down from 0.2. The peak the limiter sees is lower than it was,
+       * but a blast that holds carries several times the energy of a pluck
+       * at the same peak and is heard as louder, so some of that is handed
+       * back. It is still the loudest thing in the room, as it is allowed to be.
+       *
+       * Unchanged by the rebuild, and so is the worst case: the horn at
+       * `gain` plus the octave below at `subGain` of it, 0.17 + 0.068.
+       *
+       * The octave below is a SQUARE, and that is what a small speaker hears
+       * of it. A phone cannot play 207 or 146 Hz, but a square's odd
+       * harmonics run 3, 5, 7 times up at a third, a fifth and a seventh of
+       * its level, which puts 440 to 1000 Hz of it through the filter. It
+       * scoops and droops with the horn and takes no part in the wavering.
+       */
+      gain: 0.17, subGain: 0.4, subLowpassQ: 1,
       duck: 0.45,
-      cooldown: 2
+      /** Longer than the klaxon itself, so it can never be laid over itself. */
+      cooldown: 2.5
     },
 
-    /** Wave landing, when the klaxon already sounded the warning. */
+    /**
+     * Wave landing, when the klaxon already sounded the warning.
+     *
+     * A 55 Hz sine and a band of noise under 200 Hz: on a phone that is
+     * silence, and the moment a wave arrives did not exist. `over*` is the
+     * overtone rule from `damage`: four times up is 220 Hz, an A, at 0.04,
+     * with the sine brought down from 0.16 to 0.12 to pay for it.
+     */
     waveStart: {
-      hz: 55, dur: 0.7, gain: 0.16, attack: 0.02,
+      hz: 55, dur: 0.7, gain: 0.12, attack: 0.02,
+      overMul: 4, overGain: 0.04,
       noiseHz: 200, noiseDur: 0.8, noiseGain: 0.1, noiseAttack: 0.03
     },
 
@@ -2454,10 +3412,17 @@ export const AUDIO = {
       ratio: 1.41, index: 3, dur: 0.9, lastDur: 1.4, gap: 0.11, gain: 0.11
     },
 
-    /** Cast off. A ship's horn: low, warm, and nothing like the klaxon. */
+    /**
+     * Cast off. A ship's horn: low, warm, and nothing like the klaxon.
+     *
+     * G2 and the D above it, the bottom of the key. `hold` keeps it sounding
+     * for 0.38 of its 0.7 seconds and gives it the last quarter second to
+     * fall away: a horn is a note somebody leans on, and as a pluck it was a
+     * thud. The gain comes down from 0.22 to pay for the length.
+     */
     legStart: {
-      hz: 98, fifthMul: 1.5, fifthGain: 0.45, dur: 0.7, attack: 0.05,
-      lowpassHz: 600, lowpassQ: 1, gain: 0.22,
+      hz: 98, fifthMul: 1.5, fifthGain: 0.45, dur: 0.7, hold: 0.38, attack: 0.05,
+      lowpassHz: 600, lowpassQ: 1, gain: 0.18,
       duck: 0.3
     },
 
@@ -2494,18 +3459,38 @@ export const AUDIO = {
       fallbackWindow: 4
     },
 
-    /** Paid. Two bright bells, a shimmer of coin, and the stamp of the ledger. */
+    /**
+     * Paid. Two bright bells, a shimmer of coin, and the stamp of the ledger.
+     *
+     * THE BRIGHT BELLS (here, `sell`, `buy` and the tutorial reward) all use
+     * a modulator at 3.5 times the note, which puts the strike's first pair
+     * of partials at 2.5 and 4.5 times the note. On these notes that is 1.6 to
+     * 4.7 kHz, right across the most sensitive part of the ear's range. That is what makes
+     * them bright, so the ratio stays; what changes is how hard they are
+     * struck. `index` 3 put those partials 6.5 dB under the note. At 1.6
+     * they are 12.6 dB under: the same bell, hit with a softer hammer.
+     *
+     * The shimmer was a band of noise centred on 3.8 kHz. It comes down to
+     * 2.6 kHz and loses a quarter of its gain, about 4 dB less in all (the
+     * band narrows as it drops).
+     *
+     * `stampOver*` is the overtone rule from `damage`: the stamp is a sine
+     * falling from 110 to 55 Hz, and three times up is 330 to 165 Hz. The
+     * stamp gives up what the overtone takes (0.14 became 0.105 + 0.035).
+     */
     deliver: {
-      notes: [784, 1046], ratio: 3.5, index: 3,
+      notes: [784, 1046], ratio: 3.5, index: 1.6,
       durs: [0.6, 0.9], gains: [0.16, 0.14], gap: 0.1,
-      shimmerHz: 3800, shimmerQ: 2.5, shimmerDur: 0.25, shimmerGain: 0.06,
-      stampHz: 110, stampDrop: 55, stampDur: 0.3, stampGain: 0.14,
+      shimmerHz: 2600, shimmerQ: 2.5, shimmerDur: 0.25, shimmerGain: 0.045,
+      stampHz: 110, stampDrop: 55, stampDur: 0.3, stampGain: 0.105,
+      stampOverMul: 3, stampOverGain: 0.035,
       duck: 0.35, duckHold: 0.3
     },
 
     /* ---------- deck and menus ---------- */
 
-    click:  { hz: 520, dur: 0.05, gain: 0.05, tickHz: 2000, tickQ: 2, tickDur: 0.02, tickGain: 0.05, cooldown: 0.03 },
+    /** The click is on D5, in the key with everything else that has a pitch. */
+    click:  { hz: 587, dur: 0.05, gain: 0.05, tickHz: 2000, tickQ: 2, tickDur: 0.02, tickGain: 0.05, cooldown: 0.03 },
     deny:   { hz: 150, dur: 0.08, gap: 0.1, lowpassHz: 700, gain: 0.12, cooldown: 0.2 },
     craft:  {
       clankHz: 1200, clankQ: 1.5, clankDur: 0.1, clankGain: 0.12,
@@ -2517,9 +3502,13 @@ export const AUDIO = {
       bedHz: 900, bedDur: 0.09, bedGain: 0.1,
       pipHz: 660, pipRatio: 1.41, pipIndex: 2, pipDur: 0.5, pipDelay: 0.08, pipGain: 0.1
     },
+    /**
+     * The pips are G4 B4 D5, where they were 400/500/620, three numbers on no
+     * scale at all. The bell is struck more softly; see `deliver`.
+     */
     buy:    {
-      pips: [400, 500, 620], pipDur: 0.05, pipGap: 0.05, pipGain: 0.07, pipLowpassHz: 2600,
-      bellHz: 880, bellRatio: 3.5, bellIndex: 3, bellDur: 0.5, bellDelay: 0.16, bellGain: 0.12
+      pips: [392, 494, 587], pipDur: 0.05, pipGap: 0.05, pipGain: 0.07, pipLowpassHz: 2600,
+      bellHz: 880, bellRatio: 3.5, bellIndex: 1.6, bellDur: 0.5, bellDelay: 0.16, bellGain: 0.12
     },
     /** Swapping the camera. A physical clunk, because it is a real lever. */
     view:   { hz: 220, drop: 140, dur: 0.08, gain: 0.1, bedHz: 1400, bedDur: 0.05, bedGain: 0.06, cooldown: 0.12 },
@@ -2529,7 +3518,15 @@ export const AUDIO = {
     /** Wind up. A rising servo whir that says "shoot me, quickly". */
     latch: {
       clankHz: 900, clankQ: 1.5, clankDur: 0.09, clankGain: 0.13,
-      /** Q at or under 0.71 again. A peak here turns the whir into a whistle. */
+      /**
+       * Q at or under 0.71 again. A peak here turns the whir into a whistle.
+       *
+       * `windup` is only the fallback. The whir climbs over the `seconds`
+       * the latch event carries, so that it arrives at the top as the grab
+       * lands; held to a fixed 0.9 it stopped rising and sat there for the
+       * last part of any wind up longer than that, which is the opposite of
+       * a countdown.
+       */
       hz: 110, rise: 300, windup: 0.9, lowpassHz: 1400, lowpassQ: 0.7,
       /**
        * Triangle, not square. A square tremolo has strong odd harmonics whose
@@ -2570,7 +3567,23 @@ export const AUDIO = {
      * drifter, including the sound of shooting its armour and missing.
      */
     hauler: {
-      spawnHz: 70, spawnDrop: 46, spawnDur: 1.4, spawnLowpassHz: 500, spawnGain: 0.22,
+      /**
+       * The foghorn. `spawnHold` keeps it at level for 0.75 of its 1.4
+       * seconds, because a foghorn that is a pluck is a drum. The gain comes
+       * down from 0.22 to pay for the length.
+       *
+       * `spawnOver*` is the overtone rule from `damage`. The horn is a
+       * lowpassed sawtooth, so unlike the pure sines it already has harmonics
+       * up to 500 Hz, but they fall away as 1/n and the fourth is 12 dB under
+       * the note. A quiet triangle four times up, 280 falling to 184 Hz,
+       * makes sure of the band a laptop can actually reproduce. With the
+       * lower horn gain the three voices together peak under where the two
+       * used to (0.18 + 0.09 + 0.04 against 0.22 + 0.11).
+       */
+      spawnHz: 70, spawnDrop: 46, spawnDur: 1.4, spawnLowpassHz: 500, spawnGain: 0.18,
+      spawnHold: 0.75, spawnOverMul: 4, spawnOverGain: 0.04,
+      /** The overtone comes in as slowly as the horn's two voices do. */
+      spawnAttack: 0.08,
       /** An octave under the horn, for the weight a phone speaker cannot do. */
       spawnSubMul: 0.5, spawnSubGain: 0.5, spawnCooldown: 4, dieCooldown: 2,
       /** A hauler shell is fat, so it gets a roll off of its own. */
@@ -2605,20 +3618,107 @@ export const AUDIO = {
       clankHz: 800, clankQ: 1.5, clankDur: 0.09, clankGain: 0.1
     },
 
-    /** Ore lined up to hit us. Said once a leg, so it teaches and then stops. */
-    rockNear: { hz: 640, dur: 0.1, gap: 0.13, reps: 2, gain: 0.1, lowpassHz: 2400, cooldown: 3 },
+    /**
+     * Ore lined up to hit us. Said once a leg, so it teaches and then stops.
+     *
+     * Of the three warnings this is the smallest news, a chunk that will hit
+     * if nothing is done, so it is the one that must cost least to hear and
+     * least to hear again (the flight code says it once a leg today; the
+     * gate here would let it be said every three seconds, and it has to be
+     * bearable at that rate too). It was two held square beeps, which is the
+     * most insistent shape a short sound can have. It is now a double tock:
+     * a triangle that starts on E5 and falls an octave to E4 inside 50 ms,
+     * on the plain plucked envelope, and then the same again
+     * quieter (`echo` of the level) like the return of a sonar ping. A fast
+     * fall in pitch is what makes a sound a knock and not a note, and a
+     * knock is over before it can annoy. Both ends of the fall are in the
+     * key. `jitter*` are the gun's trick, so that the tenth one of a leg is
+     * not the first one again.
+     *
+     * Far less energy than the beeps had at about the same peak (0.1 against
+     * 0.085, plucked where they were held), which is the intent.
+     */
+    rockNear: {
+      hz: 659, drop: 330, glide: 0.05, dur: 0.11, attack: 0.004,
+      gap: 0.15, reps: 2, echo: 0.55, gain: 0.1,
+      jitterCents: 15, jitterGain: 0.1,
+      cooldown: 3
+    },
 
-    /** Sold on the deck. Coin, and no ceremony. */
+    /**
+     * THE MINING BEAM. A voice that lasts as long as the beam is held.
+     *
+     * A soft hum and not a buzz: two triangles and a sine, nothing with an
+     * edge, and no filter because there is nothing to filter off. It is the
+     * one sound in the game the player makes for minutes at a time, so its
+     * whole job is to carry information quietly, and it has three things to
+     * say.
+     *
+     * ON AND TOUCHING NOTHING: `idleHz`, G3, at `idleGain`. Barely there.
+     *
+     * ON A CHUNK AND CUTTING: it steps up to `cutHz`, D4, and from there the
+     * pitch CLIMBS with the cut, `climbOctaves` across the whole of it, so
+     * it arrives on D5 as the chunk gives. The level climbs with it, from
+     * `cutGain` by another `cutSwell`. A pilot can hear how far through a
+     * chunk they are without looking at it, and can hear the difference
+     * between a small chunk (a quick rise) and a big one (a slow one).
+     *
+     * ON A CHUNK WITH NO ROOM ABOARD: down to `fullHz`, D3, below where it
+     * idles. Lower than doing nothing is the plainest way to say that
+     * holding the beam here is achieving less than nothing.
+     *
+     * The three voices: the note (`mix`), the same note `shimmerCents`
+     * sharp at `shimmerMix`, and a sine `partialMul` times up at
+     * `partialMix`. The sharp one beats against the note, slowly at idle
+     * (0.8 a second) and faster as the pitch climbs (2.4 a second at the
+     * top), which is the faint electrical flutter and a second way to hear
+     * the cut advancing; it is shallow, the pair swings about 5 dB. The
+     * octave is there for small speakers, which have little to say at 196
+     * or 294 Hz. The three shares add up to 1, so the gains above are the
+     * peak of the whole voice.
+     *
+     * WHEN THE CHUNK GIVES the shatter and its pip belong to the ore, and
+     * the hum must not sing over them from an octave above the note it has
+     * just reached. It steps back to `mineDuck` of its level for `mineHush`
+     * seconds, and by the time it returns it has fallen back to idle.
+     *
+     * `glide` and `levelGlide` are the time constants it moves with. The
+     * ticker reads the beam every 60 ms and a small chunk is cut in under
+     * half a second, so these are short: long enough to turn seven steps
+     * into a slide, short enough not to arrive late. `release` and `tail`
+     * are the time constant of its fade when the beam is let go and how
+     * long after that its oscillators are stopped. `maxHold` is the hard
+     * stop if nothing ever says the beam went off, and the length of time
+     * its three sources are booked against the voice budget (they are handed
+     * back the moment it stops).
+     */
+    beam: {
+      idleHz: 196, idleGain: 0.03,
+      cutHz: 294, climbOctaves: 1, cutGain: 0.05, cutSwell: 0.03,
+      fullHz: 147, fullGain: 0.035,
+      mix: 0.55, shimmerCents: 7, shimmerMix: 0.15, partialMul: 2, partialMix: 0.3,
+      mineDuck: 0.2, mineHush: 0.3,
+      glide: 0.05, levelGlide: 0.04, release: 0.03, tail: 0.2,
+      epsilonHz: 0.5, epsilonGain: 0.001,
+      maxHold: 90
+    },
+
+    /**
+     * Sold on the deck. Coin, and no ceremony.
+     * E5 to A5, both in the key. A softer strike and a lower, quieter
+     * shimmer, for the reasons given at `deliver`.
+     */
     sell: {
-      notes: [660, 880], ratio: 3.5, index: 3, dur: 0.45, gap: 0.08, gain: 0.12,
-      shimmerHz: 3400, shimmerQ: 2.5, shimmerDur: 0.2, shimmerGain: 0.05
+      notes: [659, 880], ratio: 3.5, index: 1.6, dur: 0.45, gap: 0.08, gain: 0.12,
+      shimmerHz: 2400, shimmerQ: 2.5, shimmerDur: 0.2, shimmerGain: 0.038
     },
 
     /** Tutorial beats. Warm, small, and easy to stop noticing. */
     tutorial: {
       stepHz: 587, stepRatio: 1.41, stepIndex: 2, stepDur: 0.6, stepGain: 0.09,
       stepCooldown: 0.4,
-      rewardNotes: [659, 880], rewardRatio: 3.5, rewardIndex: 3,
+      /** E5 to A5, in the key. Struck more softly; see `deliver`. */
+      rewardNotes: [659, 880], rewardRatio: 3.5, rewardIndex: 1.6,
       rewardDur: 0.7, rewardGap: 0.1, rewardGain: 0.11,
       doneNotes: [523, 659, 784, 1046], doneRatio: 1.41, doneIndex: 3,
       doneDur: 1.1, doneGap: 0.12, doneGain: 0.12

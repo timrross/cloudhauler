@@ -277,11 +277,18 @@ export function syncHUD(leg, speedFrac) {
     lab = 'CLEAR SKIES';
     val = 'RUN IT IN';
     fill = 0;
+  } else if (leg.countdown > LEG.waveAlertAt) {
+    // Most of a leg is this. It is time to mine and build in, and the bar
+    // says so rather than counting down to the next fight the whole way.
+    calm = true;
+    lab = 'CLEAR SKIES';
+    val = 'MINE AND BUILD';
+    fill = 0;
   } else {
     calm = true;
-    lab = 'NEXT WAVE IN';
+    lab = 'HOSTILES IN';
     val = Math.ceil(Math.max(0, leg.countdown)) + 's';
-    fill = (1 - leg.countdown / leg.gap) * 100;
+    fill = (1 - leg.countdown / Math.min(leg.gap, LEG.waveAlertAt)) * 100;
   }
 
   if (lab !== last.wavelab) { last.wavelab = lab; setText('wavelab', lab); }

@@ -7,9 +7,9 @@
  *
  * ARCHITECTURE
  * This module is a pure subscriber. It imports the bus, the state, the tuning
- * table and the save helper, and nothing else. No gameplay module imports it.
- * Deleting this file and the one call to `initAudio()` in main.js must leave a
- * working, silent game.
+ * table, the save helper and the ship's pose, and nothing else. No gameplay
+ * module imports it. Deleting this file and the one call to `initAudio()` in
+ * main.js must leave a working, silent game.
  *
  * The one thing it needs that the bus cannot give it is a number it has to
  * read continuously rather than be told about: how fast the ship is actually
@@ -18,6 +18,13 @@
  * flight simulation would turn the dependency around and make audio something
  * gameplay has to think about. If you find yourself wanting another such
  * number, add it to that options object rather than reaching for an import.
+ * The mining beam's state came in that way: `beam`, beside `airspeed`.
+ *
+ * The pose (flight/pose.js) is the single exception, and it is not the
+ * simulation. It is a leaf that imports nothing of the game: where she is
+ * and which way her right hand side points. Every positional sound has to be
+ * put in the correct ear at the instant its event fires, which is a read of
+ * two vectors, never a write, and nothing in the pose knows audio exists.
  *
  * It is also defensive to the point of paranoia. Browsers refuse to start
  * audio before a gesture, some environments have no AudioContext at all, and
@@ -36,6 +43,7 @@ import { on } from './bus.js';
 import { S } from './state.js';
 import { AUDIO } from './data.js';
 import { saveGame } from './save.js';
+import { shipPos, shipRight } from './flight/pose.js';
 
 /* ============================================================
    CONTEXT AND GRAPH
@@ -50,7 +58,7 @@ let unavailable = false;
 /** Guard against initAudio being called twice. */
 let booted = false;
 
-/* Master chain: [voices] -> tame -> limiter -> master -> destination */
+/* Master chain: [voices] -> tame -> dip -> limiter -> master -> destination */
 let masterGain = null;
 let sfxBus = null;
 let engineBus = null;
@@ -112,6 +120,17 @@ function buildGraph() {
   tame.frequency.value = safeHz(AUDIO.tame.hz);
   tame.gain.value = AUDIO.tame.gainDb;
 
+  // And the shelf does not reach the part that actually hurts. It is under
+  // half a decibel down at 3 kHz, which is where the ear is sharpest and
+  // where most of the ticks, shimmers and bell strikes were tuned. A broad,
+  // shallow cut there, ahead of the limiter so the limiter is judging the
+  // mix the player hears. The numbers and the reasoning are at AUDIO.tame.
+  const dip = ctx.createBiquadFilter();
+  dip.type = 'peaking';
+  dip.frequency.value = safeHz(AUDIO.tame.dipHz);
+  dip.Q.value = AUDIO.tame.dipQ;
+  dip.gain.value = AUDIO.tame.dipDb;
+
   sfxBus = ctx.createGain();
   sfxBus.gain.value = 1;
 
@@ -124,7 +143,8 @@ function buildGraph() {
   engineBus.connect(engineDuck);
   engineDuck.connect(tame);
   sfxBus.connect(tame);
-  tame.connect(lim);
+  tame.connect(dip);
+  dip.connect(lim);
   lim.connect(masterGain);
   masterGain.connect(ctx.destination);
 
@@ -244,7 +264,34 @@ function budget(priority, dur, cost) {
     if (voiceEnds.length + n > cap) return false;
   }
   for (let i = 0; i < n; i++) voiceEnds.push(until);
+  bookedUntil = until;
   return true;
+}
+
+/**
+ * The expiry the last successful claim was booked to. Only of interest to a
+ * voice that may stop long before the time it had to book, and wants to hand
+ * its slots back when it does: see unbudget().
+ */
+let bookedUntil = 0;
+
+/**
+ * Hand slots back early.
+ *
+ * Every other sound knows how long it will last when it starts, so its
+ * claim simply expires. A held voice does not: the mining beam sounds for as
+ * long as a button is down, which may be half a second or most of a leg. It
+ * has to book the longest it could possibly run, and without this a quick
+ * tap of the beam would sit on three slots for a minute and a half, and a
+ * few taps would starve the gun.
+ *
+ * @param {number} until the expiry the claim was booked to, from `bookedUntil`
+ * @param {number} n how many slots it claimed
+ */
+function unbudget(until, n) {
+  for (let i = voiceEnds.length - 1; i >= 0 && n > 0; i--) {
+    if (voiceEnds[i] === until) { voiceEnds.splice(i, 1); n--; }
+  }
 }
 
 /** Last time each gated sound was allowed through, by key. */
@@ -281,7 +328,8 @@ function since(key) {
    ============================================================ */
 
 /**
- * Where a voice ends up. Optionally panned by the x of whatever happened.
+ * Where a voice ends up. Optionally panned to the side of the ship that
+ * whatever happened was on (see panOf).
  * @param {AudioNode} node
  * @param {number} [pan] -1..1, already scaled
  * @returns {AudioNode} the node the caller should connect into
@@ -310,25 +358,64 @@ function release(...nodes) {
 }
 
 /**
- * Shape a gain node into a percussive envelope: fast attack, exponential decay.
+ * Shape a gain node into an envelope.
+ *
+ * With no `hold` and no `swell` this is a pluck, exactly as it always was:
+ * fast attack, then an exponential decay across the whole duration. That is
+ * the right shape for anything struck, shot or broken, and it is the wrong
+ * shape for anything BLOWN. An exponential fall is a straight line in
+ * decibels, so a pluck has lost 20 dB a third of the way through its length,
+ * and a horn, a klaxon blast or an alarm beep built on one is a knock with a
+ * long silent tail. Those ask for a `hold`.
+ *
+ * A warning is a third shape again. It has to be loudest at the END, when the
+ * thing it warns of is about to happen, so `swell` starts the sound at that
+ * fraction of its peak and raises it steadily (in decibels) to the full peak
+ * just before the duration runs out.
+ *
+ * Either way the sound finishes with a short exponential release rather than
+ * a cut, and `AUDIO.envelope.release` is the least room that release is
+ * given: a hold that asks for more time than the sound has is shortened to
+ * leave it, and a swell peaks that long before the end.
+ *
  * @param {GainNode} g
  * @param {number} t0
  * @param {number} peak
  * @param {number} attack
  * @param {number} dur
+ * @param {number} [hold] seconds to stay at the peak before the decay starts
+ * @param {number} [swell] 0..1, start at this fraction of the peak and rise to it
  */
-function envelope(g, t0, peak, attack, dur) {
+function envelope(g, t0, peak, attack, dur, hold, swell) {
   const p = peak > TINY ? peak : TINY;
   const a = attack > 0 ? attack : 0.003;
+  const end = t0 + Math.max(a + 0.01, dur);
+  const tail = AUDIO.envelope.release;
   g.gain.setValueAtTime(TINY, t0);
-  g.gain.exponentialRampToValueAtTime(p, t0 + a);
-  g.gain.exponentialRampToValueAtTime(TINY, t0 + Math.max(a + 0.01, dur));
+  if (swell > 0 && swell < 1) {
+    // The top of the swell. Never earlier than half way through what is left
+    // after the attack, so a very short sound still rises more than it falls.
+    const top = Math.max(t0 + a + (end - t0 - a) / 2, end - tail);
+    g.gain.exponentialRampToValueAtTime(Math.max(TINY, p * swell), t0 + a);
+    g.gain.exponentialRampToValueAtTime(p, top);
+  } else {
+    g.gain.exponentialRampToValueAtTime(p, t0 + a);
+    if (hold > 0) {
+      // An exponential ramp starts from the previous event, so pinning the
+      // peak again at the end of the hold is all a hold is.
+      const until = Math.min(t0 + a + hold, end - tail);
+      if (until > t0 + a) g.gain.setValueAtTime(p, until);
+    }
+  }
+  g.gain.exponentialRampToValueAtTime(TINY, end);
   // Exponential decay never quite reaches zero, so stop it dead at the end.
-  g.gain.setValueAtTime(0, t0 + Math.max(a + 0.01, dur) + 0.001);
+  g.gain.setValueAtTime(0, end + 0.001);
 }
 
 /**
  * A pitched one shot: one oscillator, an optional glide, an optional filter.
+ * And, for the few sounds that have to pass for an instrument, an optional
+ * scoop into the note, more oscillators in near unison, and a vibrato.
  *
  * @param {Object} o
  * @param {string} [o.type] oscillator type
@@ -338,49 +425,129 @@ function envelope(g, t0, peak, attack, dur) {
  * @param {number} o.dur
  * @param {number} o.gain
  * @param {number} [o.attack]
+ * @param {number} [o.hold] seconds at full level before the decay, see envelope()
+ * @param {number} [o.swell] 0..1, rise to full level from this fraction of it
  * @param {number} [o.delay]
  * @param {number} [o.detune]
  * @param {number} [o.pan]
  * @param {string} [o.filter] biquad type
  * @param {number} [o.fhz] filter frequency
  * @param {number} [o.fto] filter frequency to sweep to
+ * @param {number} [o.fglide] seconds of filter sweep, defaults to the whole duration
  * @param {number} [o.q] filter Q
+ * @param {number} [o.scoopFrom] start at this fraction of `hz` and come up to it
+ * @param {number} [o.scoop] seconds the scoop takes; both are needed for one
+ * @param {number[]} [o.unison] cents of detune for each extra oscillator
+ * @param {number} [o.unisonGain] level of each extra one against the first
+ * @param {number} [o.vibHz] vibrato rate; needs `vibCents` as well
+ * @param {number} [o.vibCents] vibrato depth, cents either way
+ * @param {number} [o.vibIn] seconds for the vibrato to fade in, default at once
  */
 function tone(o) {
   if (!live()) return;
   try {
     const t0 = now() + (o.delay || 0);
-    const osc = ctx.createOscillator();
-    osc.type = o.type || 'sine';
-    osc.frequency.setValueAtTime(safeHz(o.hz), t0);
-    if (o.to && o.to !== o.hz) {
-      osc.frequency.exponentialRampToValueAtTime(safeHz(o.to), t0 + (o.glide || o.dur));
-    }
-    if (o.detune) osc.detune.setValueAtTime(o.detune, t0);
+    const end = t0 + o.dur + 0.05;
+    const base = safeHz(o.hz);
+
+    /*
+     * THE THINGS THAT MAKE A NOTE AN INSTRUMENT, all optional and all off
+     * unless asked for, so every sound that does not ask is built exactly as
+     * it was: one oscillator, set to its pitch.
+     *
+     * UNISON is more oscillators a few cents off the first. That close they
+     * are not heard as separate notes, they beat against each other, and
+     * that slow beating is what separates a horn from a test tone. The level
+     * handed to the envelope is divided by the most the stack can add up to,
+     * so `gain` goes on meaning what it means everywhere else: the highest
+     * the sound can peak, however many oscillators are under it.
+     */
+    const sides = (o.unison && o.unison.length && o.unisonGain > 0) ? o.unison : null;
+    const stack = sides ? 1 + sides.length * o.unisonGain : 1;
 
     const g = ctx.createGain();
-    envelope(g, t0, o.gain, o.attack, o.dur);
+    envelope(g, t0, o.gain / stack, o.attack, o.dur, o.hold, o.swell);
 
-    let tail = osc;
+    let head = g;
     let filt = null;
     if (o.filter) {
       filt = ctx.createBiquadFilter();
       filt.type = o.filter;
       filt.frequency.setValueAtTime(safeHz(o.fhz), t0);
-      if (o.fto) filt.frequency.exponentialRampToValueAtTime(safeHz(o.fto), t0 + o.dur);
+      if (o.fto) filt.frequency.exponentialRampToValueAtTime(safeHz(o.fto), t0 + (o.fglide || o.dur));
       if (o.q) filt.Q.value = o.q;
-      tail.connect(filt);
-      tail = filt;
+      filt.connect(g);
+      head = filt;
     }
-    tail.connect(g);
     const pan = outlet(g, o.pan);
 
-    osc.start(t0);
-    osc.stop(t0 + o.dur + 0.05);
+    // VIBRATO is one slow sine added to every oscillator's detune, so the
+    // whole stack wavers together as one instrument would.
+    let vib = null, vibDepth = null;
+    if (o.vibHz > 0 && o.vibCents > 0) {
+      vib = ctx.createOscillator();
+      vib.frequency.setValueAtTime(o.vibHz, t0);
+      vibDepth = ctx.createGain();
+      if (o.vibIn > 0) {
+        vibDepth.gain.setValueAtTime(0, t0);
+        vibDepth.gain.linearRampToValueAtTime(o.vibCents, t0 + o.vibIn);
+      } else {
+        vibDepth.gain.setValueAtTime(o.vibCents, t0);
+      }
+      vib.connect(vibDepth);
+      vib.start(t0);
+      vib.stop(end);
+    }
+
+    /** One oscillator of the note. @returns {OscillatorNode} */
+    const voice = (cents, into, at) => {
+      const osc = ctx.createOscillator();
+      osc.type = o.type || 'sine';
+      // A SCOOP comes up to the note from below it. Any glide to `to` then
+      // runs on from wherever the scoop left off.
+      if (o.scoop > 0 && o.scoopFrom > 0) {
+        osc.frequency.setValueAtTime(safeHz(o.hz * o.scoopFrom), t0);
+        osc.frequency.exponentialRampToValueAtTime(base, t0 + o.scoop);
+      } else {
+        osc.frequency.setValueAtTime(base, t0);
+      }
+      if (o.to && o.to !== o.hz) {
+        osc.frequency.exponentialRampToValueAtTime(safeHz(o.to), t0 + (o.glide || o.dur));
+      }
+      const detune = (o.detune || 0) + cents;
+      if (detune) osc.detune.setValueAtTime(detune, t0);
+      if (vibDepth) vibDepth.connect(osc.detune);
+      osc.connect(into);
+      osc.start(at);
+      osc.stop(end);
+      return osc;
+    };
+
+    const osc = voice(0, head, t0);
+
+    let side = null, extras = null;
+    if (sides) {
+      side = ctx.createGain();
+      side.gain.value = o.unisonGain;
+      side.connect(head);
+      extras = [];
+      for (let i = 0; i < sides.length; i++) {
+        // Every oscillator starts at the same point of its wave, so three
+        // started together would begin every note identically, in phase and
+        // at the top of their beat. Starting each of the others up to one
+        // cycle late (a couple of milliseconds, inside the attack) scatters
+        // them, and no two notes swell and ebb the same way.
+        extras.push(voice(sides[i], side, t0 + Math.random() / base));
+      }
+    }
+
     // The whole chain, not just the gain. A filter or a panner left connected
     // is a node the graph keeps walking every render quantum until the source
     // upstream is finally collected.
-    osc.onended = () => release(osc, filt, g, pan);
+    osc.onended = () => {
+      release(osc, filt, g, pan, side, vib, vibDepth);
+      if (extras) for (let i = 0; i < extras.length; i++) release(extras[i]);
+    };
   } catch (e) { /* a voice that will not build is a voice we do without */ }
 }
 
@@ -396,6 +563,8 @@ function tone(o) {
  * @param {number} [o.fto] sweep target
  * @param {number} [o.q]
  * @param {number} [o.attack]
+ * @param {number} [o.hold] seconds at full level before the decay, see envelope()
+ * @param {number} [o.swell] 0..1, rise to full level from this fraction of it
  * @param {number} [o.delay]
  * @param {number} [o.pan]
  */
@@ -416,7 +585,7 @@ function noise(o) {
     if (o.q) f.Q.value = o.q;
 
     const g = ctx.createGain();
-    envelope(g, t0, o.gain, o.attack, o.dur);
+    envelope(g, t0, o.gain, o.attack, o.dur, o.hold, o.swell);
 
     src.connect(f);
     f.connect(g);
@@ -529,15 +698,78 @@ let duckFloor = 1;
 let duckUntil = 0;
 
 /**
- * Stereo position for a world event.
+ * Stereo position for a world event: which side of THE SHIP it happened on.
+ *
+ * This used to be the event's world x over a width, and that was right for
+ * as long as the ship was nailed to the origin facing down the axis. She
+ * flies now. Once she has turned, world x has nothing to do with her left
+ * and right: come about and everything pans backwards, and a warning that is
+ * "panned to where the stinger is" points the player the wrong way.
+ *
+ * So: the offset from the ship to the event, measured along the ship's own
+ * right hand axis. That is one dot product, done on plain numbers. It runs
+ * for every positional sound in a fight, so it must not make a vector.
+ *
+ * A position with no y or z (nothing sends one today) is treated as level
+ * with her and abeam, which degrades to the old behaviour rather than to NaN.
+ *
  * @param {*} pos anything with an x, or nothing at all
  * @returns {number}
  */
 function panOf(pos) {
   if (!pos || typeof pos.x !== 'number' || !isFinite(pos.x)) return 0;
-  const p = pos.x / AUDIO.space.divisor;
+  const dx = pos.x - shipPos.x;
+  const dy = (typeof pos.y === 'number' && isFinite(pos.y)) ? pos.y - shipPos.y : 0;
+  const dz = (typeof pos.z === 'number' && isFinite(pos.z)) ? pos.z - shipPos.z : 0;
+  const p = (dx * shipRight.x + dy * shipRight.y + dz * shipRight.z) / AUDIO.space.divisor;
+  // A pose that has gone bad must cost a sound its place, not its existence.
+  if (!isFinite(p)) return 0;
   const m = AUDIO.space.max;
   return p < -m ? -m : (p > m ? m : p);
+}
+
+/**
+ * A few cents either way, for a sound that is heard again and again.
+ *
+ * The gun has done this from the start, for the reason given there: a
+ * perfectly repeated sound is a metronome. These two are the same dice for
+ * everything else that repeats.
+ * @param {number} cents the most it may move, either way
+ * @returns {number} a detune in cents
+ */
+function jitterCents(cents) {
+  return (Math.random() * 2 - 1) * cents;
+}
+
+/**
+ * And a little level, for the same reason.
+ * @param {number} amount the most it may move, as a fraction either way
+ * @returns {number} a multiplier around 1
+ */
+function jitterLevel(amount) {
+  return 1 + (Math.random() * 2 - 1) * amount;
+}
+
+/**
+ * How much higher a note is after climbing the key, as a frequency ratio.
+ *
+ * The scale is not evenly spaced, so "one note up" is a different ratio from
+ * each note, and a sound that climbed by a fixed ratio (as the hostile spawn
+ * screech does, which is a noise and may) would walk straight out of the key.
+ * This counts along the actual scale instead, from whichever note of it the
+ * sound starts on, round into the next octave and beyond.
+ *
+ * @param {number} degree which note of AUDIO.key the sound starts on, G is 0
+ * @param {number} steps how many notes of the scale to climb
+ * @returns {number} multiply a frequency by this
+ */
+function scaleClimb(degree, steps) {
+  const K = AUDIO.key;
+  const n = K.semitones.length;
+  const from = (degree >= 0 && degree < n) ? Math.floor(degree) : 0;
+  const to = from + (steps > 0 ? Math.floor(steps) : 0);
+  const semis = K.semitones[to % n] + K.octave * Math.floor(to / n) - K.semitones[from];
+  return Math.pow(2, semis / K.octave);
 }
 
 /* ============================================================
@@ -547,6 +779,8 @@ function panOf(pos) {
 let engFund = null, engBody = null, engClatter = null, engClatterBand = null;
 let engHiss = null, engGrind = null, engChugLfo = null, engChugDepth = null;
 let engChug = null, engLow = null, engLevel = null, engPan = null;
+/** The lope: the slow second modulation of the chug gain, and its depth. */
+let engLopeLfo = null, engLopeDepth = null;
 /** The wind over the hull: a band of noise and its level. */
 let windBand = null, windLevel = null;
 
@@ -566,10 +800,24 @@ let ticker = null;
  * Build the engine. It is a fixed set of nodes created once and never
  * reallocated, because it runs for the whole session.
  *
- * A diesel is a train of firing impulses, not a drone. So a harmonic stack is
- * amplitude modulated by a sawtooth at the firing rate. A sawtooth ramps up
- * then drops instantly, so inverting it gives an instant attack followed by a
- * linear decay, which is exactly the shape of a cylinder going off.
+ * A diesel is a train of firing impulses, not a drone. So the whole stack
+ * goes through one gain, `engChug`, and that gain is modulated twice.
+ *
+ * Once at the firing rate, lightly. That is what puts the engine's pitch on
+ * the noise bands, which have none of their own. It used to be the only
+ * modulation, a sawtooth at nearly full depth, on the theory that an
+ * inverted saw is the shape of a cylinder going off. The shape was right and
+ * the rate was not: thirty four to fifty eight impulses a second is far too
+ * fast to hear as impulses. All the ear gets from a deep modulation at that
+ * rate is roughness, and that was the electric razor.
+ *
+ * And once slowly, by the lope, a handful of times a second. That is the
+ * rate at which a modulation is heard as a RHYTHM, and it is the part that
+ * actually says "engine". The ticker speeds it up with the throttle.
+ *
+ * Both modulations are summed into the one AudioParam, on top of the base
+ * value set here. Every shape, share and depth is in AUDIO.engine, with the
+ * arithmetic for why the sources are balanced the way they are.
  */
 function buildEngine() {
   const E = AUDIO.engine;
@@ -597,26 +845,29 @@ function buildEngine() {
     engLevel.connect(engineBus);
   }
 
-  // Fundamental rumble.
+  // Fundamental rumble. Weight for headphones and nothing more, so it is a
+  // soft shape at a modest share: as a full scale sawtooth it was the loudest
+  // thing in every band of the bed and the noise could not be heard under it.
   engFund = ctx.createOscillator();
-  engFund.type = 'sawtooth';
+  engFund.type = E.fundType;
   engFund.frequency.setValueAtTime(safeHz(E.hzIdle), t);
   const gFund = ctx.createGain();
-  gFund.gain.value = 1;
+  gFund.gain.value = E.fundGain;
   engFund.connect(gFund); gFund.connect(engChug);
 
-  // Second harmonic. On a phone speaker this is the part you actually hear.
+  // Second harmonic. More weight, an octave up, and the same soft shape.
   engBody = ctx.createOscillator();
-  engBody.type = 'square';
+  engBody.type = E.bodyType;
   engBody.frequency.setValueAtTime(safeHz(E.hzIdle * E.bodyMul), t);
   engBody.detune.value = E.bodyDetune;
   const gBody = ctx.createGain();
   gBody.gain.value = E.bodyGain;
   engBody.connect(gBody); gBody.connect(engChug);
 
-  // Mechanical clatter, narrow and quiet.
+  // Mechanical clatter, narrow and quiet. The one voice allowed an edge,
+  // and it keeps it behind a bandpass that follows its own pitch.
   engClatter = ctx.createOscillator();
-  engClatter.type = 'sawtooth';
+  engClatter.type = E.clatterType;
   engClatter.frequency.setValueAtTime(safeHz(E.hzIdle * E.clatterMul), t);
   // Kept on a module variable so the ticker can sweep the band with the pitch.
   engClatterBand = ctx.createBiquadFilter();
@@ -630,27 +881,38 @@ function buildEngine() {
   // The mechanical grind, and the exhaust hiss. The grind carries the engine
   // on a tablet: it is broadband, it sits at 900 Hz where a small speaker
   // actually works, and the chug chops it into chuffs.
+  const jitter = () => Math.random() * Math.max(0.01, noiseBuf.duration - 0.05);
   if (noiseBuf) {
-    engGrind = noiseLoop(E.grindHz, E.grindQ, E.grindGain);
-    engHiss = noiseLoop(E.hissHz, E.hissQ, E.hissGain);
+    engGrind = noiseLoop(E.grindHz, E.grindQ, E.grindGain, E.grindRates, t, jitter);
+    engHiss = noiseLoop(E.hissHz, E.hissQ, E.hissGain, E.hissRates, t, jitter);
   }
 
-  // The chug itself.
+  // The chug at the firing rate. Shallow, and a soft shape. The depth keeps
+  // the minus sign it had when the shape was a sawtooth and the sign decided
+  // which way the edge faced, so that putting a sawtooth back in the table
+  // gives the attack and not the reverse.
   engChugLfo = ctx.createOscillator();
-  engChugLfo.type = 'sawtooth';
+  engChugLfo.type = E.chugType;
   engChugLfo.frequency.setValueAtTime(safeHz(E.hzIdle * E.chugRatio), t);
   engChugDepth = ctx.createGain();
   engChugDepth.gain.value = -E.chugDepth;
   engChugLfo.connect(engChugDepth);
   engChugDepth.connect(engChug.gain);
 
+  // The lope. The same gain again, a few times a second: the rhythm.
+  engLopeLfo = ctx.createOscillator();
+  engLopeLfo.type = E.lopeType;
+  engLopeLfo.frequency.setValueAtTime(safeHz(E.lopeHzIdle), t);
+  engLopeDepth = ctx.createGain();
+  engLopeDepth.gain.value = E.lopeDepth;
+  engLopeLfo.connect(engLopeDepth);
+  engLopeDepth.connect(engChug.gain);
+
   engFund.start(t);
   engBody.start(t);
   engClatter.start(t);
   engChugLfo.start(t);
-  const jitter = () => Math.random() * Math.max(0.01, noiseBuf.duration - 0.05);
-  if (engGrind) engGrind.start(t, jitter());
-  if (engHiss) engHiss.start(t, jitter());
+  engLopeLfo.start(t);
 
   buildWind(t, jitter);
 }
@@ -701,21 +963,37 @@ function buildWind(t, jitter) {
 /**
  * A looping band of noise feeding the chug. Two of these make up the audible
  * body of the engine on a small speaker.
+ *
+ * Each band is fed by one copy of the shared noise buffer per entry in
+ * `rates`, each playing at that rate from its own random offset, and all of
+ * them already started when this returns. The wind does the same and says
+ * why: one loop of a second and a half of noise has a pattern you can learn,
+ * and these bands now carry the engine, so there is nothing over them to
+ * hide it. Copies at unrelated rates only come back into step after minutes.
+ *
  * @param {number} hz @param {number} q @param {number} gain
- * @returns {AudioBufferSourceNode}
+ * @param {number[]} rates playback rate of each copy
+ * @param {number} t context time to start at
+ * @param {function():number} jitter a random offset into the noise buffer
+ * @returns {GainNode} the band's level
  */
-function noiseLoop(hz, q, gain) {
-  const src = ctx.createBufferSource();
-  src.buffer = noiseBuf;
-  src.loop = true;
+function noiseLoop(hz, q, gain, rates, t, jitter) {
   const bp = ctx.createBiquadFilter();
   bp.type = 'bandpass';
   bp.frequency.value = safeHz(hz);
   bp.Q.value = q;
   const g = ctx.createGain();
   g.gain.value = gain;
-  src.connect(bp); bp.connect(g); g.connect(engChug);
-  return src;
+  bp.connect(g); g.connect(engChug);
+  for (let i = 0; i < rates.length; i++) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    src.playbackRate.value = rates[i];
+    src.connect(bp);
+    src.start(t, jitter());
+  }
+  return g;
 }
 
 /**
@@ -745,8 +1023,8 @@ const STEER_KEYS = {
 /**
  * Where the engine gets the ship's airspeed, as a fraction of full ahead.
  *
- * Handed in at boot rather than imported, because this module imports the
- * bus, the state, the tuning table and the save helper and nothing else, and
+ * Handed in at boot rather than imported, because this module imports
+ * nothing of the simulation (the pose it reads for panning is a leaf), and
  * reaching into `flight/update.js` for it would make audio a thing gameplay
  * has to know about. Deleting this file must leave a working, silent game.
  * @type {(() => number)|null}
@@ -768,6 +1046,38 @@ function readAirspeed() {
     // sixteen times a second.
     airspeedSource = null;
     return NaN;
+  }
+}
+
+/**
+ * Where the beam's hum finds out what the mining beam is doing.
+ *
+ * The second thing handed in at boot, for the airspeed's reason. The bus
+ * says when the beam goes on and off, which is all an event is good for.
+ * What it is DOING in between (touching nothing, cutting, how far through,
+ * refused by a full hold) changes every frame, and that is a thing to read,
+ * not a thing to be told sixty times a second. The simulation keeps one
+ * live object describing it and main.js hands over a function that returns
+ * that object, so nothing is copied and nothing here imports the simulation.
+ * @type {(() => {on:boolean, hit:boolean, full:boolean, progress:number})|null}
+ */
+let beamSource = null;
+
+/**
+ * Ask what the beam is doing. Never throws, and never trusts the answer:
+ * every field is checked again where it is used.
+ * @returns {Object|null} the live beam state, or null when there is nobody to ask
+ */
+function readBeam() {
+  if (!beamSource) return null;
+  try {
+    const b = beamSource();
+    return (b && typeof b === 'object') ? b : null;
+  } catch (e) {
+    // As with the airspeed: a source that throws is not asked again. The hum
+    // still starts and stops on the bus, it just stops saying anything.
+    beamSource = null;
+    return null;
   }
 }
 
@@ -882,6 +1192,17 @@ function tickEngine() {
     setSmooth(engClatterBand.frequency, 'clatB', safeHz(hz * E.clatterMul), t, glide, E.epsilonHz);
     setSmooth(engChugLfo.frequency, 'chugHz', safeHz(hz * E.chugRatio), t, glide, E.epsilonHz);
 
+    // The lope picks up with the throttle and with nothing else. Steering
+    // effort raises the pitch and opens the filter, but it does not make a
+    // diesel fire more often. A knocked out drive slows it by the same
+    // factor as the pitch, so the strokes come further apart.
+    if (engLopeLfo) {
+      setSmooth(engLopeLfo.frequency, 'lopeHz',
+        safeHz((E.lopeHzIdle + throttle * (E.lopeHzCruise - E.lopeHzIdle)) *
+          (fault ? E.faultHzMul : 1)),
+        t, glide, E.lopeEpsilonHz);
+    }
+
     // The filter opens as the engine works, and sits darker at idle so the
     // deck gets a rumble underneath rather than a buzz on top.
     const cut = (E.lowpassIdleHz + throttle * (E.lowpassHz - E.lowpassIdleHz)) +
@@ -895,8 +1216,15 @@ function tickEngine() {
     setSmooth(engLevel.gain, 'level', level, t, E.levelGlide, E.epsilonGain);
 
     // A broken drive chugs much harder. You can hear that it is broken.
+    // Rougher at the firing rate, and each stroke of the lope nearly cuts
+    // out before the next catches. The two depths together must stay under
+    // the chug's base gain; AUDIO.engine.chugBase has the sum.
     setSmooth(engChugDepth.gain, 'chug', -E.chugDepth * (fault ? E.faultChugMul : 1),
       t, E.chugGlide, E.epsilonGain);
+    if (engLopeDepth) {
+      setSmooth(engLopeDepth.gain, 'lope', E.lopeDepth * (fault ? E.faultLopeMul : 1),
+        t, E.chugGlide, E.epsilonGain);
+    }
 
     if (engPan) setSmooth(engPan.pan, 'pan', lean * E.pan, t, E.panSmooth, E.epsilonPan);
 
@@ -914,6 +1242,11 @@ function tickEngine() {
     // A context that has gone away mid-tick. Stop trying to drive it.
     stopTicker();
   }
+
+  // The mining beam's hum is steered from the same clock. Outside the block
+  // above on purpose, and it catches its own failures: whatever goes wrong
+  // with a hum must not stop the engine being driven.
+  driveBeam(t);
 }
 
 /**
@@ -988,21 +1321,28 @@ function sGun(level) {
 function sBolt(kind, pos) {
   const C = SFX.bolt;
   const pan = panOf(pos);
+  // A salvo is several of these a fraction of a second apart, so each one is
+  // rolled a little off pitch and level, as the gun is.
+  const detune = jitterCents(C.jitterCents);
+  const vary = jitterLevel(C.jitterGain);
   if (kind === 'hauler') {
     // A hauler fires shells, not darts. Lower, fatter, and slower to leave.
     const H = SFX.hauler;
     if (!gate('shell', C.cooldown)) return;
     if (!budget(PRI_LOW, H.shellDur, 1)) return;
     tone({
-      type: 'sawtooth', hz: H.shellHz, to: H.shellDrop, dur: H.shellDur, gain: H.shellGain,
+      type: 'sawtooth', hz: H.shellHz, to: H.shellDrop, detune, dur: H.shellDur,
+      gain: H.shellGain * vary,
       filter: 'lowpass', fhz: H.shellLowpassHz, q: H.shellLowpassQ, pan
     });
     return;
   }
   if (!gate('bolt', C.cooldown)) return;
   if (!budget(PRI_LOW, C.dur, 1)) return;
+  // A triangle, not the square it was: the falling pitch is what says "shot",
+  // and the square's upper harmonics were only what made it sting.
   tone({
-    type: 'square', hz: C.hz, to: C.drop, dur: C.dur, gain: C.gain,
+    type: 'triangle', hz: C.hz, to: C.drop, detune, dur: C.dur, gain: C.gain * vary,
     filter: 'bandpass', fhz: C.bpHz, q: C.bpQ, pan
   });
 }
@@ -1039,8 +1379,14 @@ function sFoeHit(p) {
   const C = SFX.foeHit;
   if (!gate('foehit', C.cooldown)) return;
   if (!budget(PRI_LOW, C.tickDur, 2)) return;
-  noise({ fhz: C.tickHz, q: C.tickQ, dur: C.tickDur, gain: C.tickGain, pan });
-  tone({ type: 'square', hz: C.pipHz, to: C.pipDrop, dur: C.pipDur, gain: C.pipGain, pan });
+  // The most repeated hostile sound there is, so never the same twice. And a
+  // triangle pip: the square had nothing after it to stop its harmonics.
+  const vary = jitterLevel(C.jitterGain);
+  noise({ fhz: C.tickHz, q: C.tickQ, dur: C.tickDur, gain: C.tickGain * vary, pan });
+  tone({
+    type: 'triangle', hz: C.pipHz, to: C.pipDrop, detune: jitterCents(C.jitterCents),
+    dur: C.pipDur, gain: C.pipGain * vary, pan
+  });
 }
 
 /** Hostile destroyed. The screech and the bang. */
@@ -1048,17 +1394,31 @@ function sFoeDie(kind, pos) {
   if (kind === 'hauler') { sHaulerDie(pos); return; }
   const C = SFX.foeDie;
   if (!gate('foedie', C.cooldown)) return;
-  if (!budget(PRI_HIGH, C.boomDur, 3)) return;
+  // Four sources now: the thump has an overtone a small speaker can play.
+  if (!budget(PRI_HIGH, C.boomDur, 4)) return;
   const scale = kind === 'grabber' ? C.grabberScale : 1;
   const pan = panOf(pos);
+  // One roll for the whole kill, so the thump and its overtone move together
+  // and stay an exact multiple apart.
+  const detune = jitterCents(C.jitterCents);
+  const vary = jitterLevel(C.jitterGain);
   tone({
-    type: 'sawtooth', hz: C.screechHz * scale, to: C.screechDrop * scale,
-    dur: C.screechDur, gain: C.screechGain,
+    type: 'sawtooth', hz: C.screechHz * scale, to: C.screechDrop * scale, detune,
+    dur: C.screechDur, gain: C.screechGain * vary,
     filter: 'bandpass', fhz: C.screechHz * scale, fto: C.screechDrop * scale,
     q: C.screechQ, pan
   });
-  noise({ filter: 'lowpass', fhz: C.boomHz, fto: C.boomHz > C.boomDrop ? C.boomDrop : C.boomHz, dur: C.boomDur, gain: C.boomGain, pan });
-  tone({ type: 'sine', hz: C.thumpHz, to: C.thumpDrop, dur: C.thumpDur, gain: C.thumpGain, pan });
+  noise({ filter: 'lowpass', fhz: C.boomHz, fto: C.boomHz > C.boomDrop ? C.boomDrop : C.boomHz, dur: C.boomDur, gain: C.boomGain * vary, pan });
+  tone({
+    type: 'sine', hz: C.thumpHz, to: C.thumpDrop, detune,
+    dur: C.thumpDur, gain: C.thumpGain * vary, pan
+  });
+  // The same fall, higher and quieter, for speakers with no bass. The rule
+  // and the sums are at AUDIO.sfx.damage.
+  tone({
+    type: 'triangle', hz: C.thumpHz * C.overMul, to: C.thumpDrop * C.overMul, detune,
+    dur: C.thumpDur, gain: C.overGain * vary, pan
+  });
 }
 
 /** How many hostiles have screeched in quick succession. */
@@ -1069,23 +1429,37 @@ let warned = false;
 
 /** Hostile arriving. A cluster climbs in pitch so a wave reads as a swarm. */
 /**
- * A stinger holding its aim.
+ * A hostile holding its aim: a stinger before its bolt, a hauler before its
+ * salvo.
  *
  * Pitched UP across the whole wind up so it resolves at the shot, and panned
- * to where the ship is, so a player can tell which side it is coming from
- * without having found it yet. Low priority: if the mix is busy with a wave
- * this is allowed to drop, because the eye is still lit either way.
- * @param {{pos:*, seconds:number}} p
+ * to the side of the ship the hostile is on (her side, not the world's: see
+ * panOf), so a player can tell where it is coming from without having found
+ * it yet. Low priority: if the mix is busy with a wave this is allowed to
+ * drop, because the eye is still lit either way.
+ *
+ * It lasts exactly as long as the payload says the wind up does, whatever
+ * that is, and three things happen across that time together. The pitch
+ * rises. The level SWELLS, from a fraction of its peak to all of it at the
+ * shot, because a warning that is a pluck has gone quiet by the time it
+ * matters. And the bandpass rides up with the pitch at a fixed multiple of
+ * it (both are exponential ramps over the same span, so the ratio holds),
+ * which keeps the note itself in the band the whole way. The band used to
+ * sit still at 1900 Hz while the note climbed underneath it, and what came
+ * out was whichever harmonic was passing.
+ * @param {{kind:string, pos:*, seconds:number}} p
  */
 function sFoeAim(p) {
   const C = SFX.foeAim;
   if (!gate('foeaim', C.cooldown)) return;
   const dur = p && typeof p.seconds === 'number' && isFinite(p.seconds) ? p.seconds : C.dur;
   if (!budget(PRI_LOW, dur, 1)) return;
+  // A hauler is lower than a drifter in everything, its warning included.
+  const scale = p && p.kind === 'hauler' ? C.haulerScale : 1;
   tone({
-    type: 'sawtooth', hz: C.hz, to: C.rise, glide: dur,
-    dur, gain: C.gain,
-    filter: 'bandpass', fhz: C.bpHz, q: C.bpQ,
+    type: 'sawtooth', hz: C.hz * scale, to: C.rise * scale, glide: dur,
+    dur, gain: C.gain, attack: C.attack, swell: C.swellFrom,
+    filter: 'bandpass', fhz: C.hz * scale * C.bpMul, fto: C.rise * scale * C.bpMul, q: C.bpQ,
     pan: panOf(p && p.pos)
   });
 }
@@ -1130,6 +1504,7 @@ function sFoeEscape(kind) {
  * @param {number} scale overall level
  * @param {*} pos
  * @param {boolean} pip play the "got it" flourish
+ * @param {number} [climb] notes of the key to raise the flourish by, in a run
  */
 function oreVoice(oreKey) {
   const C = SFX.ore;
@@ -1149,39 +1524,65 @@ function shatterCost(pip) {
   return 1 + SFX.ore.partials.length + (pip ? 1 : 0);
 }
 
-function sShatter(oreKey, scale, pos, pip) {
+function sShatter(oreKey, scale, pos, pip, climb) {
   const C = SFX.ore;
   const O = oreVoice(oreKey);
   const pan = panOf(pos);
 
+  // One roll for the whole shatter. The partials are at fixed ratios to each
+  // other, and that set of ratios is the sound of the thing breaking, so
+  // they all move by the same few cents or not at all.
+  const detune = jitterCents(C.jitterCents);
+  const vary = scale * jitterLevel(C.jitterGain);
+
   noise({
     fhz: O.noiseHz, fto: O.noiseHz * C.crackSweep, q: O.noiseQ,
-    dur: C.crackDur, gain: C.crackGain * scale, pan
+    dur: C.crackDur, gain: C.crackGain * vary, pan
   });
 
   for (let i = 0; i < C.partials.length; i++) {
     tone({
-      type: 'triangle', hz: O.hz * C.partials[i],
-      dur: O.ring * (1 - i * C.partialDecay), gain: C.toneGain * C.partialGains[i] * O.tone * scale,
+      type: 'triangle', hz: O.hz * C.partials[i], detune,
+      dur: O.ring * (1 - i * C.partialDecay), gain: C.toneGain * C.partialGains[i] * O.tone * vary,
       attack: 0.002, pan
     });
   }
 
   if (pip) {
+    // The pip starts on the ore's own note, or `climb` notes of the key
+    // above it when this is one of a run. The shatter above never moves.
+    const hz = O.hz * scaleClimb(O.degree, climb);
     tone({
-      type: 'sine', hz: O.hz, to: O.hz * C.pipMul, glide: C.pipDur,
-      dur: C.pipDur, gain: C.pipGain * scale, delay: C.pipDelay, pan
+      type: 'sine', hz, to: hz * C.pipMul, glide: C.pipDur, detune,
+      dur: C.pipDur, gain: C.pipGain * vary, delay: C.pipDelay, pan
     });
   }
 }
 
-/** Ore mined. */
+/** How many ore have been mined one straight after another. */
+let mineRun = 0;
+
+/**
+ * Ore mined.
+ *
+ * A run of them climbs: each pip a note of the key higher than the last, up
+ * to an octave, and back to the ore's own note after a pause. The same idea
+ * as the hostile spawn streak, and for the opposite feeling.
+ */
 function sMine(oreKey, pos) {
-  if (!gate('mine', SFX.ore.cooldown)) return;
+  const C = SFX.ore;
+  // Asked before the gate, because the gate is what moves the clock on.
+  if (since('mine') > C.runResetAfter) mineRun = 0;
+  if (!gate('mine', C.cooldown)) return;
+  // The beam's hum has just climbed to the top of its rise to say the chunk
+  // is about to give. Now it has, the hum steps back and the ore speaks.
+  hushBeam();
   // The ore's own ring, not ferrite's. Aetherite rings for 0.42s and was
   // being booked against the budget as if it lasted 0.16.
   if (!budget(PRI_LOW, oreVoice(oreKey).ring, shatterCost(true))) return;
-  sShatter(oreKey, 1, pos, true);
+  sShatter(oreKey, 1, pos, true, mineRun);
+  // Counted only when it was heard, so a refused sound does not skip a note.
+  if (mineRun < C.runMax) mineRun++;
 }
 
 /**
@@ -1210,6 +1611,9 @@ function sRockCrash(oreKey, pos, damaged) {
 function sHoldFull(oreKey, pos) {
   const C = SFX.holdFull;
   if (!gate('holdfull', C.cooldown)) return;
+  // The refusal is two low notes, and the hum on a full hold is a low note
+  // too. It stands back for this as it does for a shatter.
+  hushBeam();
   if (!budget(PRI_LOW, C.dur * 2 + C.gap, shatterCost(false) + 2)) return;
   sShatter(oreKey, C.shatterScale, pos, false);
   tone({ type: 'square', hz: C.hz, dur: C.dur, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz, delay: 0.04 });
@@ -1227,8 +1631,8 @@ let hullWarned = false;
 function sDamage(p) {
   const C = SFX.damage;
   if (!gate('damage', C.cooldown)) return;
-  // Two common layers, plus up to two more for the layer that names the cause.
-  if (!budget(PRI_HIGH, C.thudDur, 4)) return;
+  // Three common layers, plus up to two more for the layer that names the cause.
+  if (!budget(PRI_HIGH, C.thudDur, 5)) return;
 
   const amount = (p && typeof p.amount === 'number' && isFinite(p.amount)) ? p.amount : C.refAmount;
   let g = amount / C.refAmount;
@@ -1236,6 +1640,14 @@ function sDamage(p) {
   if (g > C.gainMax) g = C.gainMax;
 
   tone({ type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur, gain: C.thudGain * g, attack: 0.002 });
+  // The thud again, four times higher and much quieter. The sine above is
+  // the weight of the hit on headphones and does not exist on a phone; this
+  // is the part of it a small speaker can play. AUDIO.sfx.damage has the
+  // rule, and why the two together are no louder than the thud was alone.
+  tone({
+    type: 'triangle', hz: C.thudHz * C.overMul, to: C.thudDrop * C.overMul,
+    dur: C.thudDur, gain: C.overGain * g, attack: C.thudAttack
+  });
   noise({ filter: 'lowpass', fhz: C.bedHz, dur: C.bedDur, gain: C.bedGain * g });
 
   const src = p && p.source;
@@ -1267,13 +1679,41 @@ function sDamage(p) {
   const hullMax = p && typeof p.hullMax === 'number' && p.hullMax > 0 ? p.hullMax : null;
   if (!hullWarned && hull !== null && hullMax !== null && hull / hullMax <= A.at && hull > 0) {
     hullWarned = true;
-    for (let i = 0; i < A.reps; i++) {
-      tone({
-        type: 'square', hz: A.hz, dur: A.dur, gain: A.gain,
-        delay: A.delay + i * (A.dur + A.gap), filter: 'lowpass', fhz: A.lowpassHz
-      });
-    }
+    sHullAlarm();
   }
+}
+
+/**
+ * The hull is nearly gone.
+ *
+ * Everything the klaxon is not, so that the two can never be mistaken for
+ * each other with a fight going on: low where that is high, slow where that
+ * is quick, soft edged where that scoops, steady where that wavers. A pair
+ * of low notes falling, twice, each one two sawtooths just out of tune so it
+ * throbs. AUDIO.sfx.hullAlarm has the numbers side by side.
+ */
+function sHullAlarm() {
+  const A = SFX.hullAlarm;
+  const step = A.dur + A.gap;
+  const total = A.delay + A.pattern.length * step;
+  // One pulse sounds at a time, so one pulse's sources are what is booked:
+  // the note, the one beside it, and the octave above.
+  budget(PRI_ALWAYS, total, A.unison.length + 2);
+  for (let i = 0; i < A.pattern.length; i++) {
+    const hz = A.pattern[i] ? A.hzHigh : A.hzLow;
+    const delay = A.delay + i * step;
+    tone({
+      type: 'sawtooth', hz, dur: A.dur, hold: A.hold, attack: A.attack, gain: A.gain, delay,
+      unison: A.unison, unisonGain: A.unisonGain,
+      filter: 'lowpass', fhz: A.lowpassHz, q: A.lowpassQ
+    });
+    // The same note an octave up and quiet, for speakers with no bottom.
+    tone({
+      type: 'triangle', hz: hz * A.overMul, dur: A.dur, hold: A.hold, attack: A.attack,
+      gain: A.overGain, delay
+    });
+  }
+  duck(A.duck, total);
 }
 
 /** Repairs. Warm and quiet, a nice surprise rather than an announcement. */
@@ -1289,9 +1729,13 @@ function sHeal() {
 function sAbort() {
   const C = SFX.abort;
   stopLatch();
+  stopBeam();
   budget(PRI_ALWAYS, C.groanDur, 4);
+  // Held at level for the first part of the fall. A groan is something that
+  // goes on; as a pluck this had gone quiet before the pitch had moved far.
   tone({
-    type: 'sawtooth', hz: C.groanHz, to: C.groanDrop, dur: C.groanDur, gain: C.groanGain,
+    type: 'sawtooth', hz: C.groanHz, to: C.groanDrop, dur: C.groanDur, hold: C.groanHold,
+    gain: C.groanGain,
     filter: 'lowpass', fhz: C.groanLowpassHz, q: C.groanLowpassQ
   });
   noise({ filter: 'lowpass', fhz: C.boomHz, dur: C.boomDur, gain: C.boomGain });
@@ -1305,34 +1749,67 @@ function sAbort() {
 /**
  * The wave klaxon. Two alternating tones, the shape every child on earth
  * already reads as an alarm, lowpassed hard so it is urgent and not piercing.
+ *
+ * Each blast is built as a horn and not as a beep. It scoops up into its
+ * note, the filter opens under the attack so it blooms, three sawtooths a
+ * few cents apart give it width and a slow beat, it wavers while it holds
+ * and it droops as it stops. AUDIO.sfx.klaxon says what each of those is
+ * worth and why none of them raises the peak.
  */
 function sKlaxon() {
   const C = SFX.klaxon;
   if (!gate('klaxon', C.cooldown)) return;
   const step = C.blast + C.gap;
-  budget(PRI_ALWAYS, C.pattern.length * step, C.pattern.length * 2);
+  // Blasts fall into phrases with a rest between them, so where each one
+  // starts is counted up rather than multiplied out.
+  const phrases = Math.max(0, Math.ceil(C.pattern.length / C.phrase) - 1);
+  const total = C.pattern.length * step + phrases * C.rest;
+  // The budget is a cap on what SOUNDS at once, and the blasts follow one
+  // another: only one of them is ever sounding. So this books one blast's
+  // worth of sources for the length of the whole call (the horn, the
+  // oscillators either side of it, its vibrato, and the octave below), not
+  // every blast's for all of it. Booking all of them would hold twenty
+  // slots for two seconds and silence the pilot's own gun under the alarm
+  // that tells them to use it.
+  budget(PRI_ALWAYS, total, C.unison.length + 3);
+  let at = 0;
   for (let i = 0; i < C.pattern.length; i++) {
+    if (i > 0 && i % C.phrase === 0) at += C.rest;
     const hz = C.pattern[i] ? C.hzHigh : C.hzLow;
-    const at = i * step;
+    // The horn itself.
     tone({
-      type: 'sawtooth', hz, to: hz * C.droop, dur: C.blast, gain: C.gain, delay: at,
-      attack: 0.012, filter: 'lowpass', fhz: C.lowpassHz, q: C.lowpassQ
+      type: 'sawtooth', hz, to: hz * C.droop, dur: C.blast, hold: C.hold, gain: C.gain, delay: at,
+      attack: C.attack, scoopFrom: C.scoopFrom, scoop: C.scoop,
+      unison: C.unison, unisonGain: C.unisonGain,
+      vibHz: C.vibHz, vibCents: C.vibCents, vibIn: C.vibIn,
+      filter: 'lowpass', fhz: C.bloomHz, fto: C.lowpassHz, fglide: C.bloom, q: C.lowpassQ
     });
     // An octave below for weight. A klaxon with no bottom sounds like a toy.
+    // A square, whose odd harmonics are the part of it a small speaker can
+    // play. It scoops and droops with the horn but holds steady under the
+    // vibrato, as the pipe would under the reed.
     tone({
-      type: 'square', hz: hz / 2, to: (hz / 2) * C.droop, dur: C.blast,
-      gain: C.gain * C.subGain, delay: at, attack: 0.012,
-      filter: 'lowpass', fhz: C.lowpassHz, q: 1
+      type: 'square', hz: hz / 2, to: (hz / 2) * C.droop, dur: C.blast, hold: C.hold,
+      gain: C.gain * C.subGain, delay: at, attack: C.attack,
+      scoopFrom: C.scoopFrom, scoop: C.scoop,
+      filter: 'lowpass', fhz: C.bloomHz, fto: C.lowpassHz, fglide: C.bloom, q: C.subLowpassQ
     });
+    at += step;
   }
-  duck(C.duck, C.pattern.length * step);
+  duck(C.duck, total);
 }
 
 /** The wave landing, when the klaxon already did the warning. */
 function sWaveStart() {
   const C = SFX.waveStart;
-  if (!budget(PRI_HIGH, C.noiseDur, 2)) return;
+  if (!budget(PRI_HIGH, C.noiseDur, 3)) return;
   tone({ type: 'sine', hz: C.hz, dur: C.dur, gain: C.gain, attack: C.attack });
+  // Everything else in this sound is under 200 Hz, which on a phone is
+  // nothing at all. A quiet overtone of the sine, so the wave landing is an
+  // event on every speaker. AUDIO.sfx.damage has the rule.
+  tone({
+    type: 'triangle', hz: C.hz * C.overMul, dur: C.dur, gain: C.overGain, attack: C.attack
+  });
   noise({ filter: 'lowpass', fhz: C.noiseHz, dur: C.noiseDur, gain: C.noiseGain, attack: C.noiseAttack });
 }
 
@@ -1351,12 +1828,13 @@ function sWaveClear(last) {
 function sLegStart() {
   const C = SFX.legStart;
   budget(PRI_ALWAYS, C.dur, 2);
+  // Held: a horn is leaned on. Both notes hold together and fall together.
   tone({
-    type: 'sawtooth', hz: C.hz, dur: C.dur, gain: C.gain, attack: C.attack,
+    type: 'sawtooth', hz: C.hz, dur: C.dur, hold: C.hold, gain: C.gain, attack: C.attack,
     filter: 'lowpass', fhz: C.lowpassHz, q: C.lowpassQ
   });
   tone({
-    type: 'sawtooth', hz: C.hz * C.fifthMul, dur: C.dur, gain: C.gain * C.fifthGain,
+    type: 'sawtooth', hz: C.hz * C.fifthMul, dur: C.dur, hold: C.hold, gain: C.gain * C.fifthGain,
     attack: C.attack, filter: 'lowpass', fhz: C.lowpassHz, q: C.lowpassQ
   });
   duck(C.duck, C.dur);
@@ -1404,7 +1882,7 @@ function sDockBell() {
 function sDeliver() {
   const C = SFX.deliver;
   lastAt['deliver'] = now();
-  budget(PRI_ALWAYS, C.durs[C.durs.length - 1], C.notes.length * 2 + 2);
+  budget(PRI_ALWAYS, C.durs[C.durs.length - 1], C.notes.length * 2 + 3);
   for (let i = 0; i < C.notes.length; i++) {
     bell({
       hz: C.notes[i], ratio: C.ratio, index: C.index,
@@ -1413,6 +1891,11 @@ function sDeliver() {
   }
   noise({ fhz: C.shimmerHz, q: C.shimmerQ, dur: C.shimmerDur, gain: C.shimmerGain, delay: C.gap });
   tone({ type: 'sine', hz: C.stampHz, to: C.stampDrop, dur: C.stampDur, gain: C.stampGain });
+  // The stamp's overtone, so the ledger closes on a phone as well.
+  tone({
+    type: 'triangle', hz: C.stampHz * C.stampOverMul, to: C.stampDrop * C.stampOverMul,
+    dur: C.stampDur, gain: C.stampOverGain
+  });
   duck(C.duck, C.duckHold);
 }
 
@@ -1425,14 +1908,22 @@ let latchTimer = null;
 /**
  * A grabber has latched on and is winding up. A rising servo whir that means
  * "shoot me, quickly". It is stopped by whatever resolves it.
+ *
+ * The whir climbs for as long as the latch says it will take, so the pitch
+ * tops out as the grab lands and is a countdown the player can hear. It
+ * used to climb for a fixed time of its own, and when the latch grew longer
+ * than that the whir reached the top early and sat there.
  * @param {*} pos
+ * @param {number} [seconds] how long the grabber takes, from the event
  */
-function sLatch(pos) {
+function sLatch(pos, seconds) {
   const C = SFX.latch;
   stopLatch();
   if (!live()) return;
   const pan = panOf(pos);
-  if (!budget(PRI_HIGH, C.windup, 3)) return;
+  const windup = (typeof seconds === 'number' && isFinite(seconds) && seconds > 0)
+    ? seconds : C.windup;
+  if (!budget(PRI_HIGH, windup, 3)) return;
   noise({ fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain, pan });
 
   try {
@@ -1440,7 +1931,7 @@ function sLatch(pos) {
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(safeHz(C.hz), t0);
-    osc.frequency.exponentialRampToValueAtTime(safeHz(C.rise), t0 + C.windup);
+    osc.frequency.exponentialRampToValueAtTime(safeHz(C.rise), t0 + windup);
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
@@ -1469,7 +1960,7 @@ function sLatch(pos) {
     latchVoice = { osc, trem, g, lp, panner, tremDepth };
 
     // Nothing may run forever. If no event resolves the latch, this does.
-    latchTimer = setTimeout(stopLatch, (C.windup + C.maxHold) * 1000);
+    latchTimer = setTimeout(stopLatch, (windup + C.maxHold) * 1000);
   } catch (e) {
     latchVoice = null;
   }
@@ -1490,6 +1981,177 @@ function stopLatch() {
     v.trem.stop(t + 0.08);
     v.osc.onended = () => release(v.osc, v.lp, v.tremDepth, v.g, v.panner);
   } catch (e) { /* it was already stopping */ }
+}
+
+/* ---------- the mining beam ---------- */
+
+/** The running hum, so it can be steered while it sounds and stopped after. */
+let beamVoice = null;
+let beamTimer = null;
+
+/** The oscillators in the hum. What it books against the voice budget. */
+const BEAM_SOURCES = 3;
+
+/** The budget expiry those were booked to, so they can be handed back. */
+let beamBooked = 0;
+
+/** Audio clock time until which the hum stands back for a shatter. */
+let beamHushUntil = 0;
+
+/**
+ * The mining beam has been switched on. Start its hum.
+ *
+ * Built and torn down the way the grabber's wind up is, because it is the
+ * same kind of thing: a voice with no fixed length, held open by the game
+ * and closed by an event. It claims its sources from the budget like any
+ * other sound, it keeps hold of every node it makes so that all of them can
+ * be released, and it has a timer that stops it if nothing else ever does.
+ *
+ * Unlike the wind up it is STEERED while it runs. Nothing about its pitch or
+ * level is scheduled here: the gain starts at nothing and every change after
+ * that, the first included, is the ticker easing a parameter toward a target
+ * (see driveBeam). One way of moving a parameter, so two of them can never
+ * be queued against each other.
+ *
+ * Not panned. The beam is the ship's own, and comes from where the pilot is.
+ */
+function startBeam() {
+  const C = SFX.beam;
+  if (beamVoice || !live()) return;
+  if (!budget(PRI_HIGH, C.maxHold, BEAM_SOURCES)) return;
+  beamBooked = bookedUntil;
+
+  const oscs = [], mixes = [];
+  try {
+    const t0 = now();
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t0);
+
+    const add = (type, hz, cents, share) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(safeHz(hz), t0);
+      if (cents) osc.detune.setValueAtTime(cents, t0);
+      const m = ctx.createGain();
+      m.gain.value = share;
+      osc.connect(m); m.connect(g);
+      oscs.push(osc); mixes.push(m);
+    };
+    // The note. A triangle: a hum, with nothing in it to buzz.
+    add('triangle', C.idleHz, 0, C.mix);
+    // The same note a few cents sharp and much quieter. The two beat, slowly
+    // at idle and faster as the pitch climbs: the electrical flutter.
+    add('triangle', C.idleHz, C.shimmerCents, C.shimmerMix);
+    // An octave up, a pure sine, so there is something of it on a phone.
+    add('sine', C.idleHz * C.partialMul, 0, C.partialMix);
+
+    g.connect(sfxBus);
+    for (let i = 0; i < oscs.length; i++) oscs[i].start(t0);
+    beamVoice = { g, oscs, mixes };
+
+    // These are new parameters. What the last hum was last told is not what
+    // these have been told, which is nothing, so forget it or the first
+    // write to each would be skipped as "no change".
+    lastWrite.beamHz0 = lastWrite.beamHz1 = lastWrite.beamHz2 = lastWrite.beamLevel = undefined;
+    driveBeam(t0);
+
+    // Nothing may run forever. If no event stops the beam, this does.
+    beamTimer = setTimeout(stopBeam, C.maxHold * 1000);
+  } catch (e) {
+    beamVoice = null;
+    unbudget(beamBooked, BEAM_SOURCES);
+    for (let i = 0; i < oscs.length; i++) { try { oscs[i].stop(); } catch (e2) { /* never started */ } }
+    release(...oscs); release(...mixes);
+  }
+}
+
+/** The beam is off. Let the hum go, quickly but not as a click. */
+function stopBeam() {
+  if (beamTimer !== null) { clearTimeout(beamTimer); beamTimer = null; }
+  const v = beamVoice;
+  beamVoice = null;
+  if (!v) return;
+  // Its slots go back now, not when the booking would have run out.
+  unbudget(beamBooked, BEAM_SOURCES);
+  if (!ctx) return;
+  try {
+    const C = SFX.beam;
+    const t = now();
+    v.g.gain.cancelScheduledValues(t);
+    v.g.gain.setTargetAtTime(0, t, C.release);
+    for (let i = 0; i < v.oscs.length; i++) v.oscs[i].stop(t + C.tail);
+    v.oscs[0].onended = () => { release(v.g); release(...v.oscs); release(...v.mixes); };
+  } catch (e) { /* it was already stopping */ }
+}
+
+/**
+ * Steer the hum by what the beam is doing. Called from the engine ticker,
+ * and once directly whenever something must take effect before the next tick.
+ *
+ * Three states, read off the live beam object every time and never
+ * remembered: touching nothing, cutting (and how far through), or on a chunk
+ * with no room aboard. AUDIO.sfx.beam says what each one sounds like and why.
+ *
+ * It also looks after its own existence, because the bus is not the whole
+ * truth about whether a hum should be sounding. If the beam is on and there
+ * is no hum (the game was muted when it came on, or the mix was too full to
+ * start one) it starts one. If there is a hum and the beam is off, or the
+ * leg is over, it stops it, whether or not anybody sent `beam:stop`.
+ *
+ * Runs sixteen times a second for as long as the beam is held. It makes no
+ * objects: the state is somebody else's object, read in place.
+ *
+ * @param {number} t audio clock time
+ */
+function driveBeam(t) {
+  try {
+    const b = readBeam();
+    const flying = S.mode === 'flight';
+    if (!beamVoice) {
+      if (b && b.on === true && flying) startBeam();
+      return;
+    }
+    if (!flying || (b && b.on !== true)) { stopBeam(); return; }
+
+    const C = SFX.beam;
+    let hz = C.idleHz;
+    let level = C.idleGain;
+    if (b && b.hit === true) {
+      if (b.full === true) {
+        hz = C.fullHz;
+        level = C.fullGain;
+      } else {
+        // Untrusted, like every number that arrives from outside. Anything
+        // that is not a fraction of a cut is the start of one.
+        let p = (typeof b.progress === 'number' && b.progress > 0) ? b.progress : 0;
+        if (p > 1) p = 1;
+        hz = C.cutHz * Math.pow(2, p * C.climbOctaves);
+        level = C.cutGain + p * C.cutSwell;
+      }
+    }
+    // A chunk has just given. The shatter has the floor.
+    if (t < beamHushUntil) level *= C.mineDuck;
+
+    const v = beamVoice;
+    setSmooth(v.oscs[0].frequency, 'beamHz0', safeHz(hz), t, C.glide, C.epsilonHz);
+    setSmooth(v.oscs[1].frequency, 'beamHz1', safeHz(hz), t, C.glide, C.epsilonHz);
+    setSmooth(v.oscs[2].frequency, 'beamHz2', safeHz(hz * C.partialMul), t, C.glide, C.epsilonHz);
+    setSmooth(v.g.gain, 'beamLevel', level, t, C.levelGlide, C.epsilonGain);
+  } catch (e) {
+    // A hum that cannot be steered is a hum that is stopped. It must not be
+    // able to take the engine's ticker down with it.
+    stopBeam();
+  }
+}
+
+/**
+ * Something is shattering that the hum should not sing over.
+ * Takes effect at once rather than at the next tick, which could be 60 ms
+ * away and is most of the length of the crack it is making room for.
+ */
+function hushBeam() {
+  beamHushUntil = now() + SFX.beam.mineHush;
+  if (beamVoice) driveBeam(now());
 }
 
 /** The grabber got something. Downward, unmistakably a loss. */
@@ -1540,15 +2202,23 @@ function sShakeoff(pos) {
 function sHaulerSpawn() {
   const C = SFX.hauler;
   if (!gate('haulerspawn', C.spawnCooldown)) return;
-  budget(PRI_ALWAYS, C.spawnDur, 2);
+  budget(PRI_ALWAYS, C.spawnDur, 3);
+  // All three voices hold together. A foghorn is the longest held note in
+  // the game, and on the decaying envelope it was a thud with a pitch.
   tone({
-    type: 'sawtooth', hz: C.spawnHz, to: C.spawnDrop, dur: C.spawnDur, gain: C.spawnGain,
+    type: 'sawtooth', hz: C.spawnHz, to: C.spawnDrop, dur: C.spawnDur, hold: C.spawnHold,
+    gain: C.spawnGain,
     attack: 0.08, filter: 'lowpass', fhz: C.spawnLowpassHz, q: 1.2
   });
   tone({
     type: 'square', hz: C.spawnHz * C.spawnSubMul, to: C.spawnDrop * C.spawnSubMul,
-    dur: C.spawnDur, gain: C.spawnGain * C.spawnSubGain, attack: 0.08,
+    dur: C.spawnDur, hold: C.spawnHold, gain: C.spawnGain * C.spawnSubGain, attack: 0.08,
     filter: 'lowpass', fhz: C.spawnLowpassHz
+  });
+  // And one above the horn, for the speakers that cannot play the horn.
+  tone({
+    type: 'triangle', hz: C.spawnHz * C.spawnOverMul, to: C.spawnDrop * C.spawnOverMul,
+    dur: C.spawnDur, hold: C.spawnHold, gain: C.spawnOverGain, attack: C.spawnAttack
   });
   duck(C.duck, C.spawnDur);
 }
@@ -1602,16 +2272,25 @@ function sPatch() {
   sHeal();
 }
 
-/** Ore lined up to hit us. Said once a leg, so it teaches and then shuts up. */
+/**
+ * Ore lined up to hit us. The least of the three warnings, and built to be:
+ * a soft double tock, each one a triangle falling an octave in a twentieth
+ * of a second, the second quieter like the echo of a ping. A knock, where
+ * the other two are notes, and never the same knock twice.
+ */
 function sRockNear() {
   const C = SFX.rockNear;
   if (!gate('rocknear', C.cooldown)) return;
   if (!budget(PRI_HIGH, C.dur * C.reps + C.gap, C.reps)) return;
+  // One roll for the pair, so the echo is an echo of the tock before it.
+  const detune = jitterCents(C.jitterCents);
+  let level = C.gain * jitterLevel(C.jitterGain);
   for (let i = 0; i < C.reps; i++) {
     tone({
-      type: 'square', hz: C.hz, dur: C.dur, gain: C.gain,
-      delay: i * (C.dur + C.gap), filter: 'lowpass', fhz: C.lowpassHz
+      type: 'triangle', hz: C.hz, to: C.drop, glide: C.glide, detune,
+      dur: C.dur, attack: C.attack, gain: level, delay: i * (C.dur + C.gap)
     });
+    level *= C.echo;
   }
 }
 
@@ -1758,6 +2437,7 @@ function applyMute() {
 
   if (S.muted) {
     stopLatch();
+    stopBeam();
     // Freeze the whole graph once the fade is done, so a muted game costs
     // nothing at all. Timing is generous, the fade is only tens of ms.
     setTimeout(() => {
@@ -1889,19 +2569,25 @@ function buildMuteButton() {
  * player's first gesture, so this is cheap and cannot be blocked by the
  * browser's autoplay policy. Never throws.
  *
- * @param {{airspeed?: () => number}} [opts]
+ * @param {{airspeed?: () => number, beam?: () => Object}} [opts]
  *   `airspeed` reports how fast she is actually going, as a fraction of full
  *   ahead. The engine pitches and loads off it. Passed in rather than
  *   imported so that the dependency runs one way only: audio listens to the
  *   game, the game never has to know audio is there. Leave it out and the
  *   engine falls back to being either on or off, which is what it did before
  *   she had a throttle.
+ *
+ *   `beam` returns the simulation's live description of the mining beam,
+ *   `{ on, hit, full, progress }`, the same object every time. The beam's
+ *   hum is steered by it. Leave it out and the hum still starts and stops
+ *   with `beam:start` and `beam:stop`, but holds one note throughout.
  */
 export function initAudio(opts) {
   if (booted) return;
   booted = true;
 
   if (opts && typeof opts.airspeed === 'function') airspeedSource = opts.airspeed;
+  if (opts && typeof opts.beam === 'function') beamSource = opts.beam;
 
   try {
     buildMuteButton();
@@ -2005,11 +2691,15 @@ function wireBus() {
     warned = false;
     gunRun = 0;
     stopLatch();
+    stopBeam();
     sLegStart();
   });
 
   on('leg:end', p => {
     stopLatch();
+    // A leg can end with the beam still held, and then nothing ever steps
+    // the beam again to say it went off.
+    stopBeam();
     engineFault = false;
     const crashed = !!(p && p.crashed);
     if (crashed) return;
@@ -2052,6 +2742,14 @@ function wireBus() {
 
   /* Ore */
   on('rock:mine', p => sMine(p && p.ore, p && p.pos));
+  // The mining beam. On and off come down the bus; what it is doing in
+  // between is read by the ticker (see driveBeam).
+  on('beam:start', () => startBeam());
+  on('beam:stop', () => stopBeam());
+  // The gun breaking ore. Stone cracking and nothing else: no pip, because
+  // nothing came aboard.
+  on('rock:chip', p => sShatter(p && p.ore, SFX.ore.gunChipScale, p && p.pos, false));
+  on('rock:shatter', p => sShatter(p && p.ore, SFX.ore.gunShatterScale, p && p.pos, false));
   on('rock:crash', p => sRockCrash(p && p.ore, p && p.pos, p ? p.damaged : undefined));
   on('rock:near', () => sRockNear());
   on('hold:full', p => sHoldFull(p && p.ore, p && p.pos));
@@ -2064,7 +2762,7 @@ function wireBus() {
   on('foe:escape', p => sFoeEscape(p && p.kind));
   on('bolt:fire', p => sBolt(p && p.kind, p && p.pos));
 
-  on('grabber:latch', p => sLatch(p && p.pos));
+  on('grabber:latch', p => sLatch(p && p.pos, p && p.seconds));
   on('grabber:steal', p => sSteal(p && p.kind, p && p.pos));
   on('grabber:shakeoff', p => sShakeoff(p && p.pos));
 

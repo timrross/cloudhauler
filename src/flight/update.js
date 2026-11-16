@@ -28,22 +28,22 @@
 
 import * as THREE from 'three';
 import {
-  LEG, SHIP, GUN, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA
+  LEG, SHIP, GUN, BEAM, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA
 } from '../data.js';
 import { S, holdFree } from '../state.js';
 import { stealableGood } from '../economy.js';
 import { emit } from '../bus.js';
 import {
-  rocks, foes, bolts, slugs, puffs,
-  spawnRock, spawnSlug, spawnBolt, puff, despawn,
+  rocks, foes, bolts, slugs, puffs, shards,
+  spawnRock, spawnSlug, spawnBolt, spawnShards, puff, despawn,
   setRockDanger, pulseRockDanger, setGrabberLatched, pulseHaulerWeak, setFoeAiming
 } from '../scene/entities.js';
 import { flyShip } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, resetLook } from '../scene/camera.js';
-import { updateCockpit, stationActive } from '../scene/cockpit.js';
+import { updateCockpit } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
-import { readSteering, readFire, readLook, readThrottle } from './input.js';
-import { shipPos, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip } from './pose.js';
+import { readSteering, readFire, readBeam, readBeamHeld, readLook, readThrottle } from './input.js';
+import { shipPos, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip, levelShip } from './pose.js';
 import { updateNav } from './nav.js';
 
 /**
@@ -62,6 +62,26 @@ const _v = new THREE.Vector3();
 /** Airspeed, units per second. She starts and ends every leg stopped. */
 let speed = 0;
 
+/** Whether the pilot is asking for a climb or a dive this frame. See `levelShip`. */
+let pitchHeld = false;
+
+/**
+ * The mining beam, as the things that draw it and sound it need to know it.
+ *
+ * Rewritten in place every frame of a leg by `mineBeam`. `on` is whether the
+ * pilot is holding it, `hit` whether it is on a chunk, `from` and `to` its
+ * two ends in the world, `progress` how far through the chunk it is (0 to 1),
+ * `ore` what kind of chunk, and `full` whether the hold has no room, in which
+ * case it is on the stone and cutting nothing.
+ */
+export const beam = {
+  on: false, hit: false, full: false, progress: 0, ore: '',
+  from: new THREE.Vector3(), to: new THREE.Vector3()
+};
+let beamChip = 0;
+/** Seconds left of holding her pitch after the beam last had a chunk. */
+let beamHold = 0;
+
 let fireCool = 0;
 
 /** Callback invoked when the leg should end. Set by main. @type {(crashed:boolean)=>void} */
@@ -75,6 +95,10 @@ export function resetFlight() {
   vx = vy = 0;
   speed = 0;
   fireCool = 0;
+  pitchHeld = false;
+  beamHold = 0;
+  beamChip = 0;
+  beam.on = false; beam.hit = false; beam.full = false; beam.progress = 0;
   resetPose();
   resetLook();
 }
@@ -94,6 +118,18 @@ export function stepFlight(dt, t) {
 
   // She turns, then flies along where she is now pointing.
   turnShip(vx * dt, vy * dt);
+  // Then she rights herself: roll always, and her nose once the pilot has
+  // let go of climb and dive. Worked out as the share of the lean to take off
+  // this frame, so it is the same motion at any frame rate.
+  // And not while she is working the beam: not while the pilot is holding
+  // it, lining it up, and not for a moment after it last had a chunk. See
+  // SHIP.levelPitchBeamHold.
+  if (beam.hit || readBeamHeld()) beamHold = SHIP.levelPitchBeamHold;
+  else if (beamHold > 0) beamHold -= dt;
+  levelShip(
+    1 - Math.exp(-SHIP.levelRoll * dt),
+    (pitchHeld || beamHold > 0) ? 0 : 1 - Math.exp(-SHIP.levelPitch * dt)
+  );
   advanceShip(speed * dt);
 
   // The dock is a place. How far it is now is simply how far apart the two
@@ -105,6 +141,7 @@ export function stepFlight(dt, t) {
   updateNav(leg.dest, speed);
 
   fire(dt);
+  mineBeam(dt, t);
   streamOre(dt);
   scheduleWaves(dt);
 
@@ -113,6 +150,7 @@ export function stepFlight(dt, t) {
   updateSlugs(dt);
   if (updateBolts(dt)) return;
   updatePuffs(dt);
+  updateShards(dt);
 
   // This module owns the airspeed, so it hands it straight to the instruments
   // rather than having them import it back and make a cycle of it.
@@ -220,6 +258,7 @@ export function throttleFrac() {
 function updateSystems(dt) {
   if (leg.systemGrace > 0) leg.systemGrace -= dt;
   if (leg.rockGrace > 0) leg.rockGrace -= dt;
+  if (leg.hitGrace > 0) leg.hitGrace -= dt;
   if (leg.holdFullCool > 0) leg.holdFullCool -= dt;
 
   if (leg.engineDown > 0) {
@@ -318,6 +357,8 @@ export function damage(n, source, pos) {
 
 function steer(dt, t) {
   const { ax, ay } = readSteering();
+  // Whether she is being asked to climb or dive, for the levelling above.
+  pitchHeld = Math.abs(ay) > SHIP.levelPitchBelow;
   const look = readLook();
 
   // A coughing engine does not stop the ship, it makes her heavy. The player
@@ -337,16 +378,129 @@ function steer(dt, t) {
 
   // How far she leans into it. From inside a cockpit with no horizon to speak
   // of, the lean is the only thing that makes a turn read as a turn.
-  flyShip(-vx * SHIP.bankPerYaw, vy * SHIP.tiltPerPitch, t);
+  // And how far depends on how fast she is going. See SHIP.bankAtRest.
+  const way = throttleFrac();
+  const bank = SHIP.bankAtRest + (SHIP.bankAtFull - SHIP.bankAtRest) * way;
+  /*
+   * INTO the turn. `vx` is positive when her nose is swinging to port, and a
+   * positive roll about her own long axis puts her port side down, so the
+   * two have the same sign. This carried a minus from the days when `vx` was
+   * a sideways slide across a lane and pointed the other way, and ever since
+   * she was given a helm she has leaned OUT of every turn she made: turn left
+   * and she rolled right. It was slight enough to miss until the lean was
+   * made to grow with speed.
+   */
+  flyShip(vx * SHIP.bankPerYaw * bank, vy * SHIP.tiltPerPitch, t);
   updateFlightCamera(dt, t, vx, vy, look, throttleFrac());
 }
 
 const _aim = new THREE.Vector3();
+const _beamAt = new THREE.Vector3();
+
+/** Shut the beam off, and say so once. */
+function beamOff() {
+  if (!beam.on) return;
+  beam.on = false; beam.hit = false; beam.full = false; beam.progress = 0;
+  emit('beam:stop', {});
+}
+
+/**
+ * The mining beam.
+ *
+ * A STRAIGHT LINE THE WAY SHE IS LOOKING, and a chunk is mined by holding
+ * that line on it for a few seconds. It does not bend toward anything and it
+ * has no scatter: the line has to pass through the stone as it is drawn, give
+ * or take the width of the beam. Slip off and the work done so far is kept,
+ * so coming back to a half cut chunk finishes it. It takes the nearest chunk
+ * on the line, so one can hide behind another, and it does nothing whatever
+ * to a hostile.
+ *
+ * @param {number} dt
+ * @param {number} t elapsed seconds
+ */
+function mineBeam(dt, t) {
+  if (!readBeam()) { beamOff(); return; }
+
+  // Aimed exactly as the gun is: where she looks from the cabin, straight
+  // down the hull from outside it.
+  if (S.view === 'cockpit' && CAMERA.look.fireAlongLook) _aim.copy(lookDirection());
+  else _aim.copy(shipFwd);
+
+  // The line it cuts along starts just clear of her nose. It is DRAWN from
+  // under her chin to the far end of that same line, so from the cabin it
+  // rises into view instead of starting between the pilot's eyes, and it is
+  // still one straight beam.
+  _beamAt.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
+  beam.from.copy(_beamAt).addScaledVector(shipUp, -BEAM.below);
+
+  if (!beam.on) { beam.on = true; emit('beam:start', {}); }
+
+  // The nearest chunk the line actually passes through.
+  let best = -1, bestAlong = BEAM.range;
+  for (let j = rocks.length - 1; j >= 0; j--) {
+    const r = rocks[j];
+    _v.copy(r.position).sub(_beamAt);
+    const along = _v.dot(_aim);
+    if (along <= 0 || along >= bestAlong) continue;
+    const off2 = _v.lengthSq() - along * along;
+    const grip = r.scale.x * BEAM.grip + BEAM.pad;
+    if (off2 < grip * grip) { best = j; bestAlong = along; }
+  }
+
+  // Straight out to whatever it reached: the chunk, or the end of its range.
+  beam.to.copy(_beamAt).addScaledVector(_aim, bestAlong);
+
+  if (best < 0) {
+    beam.hit = false; beam.full = false; beam.progress = 0;
+    return;
+  }
+
+  const rock = rocks[best];
+  const u = rock.userData;
+  beam.hit = true;
+  beam.ore = u.ore;
+
+  // No room aboard. It still cuts, because a beam that sat on a chunk and
+  // did nothing at all read as a beam that was broken: the chunk breaks up
+  // the same, and none of it comes home. The beam goes amber for as long as
+  // that is so, and `mine` says why when the chunk gives.
+  beam.full = holdFree() <= 0;
+
+  // A few seconds of holding it there, fewer as the beam is tuned up at the
+  // dock, and a big chunk is a longer hold than a small one.
+  const level = Math.max(1, Math.min(BEAM.maxLevel, S.beamLevel || 1));
+  const big = (u.size - ROCKS.radiusMin) / Math.max(1e-6, ROCKS.radiusMax - ROCKS.radiusMin);
+  const need = BEAM.mineSeconds[level - 1]
+    * (BEAM.sizeSpan[0] + (BEAM.sizeSpan[1] - BEAM.sizeSpan[0]) * Math.max(0, Math.min(1, big)));
+  u.cut += dt;
+  beam.progress = Math.min(1, u.cut / need);
+  rock.scale.setScalar(u.size * (1 - BEAM.shrink * beam.progress));
+
+  beamChip -= dt;
+  if (beamChip <= 0) {
+    beamChip = BEAM.chipEvery;
+    puff(rock.position, ORE[u.ore].col, FX.puffBeamChip);
+  }
+
+  // It comes apart as it is cut: a few pieces at a time on the way through.
+  const S_ = ROCKS.shards;
+  while (u.broke < S_.breakAt.length && beam.progress >= S_.breakAt[u.broke]) {
+    u.broke++;
+    spawnShards(rock.position, u.ore, u.size, S_.perBreak, 0);
+  }
+
+  if (u.cut >= need) {
+    // And then all at once. The share that is ore turns for the ship; if
+    // there is no room for it, all of it is rubble.
+    spawnShards(rock.position, u.ore, u.size, S_.atEnd, beam.full ? 0 : S_.collect);
+    mine(rock);
+    despawn(rock); rocks.splice(best, 1);
+    beam.hit = false; beam.progress = 0;
+  }
+}
 
 function fire(dt) {
   fireCool -= dt;
-  // Hands off the gun while the pilot is turned round working a bench.
-  if (stationActive()) return;
   if (!readFire() || fireCool > 0) return;
 
   let rate = Math.max(
@@ -558,7 +712,55 @@ function updateFoes(dt, t) {
     _rel.copy(shipPos).sub(o.position);
     const range = _rel.length();
     if (range > 1e-4) _rel.divideScalar(range);
-    u.dir.lerp(_rel, Math.min(1, cfg.track * dt)).normalize();
+
+    /*
+     * A STINGER BREAKS OFF. It does not fly into her.
+     *
+     * Inside its own firing range a stinger used to hold its fire and keep
+     * coming, and since it is steering for the ship that meant it rammed,
+     * for the heaviest blow in the game. Now, once it is close and not in the
+     * middle of a shot, it swings wide and goes by, and has to come about
+     * before it can do anything else. The way out is chosen when it breaks
+     * and then held: across her beam to whichever side it is already on, and
+     * a little up, so it clears the bag rather than the keel.
+     */
+    let turn = cfg.track;
+    if (u.kind === 'stinger') {
+      /*
+       * AND ONE THAT HAS BEEN LEFT BEHIND GIVES UP.
+       *
+       * It used to end its run by ramming her, which at least ended it. Now
+       * that it goes by instead, a stinger she has outrun would trail along
+       * astern for most of a minute, too slow to catch her and too close to
+       * be dropped, holding the wave open the whole time with nothing in it
+       * left to fight. Once it has made a pass and she has put this much sky
+       * between them with it on her tail, it turns for home and the wave can
+       * clear. `_rel` runs from it to her, so along her heading means astern.
+       */
+      if (u.passes > 0 && range > cfg.giveUpRange && _rel.dot(shipFwd) > 0) {
+        u.fleeing = true;
+        leg.alive--;
+        emit('foe:escape', { kind: u.kind });
+        if (leg.alive <= 0) waveCleared();
+        continue;
+      }
+      if (u.breaking > 0) {
+        u.breaking -= dt;
+      } else if (u.aiming <= 0 && range < cfg.breakRange) {
+        u.breaking = cfg.breakSeconds;
+        u.passes++;
+        const side = _v.copy(o.position).sub(shipPos).dot(shipRight) >= 0 ? 1 : -1;
+        u.breakDir.copy(_rel).multiplyScalar(0.3)
+          .addScaledVector(shipRight, side)
+          .addScaledVector(shipUp, 0.45)
+          .normalize();
+      }
+      if (u.breaking > 0) {
+        _rel.copy(u.breakDir);
+        turn = cfg.track * cfg.breakTurn;
+      }
+    }
+    u.dir.lerp(_rel, Math.min(1, turn * dt)).normalize();
 
     const close = Math.max(speed * cfg.closeSpeed, cfg.minClose || 0);
     o.position.addScaledVector(u.dir, close * dt);
@@ -607,7 +809,11 @@ function updateFoes(dt, t) {
       leg.alive--;
       emit('foe:die', { kind: u.kind, pos });
 
-      if (damage(FOES.stinger.ramDamage, 'ram', _hitPos)) return true;
+      // One blow at a time. See SHIP.hitGrace.
+      if (leg.hitGrace <= 0) {
+        leg.hitGrace = SHIP.hitGrace;
+        if (damage(FOES.stinger.ramDamage, 'ram', _hitPos)) return true;
+      }
       if (leg.alive <= 0) waveCleared();
       continue;
     }
@@ -658,7 +864,8 @@ function stingerGun(o, u, dt) {
     if (u.aiming > 0) return;
     u.aiming = 0;
     setFoeAiming(o, false);
-    spawnBolt(o, u.dir);
+    // Scattered, so a shot can miss a ship that did nothing. See `spread`.
+    spawnBolt(o, u.dir, S_.spread);
     emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
     u.cool = S_.fireCoolMin + Math.random() * (S_.fireCoolMax - S_.fireCoolMin);
     return;
@@ -684,9 +891,14 @@ function stingerGun(o, u, dt) {
   _rel.copy(shipPos).sub(o.position);
   const range = _rel.length();
   if (range < S_.fireFromRange) return;
+  // Not while it is swinging wide, or it would shoot on its way past.
+  if (u.breaking > 0) return;
 
   _rel.divideScalar(range);
   if (u.dir.dot(_rel) < Math.cos(S_.aimCone)) return;
+  // And only from where she can see it coming. `_rel` runs from the stinger
+  // to the ship, so its reverse is where the stinger lies from her.
+  if (-_rel.dot(shipFwd) < S_.seenFrom) return;
 
   u.aiming = S_.aimSeconds;
   setFoeAiming(o, true);
@@ -784,11 +996,22 @@ function updateHauler(o, dt, t) {
   u.weak.getWorldPosition(u.weakPos);
   pulseHaulerWeak(t, u.hp / u.hpMax);
 
+  // A salvo is announced, like every other shot in the game. The warning is
+  // the sound and the HUD's own mark; the pod is already pulsing.
+  if (u.aiming > 0) {
+    u.aiming -= dt;
+    if (u.aiming <= 0) {
+      u.aiming = 0;
+      for (let s = 0; s < H.salvo; s++) spawnBolt(o, u.dir, H.salvoSpread);
+      emit('bolt:fire', { kind: 'hauler', pos: o.position.clone() });
+      u.cool = H.fireCoolMin + Math.random() * (H.fireCoolMax - H.fireCoolMin);
+    }
+    return false;
+  }
   u.cool -= dt;
   if (u.cool <= 0) {
-    for (let s = 0; s < H.salvo; s++) spawnBolt(o, u.dir, H.salvoSpread);
-    emit('bolt:fire', { kind: 'hauler', pos: o.position.clone() });
-    u.cool = H.fireCoolMin + Math.random() * (H.fireCoolMax - H.fireCoolMin);
+    u.aiming = H.aimSeconds;
+    emit('foe:aim', { kind: 'hauler', pos: o.position.clone(), seconds: H.aimSeconds });
   }
   return false;
 }
@@ -820,15 +1043,13 @@ function updateSlugs(dt) {
     }
 
     // Whatever the slug reached FIRST along the segment wins, chunk or
-    // hostile. Resolving chunks before the hostile list was tested at all gave
-    // every hostile a dead zone behind it the length of one frame's travel,
-    // nine and a half units at the worst frame step, and it was worst on
-    // exactly the slow phone the swept test exists to serve.
+    // hostile, so a chunk only shields a hostile when it really is in front
+    // of it. The chunk has to be HIT: the stone as drawn and the width of a
+    // slug, with none of the old slack that grew with range.
     let hitRock = -1, hitRockT = 2;
     for (let j = rocks.length - 1; j >= 0; j--) {
       const r = rocks[j];
-      // The bite opens up with range. See GUN.slugSpreadPerUnit.
-      const rad = r.userData.r + GUN.slugRockPad + u.travelled * GUN.slugSpreadPerUnit;
+      const rad = r.scale.x * GUN.slugRockGrip + GUN.slugRockPad;
       if (segDistSq(u.prev, o.position, r.position) < rad * rad && segT < hitRockT) {
         hitRockT = segT;
         hitRock = j;
@@ -857,11 +1078,8 @@ function updateSlugs(dt) {
       }
     }
 
-    // A chunk only shields a hostile when it really is in front of it.
     if (hitRock >= 0 && hitRockT <= hitFoeT) {
-      const r = rocks[hitRock];
-      mine(r);
-      despawn(r); rocks.splice(hitRock, 1);
+      shootRock(hitRock);
       despawn(o); slugs.splice(i, 1);
       continue;
     }
@@ -947,12 +1165,80 @@ function updateBolts(dt) {
     // line it flew rather than the point it landed on.
     if (sweptHitShip(u.prev, o.position, SHIP.hitRadius + FOES.bolt.hitRadius)) {
       _hitPos.copy(o.position);
-      puff(o.position, 0xff5a3c, FX.puffBolt);
+      puff(o.position, FOES.bolt.colour, FX.puffBolt);
       despawn(o); bolts.splice(i, 1);
+      // One blow at a time. A bolt that arrives inside the grace of the last
+      // is spent on the hull for nothing. See SHIP.hitGrace.
+      if (leg.hitGrace > 0) continue;
+      leg.hitGrace = SHIP.hitGrace;
       if (damage(FOES.bolt.damage, 'bolt', _hitPos)) return true;
     }
   }
   return false;
+}
+
+/**
+ * A slug has hit a chunk of ore.
+ *
+ * THE GUN BREAKS ORE, IT DOES NOT MINE IT. A few slugs and the chunk is
+ * rubble, all of it, and none of it comes aboard. That is what the gun is for
+ * where ore is concerned: clearing a chunk off her line. Getting anything out
+ * of one is the beam's job.
+ *
+ * @param {number} j index into `rocks`
+ */
+function shootRock(j) {
+  const rock = rocks[j];
+  const u = rock.userData;
+  u.hp--;
+  puff(rock.position, ROCKS.fullColour, FX.puffFoeHit);
+
+  if (u.hp > 0) {
+    spawnShards(rock.position, u.ore, u.size, ROCKS.shards.perBreak, 0);
+    emit('rock:chip', { ore: u.ore, pos: rock.position.clone() });
+    return;
+  }
+
+  spawnShards(rock.position, u.ore, u.size, ROCKS.shards.atEnd, 0);
+  emit('rock:shatter', { ore: u.ore, pos: rock.position.clone() });
+  despawn(rock); rocks.splice(j, 1);
+}
+
+/**
+ * The pieces of broken chunk. Rubble tumbles off and shrinks to nothing; ore
+ * hangs for a moment and then comes home to the ship.
+ * @param {number} dt
+ */
+function updateShards(dt) {
+  const R = ROCKS.shards;
+  const drag = Math.pow(R.drag, dt);
+  for (let i = shards.length - 1; i >= 0; i--) {
+    const o = shards[i];
+    const u = o.userData;
+    u.life += dt;
+    o.rotation.x += u.spin.x * dt;
+    o.rotation.y += u.spin.y * dt;
+    o.rotation.z += u.spin.z * dt;
+
+    if (u.home && u.life > R.homeAfter) {
+      // Closing on her faster the longer it has been at it, so it arrives
+      // however fast she is going rather than trailing along behind.
+      const pull = 1 - Math.exp(-R.homeRate * (u.life - R.homeAfter + 0.4) * dt * 4);
+      o.position.lerp(shipPos, Math.min(1, pull));
+      const left = o.position.distanceTo(shipPos);
+      o.scale.setScalar(u.size * Math.min(1, 0.35 + left / 14));
+      if (left < R.homeWithin || u.life > R.homeAfter + 3) { despawn(o); shards.splice(i, 1); }
+      continue;
+    }
+
+    o.position.addScaledVector(u.vel, dt);
+    u.vel.multiplyScalar(drag);
+    if (!u.home) {
+      const gone = u.life / u.ttl;
+      if (gone >= 1) { despawn(o); shards.splice(i, 1); continue; }
+      o.scale.setScalar(u.size * (1 - gone * gone));
+    }
+  }
 }
 
 function updatePuffs(dt) {

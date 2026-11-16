@@ -93,6 +93,8 @@ export function startLeg() {
     gunDown: 0,
     systemGrace: 0,
     rockGrace: 0,
+    /** seconds before another bolt or ram can bite. See SHIP.hitGrace. */
+    hitGrace: 0,
     holdFullCool: 0,
     holdWasFull: false,
     rockWarned: false,
@@ -124,6 +126,8 @@ export function startLeg() {
 function bossWave(wave) {
   if (wave < leg.maxWaves) return false;
   if (S.runs < FOES.hauler.fromRun) return false;
+  // And only now and then. See FOES.hauler.chance.
+  if (Math.random() >= FOES.hauler.chance) return false;
   // Enough ground left that the fight is not happening on the dock's doorstep.
   // Measured in distance, because a hovering pilot has all the time they like.
   return leg.toGo >= FOES.hauler.minWindow * LEG.forwardSpeed;

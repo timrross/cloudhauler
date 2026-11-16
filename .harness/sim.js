@@ -61,6 +61,11 @@ let ended = null;
 function watchLeg() { U.setLegEndHandler(crashed => { ended = crashed; }); }
 watchLeg();
 
+/** How much ore the bot stops for in a leg before it gets on with the run. */
+const BOT_ORE_PER_LEG = 12;
+/** And how long into a leg it goes on looking for ore, seconds. */
+const BOT_MINES_UNTIL = 150;
+
 /* ---- a bot that plays roughly like a child: chase the nearest thing, hold fire ---- */
 function bot(rng, skill) {
   const keys = I.keys;
@@ -70,6 +75,9 @@ function bot(rng, skill) {
   // opens up just hangs in the sky until the safety valve.
   keys.arrowup = true;
   keys.arrowdown = false;
+  // The mining beam, held the whole way. It cuts only what it is pointed at,
+  // so holding it is what a child who has found the button does.
+  keys.f = true;
 
   /*
    * SHE FLIES TO THE DOCK. That is the whole job, and it is what the old bot
@@ -88,7 +96,19 @@ function bot(rng, skill) {
    * far, so it never wanders off and forgets the run.
    */
   let mark = L.dest;
-  if (S.hold > 0) {
+  // Only while there is room for it. The beam leaves a chunk whole when the
+  // hold is full, so a bot that went on steering for ore it could not take
+  // drew up in front of the first chunk after filling up and sat there until
+  // the safety valve called the run in.
+  let aboard = 0;
+  for (const k of D.ORE_KEYS) aboard += S.ore[k];
+  // And only a few chunks' worth. Mining is a stop and a few seconds' hold
+  // per chunk now, so a bot that filled its hold every leg before going on
+  // spent the whole leg mining and ran out the safety valve. A pilot on a
+  // contract takes some ore on the way and gets on with the delivery.
+  // Nor for ever. Past a couple of minutes she has had her chance at the
+  // ore and gets on with the delivery whatever she has aboard.
+  if (S.hold > aboard && (L.oreMined || 0) < BOT_ORE_PER_LEG && L.t < BOT_MINES_UNTIL) {
     let best = null, bd = 1e9;
     for (const r of E.rocks) {
       const d = r.position.distanceTo(P.shipPos);
@@ -97,7 +117,19 @@ function bot(rng, skill) {
       if (off.dot(P.shipFwd) <= 0) continue;          // behind her
       bd = d; best = r;
     }
-    if (best) { mark = best.position; M.botChoseRock = (M.botChoseRock||0)+1; }
+    if (best) {
+      mark = best.position; M.botChoseRock = (M.botChoseRock||0)+1;
+      /*
+       * She draws up in front of it. Mining is a beam held on the stone for
+       * a few seconds now, not a spray of slugs that cleared everything near
+       * her path from a hundred units out, so a pilot who wants a chunk stops
+       * for it. Flat out the whole way, the bot simply flew into every chunk
+       * it was trying to mine and reported eight plates a leg of damage that
+       * no child steering for ore would take.
+       */
+      if (bd < 62) keys.arrowup = false;
+      if (bd < 44) keys.arrowdown = true;
+    }
   }
 
   M.botFrames = (M.botFrames||0)+1;
@@ -123,7 +155,22 @@ function bot(rng, skill) {
   if (upErr > tol) keys.w = true;
   else if (upErr < -tol) keys.s = true;
 
-  keys[' '] = rng() < 0.4 + skill * 0.5;
+  // The gun only when there is something to shoot. It breaks ore and wastes
+  // it now, so a bot that held the trigger the whole way shot every chunk
+  // to rubble before its own beam could cut it. The dice are still rolled
+  // every frame, so a leg with no hostiles in it flies the same as it did.
+  const wantsToFire = rng() < 0.4 + skill * 0.5;
+  // And only with one more or less in front of her. With a wave merely
+  // somewhere about, a bot stopped at a chunk kept shooting straight ahead,
+  // broke the chunk it was cutting three slugs in, and with the hostiles
+  // circling a stationary ship for ever it never mined a thing or moved on.
+  let target = false;
+  for (const f of E.foes) {
+    const off = f.position.clone().sub(P.shipPos);
+    const d = off.length();
+    if (d < 220 && off.dot(P.shipFwd) > d * 0.9) { target = true; break; }
+  }
+  keys[' '] = wantsToFire && target;
 }
 
 function mulberry(a) {
@@ -189,7 +236,21 @@ export function flyLeg(o) {
   let t = 0, frames = 0, stopped = false;
   const trace = { bossOn: -1, bossReady: -1, bossGone: -1, litFrames: 0, rockFrames: 0 };
 
-  while (ended === null && frames < 20000) {
+  /*
+   * The harness gives up on a leg by the CLOCK, not by counting frames.
+   *
+   * It used to stop at twenty thousand frames. At the fast frame rate that is
+   * a hundred and sixty-seven seconds, and the game's own safety valve does
+   * not call a run in until LEG.maxSeconds, which is four hundred and twenty.
+   * So a clumsy bot that missed the berth on its first pass and went round
+   * again was abandoned by the harness long before the game had any chance to
+   * end the run itself, and the trial that exists to prove every leg ENDS was
+   * really only proving that most legs are short. A little past the valve is
+   * the right place to give up: anything still flying then is a leg the game
+   * genuinely failed to finish.
+   */
+  const giveUpAt = D.LEG.maxSeconds + 20;
+  while (ended === null && t < giveUpAt) {
     let dt;
     if (o.dtMode === 'slow') dt = 0.05;
     else if (o.dtMode === 'fast') dt = 1 / 120;
@@ -222,6 +283,8 @@ export function flyLeg(o) {
   Math.random = realRandom;
   return {
     crashed: !!ended, stopped, frames, secs: t, trace,
+    /** true if the harness gave up on a leg the game never ended */
+    capped: ended === null && !stopped,
     kids: world.children.length, res, missionShort
   };
 }
@@ -248,4 +311,6 @@ export const NAVMOD = await import('../src/flight/nav.js');
 
 export const SAVE = await import('../src/save.js');
 export const ECON = await import('../src/economy.js');
+/** The workshop's rows as plain data, from the same economy and the same `S`. */
+export const WORK = await import('../src/workshop-rows.js');
 export { resetState };

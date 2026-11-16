@@ -6,9 +6,9 @@
  * of `S`.
  *
  * There is no DOM in this module and there never should be. The deck drives it
- * from `ui/dock.js`, and the cockpit's crafting and maintenance stations drive
- * the same rules mid flight from `scene/cockpit.js`. Both go through the same
- * guards, so a rule can never be true in one place and false in the other.
+ * from `ui/dock.js`, and the workshop panel drives the same rules mid flight
+ * from `ui/workshop.js`. Both go through the same guards, so a rule can never
+ * be true in one place and false in the other.
  *
  * Every action re-checks its own preconditions, including the game mode, rather
  * than trusting a disabled button or a caller. A stale button, a double click,
@@ -40,10 +40,10 @@
  */
 
 import {
-  RECIPES, GOOD_NAME, GOOD_KEYS, STATIONS, JOBS, SPOT, UPGRADES, GUN,
+  RECIPES, GOOD_NAME, GOOD_KEYS, STATIONS, JOBS, SPOT, UPGRADES, GUN, BEAM,
   ORE_KEYS, START, FLIGHT_WORK
 } from './data.js';
-import { S, holdFree } from './state.js';
+import { S } from './state.js';
 import { emit } from './bus.js';
 import { saveGame } from './save.js';
 
@@ -97,6 +97,7 @@ export function sanitiseState() {
   S.hull = Math.min(S.hullMax, safeInt(S.hull, S.hullMax));
   S.hold = Math.min(UPGRADES.hold.max, Math.max(1, safeInt(S.hold, START.hold)));
   S.gunLevel = Math.min(GUN.maxLevel, Math.max(1, safeInt(S.gunLevel, START.gunLevel)));
+  S.beamLevel = Math.min(BEAM.maxLevel, Math.max(1, safeInt(S.beamLevel, START.beamLevel)));
 
   for (let i = 0; i < ORE_KEYS.length; i++) S.ore[ORE_KEYS[i]] = oreHeld(ORE_KEYS[i]);
   for (let i = 0; i < GOOD_KEYS.length; i++) S.goods[GOOD_KEYS[i]] = goodsHeld(GOOD_KEYS[i]);
@@ -120,13 +121,6 @@ export function recipeById(id) {
   return null;
 }
 
-/** Total ore one unit of a recipe costs. @param {Object} rec @returns {number} */
-function oreCost(rec) {
-  let n = 0;
-  for (const k in rec.cost) n += rec.cost[k];
-  return n || 1;
-}
-
 /** Monotonic seconds. Not `Date.now`, so a clock change cannot stick a cooldown. */
 function now() {
   return (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
@@ -134,7 +128,7 @@ function now() {
 
 /**
  * Refuse anything the player cannot legally be doing from where they are
- * standing. The cockpit stations and the deck are different screens, and a
+ * standing. The workshop in the air and the deck are different screens, and a
  * free hull patch on the deck would undercut the refit entirely.
  * @param {'dock'|'flight'} mode
  * @param {string} action
@@ -245,8 +239,8 @@ export function missionShortfall() {
    CRAFTING
 
    Crafting turns ore into crates. Ore is what `S.hold` limits, crates are not,
-   so every craft also frees hold space. That is the whole reason the workbench
-   is worth walking to mid flight.
+   so every craft also frees hold space. That is the whole reason the workshop
+   is worth opening mid flight.
    ============================================================ */
 
 /**
@@ -334,19 +328,19 @@ export function craft(id) {
   return true;
 }
 
-/* ---------- mid flight, at the cockpit workbench ---------- */
+/* ---------- mid flight, from the workshop panel ---------- */
 
 /** Cooldown gates, in the same monotonic seconds as `now()`. */
 let craftReadyAt = 0;
 let denyReadyAt = 0;
 let patchReadyAt = 0;
-/** Patch plates used on this leg, and crates sold on this dock visit. */
+/** Patch kits used on this leg, and crates sold on this dock visit. */
 let patchesUsed = 0;
 let cratesSold = 0;
 
 /**
- * Clear everything that is scoped to one trip out and back: the workbench and
- * maintenance cooldowns, the patch plates, and the buoy's appetite for crates.
+ * Clear everything that is scoped to one trip out and back: the crafting and
+ * patching cooldowns, the patch kits, and the buoy's appetite for crates.
  * Called on cast off, which is the moment a dock visit ends and a leg begins.
  */
 export function resetFlightWork() {
@@ -366,22 +360,11 @@ function denyOnce(payload) {
 }
 
 /**
- * Can this recipe be built at the workbench right now.
- *
- * Deliberately identical to the deck rule. The cooldown is not part of it, so
- * the station's lamp does not blink off and on between presses.
- * @param {string} id recipe id
- * @returns {boolean}
- */
-export function canCraftNow(id) {
-  return canCraft(recipeById(id));
-}
-
-/**
- * Ore the accepted contract is still owed, by ore key.
+ * Ore the accepted contract is still owed, by ore key. Empty once the crates
+ * it asked for are all aboard.
  * @returns {Record<string,number>}
  */
-function contractNeeds() {
+export function contractNeeds() {
   const need = {};
   const m = missionRecipe();
   const owed = missionShortfall();
@@ -390,71 +373,21 @@ function contractNeeds() {
   return need;
 }
 
-/** Best value spare, measured in pay per ore rather than pay per crate. */
-function bestValueCraft() {
-  let best = null, bestValue = 0;
-  for (let i = 0; i < RECIPES.length; i++) {
-    const r = RECIPES[i];
-    if (!canCraft(r)) continue;
-    const value = r.basePay / oreCost(r);
-    if (!best || value > bestValue) { best = r; bestValue = value; }
-  }
-  return best;
-}
-
 /**
- * The one thing the workbench should build if the pilot presses the action key.
+ * Craft one unit of a chosen recipe, mid flight.
  *
- * While the contract is short, the bench builds the contract's crate or it
- * builds NOTHING. There is no menu out here and no way to decline, so falling
- * through to a different recipe would quietly spend the exact ore the contract
- * needs and lose the leg. A hold of 4 ferrite with a valve owing is a hold that
- * is waiting for cobalt, not a hold that wants a ballast charge.
+ * THE PILOT CHOOSES. There used to be no menu out here: one action key built
+ * whatever this module picked, and to stop that one key quietly spending the
+ * ore a contract was waiting on, the picker refused to build anything but the
+ * contract's crate while the contract was short. That protected the leg and
+ * took the decision away from the child flying it, who could see a hold full
+ * of ferrite and a bench that would not touch it and had no way to find out
+ * why. The workshop panel shows every recipe with what it costs and what she
+ * is carrying, so the choice is theirs now, and the protection has become a
+ * warning line instead of a locked door: see `workshopRows` in
+ * `workshop-rows.js`.
  *
- * The one exception is a jammed hold. Ore arrives in equal parts and the
- * recipes do not want it in equal parts, so a contract for lamp coils leaves
- * ferrite with nowhere to go, and left alone that ferrite fills the hold and
- * stops mining outright, which loses the contract anyway. With almost no space
- * left the bench crates whatever costs the contract least per slot it frees.
- *
- * Once the contract is covered it simply makes the best value spare.
- *
- * @returns {string|null} recipe id, or null when the bench should stay still
- */
-export function nextCraftId() {
-  const m = missionRecipe();
-  if (!m || missionShortfall() <= 0) {
-    const best = bestValueCraft();
-    return best ? best.id : null;
-  }
-
-  if (canCraft(m)) return m.id;
-  if (holdFree() > FLIGHT_WORK.relieveHoldAt) return null;
-
-  // Jammed. Take the recipe that dips least into what the contract still wants,
-  // and among equals the one that frees the most space.
-  const need = contractNeeds();
-  let pick = null, pickCost = Infinity, pickFreed = 0;
-  for (let i = 0; i < RECIPES.length; i++) {
-    const r = RECIPES[i];
-    if (!canCraft(r)) continue;
-    let taken = 0;
-    for (const k in r.cost) taken += Math.min(r.cost[k], need[k] || 0);
-    const freed = oreCost(r);
-    if (taken < pickCost || (taken === pickCost && freed > pickFreed)) {
-      pick = r; pickCost = taken; pickFreed = freed;
-    }
-  }
-  return pick ? pick.id : null;
-}
-
-/**
- * Craft one unit at the cockpit workbench, mid flight.
- *
- * Pass no id to build whatever `nextCraftId` picks, which is the single obvious
- * action the crafting station is meant to be. There is no menu here on purpose.
- *
- * @param {string} [id] recipe id, defaults to `nextCraftId()`
+ * @param {string} id recipe id
  * @returns {boolean} did it craft
  */
 export function craftNow(id) {
@@ -465,15 +398,14 @@ export function craftNow(id) {
   // silently rather than firing a deny every frame.
   if (t < craftReadyAt) return false;
 
-  const pick = id || nextCraftId();
-  const rec = pick ? recipeById(pick) : null;
+  const rec = id ? recipeById(id) : null;
 
   if (!rec || !canCraft(rec)) {
     craftReadyAt = t + FLIGHT_WORK.craftCooldown;
-    // With a contract still owing, the thing the pilot needs told is what the
-    // CONTRACT is short of, not that some other recipe was unavailable.
-    const m = missionRecipe();
-    denyOnce(m && missionShortfall() > 0 ? craftDeny(m, m.id) : craftDeny(rec, pick));
+    // About the recipe that was ASKED for. With a row for each one, telling
+    // the pilot what the contract is short of when they pressed something
+    // else answers a question nobody put.
+    denyOnce(craftDeny(rec, id || null));
     return false;
   }
 
@@ -501,12 +433,24 @@ export function craftNow(id) {
  */
 export function repairCost() {
   const p = FLIGHT_WORK.patch;
-  return { ore: p.ore, amount: p.cost, hull: p.hull, left: Math.max(0, p.perLeg - patchesUsed) };
+  return { ore: p.ore, amount: p.cost, hull: p.hull, left: patchKitsLeft() };
 }
 
 /**
- * Is a patch legal right now. Ignores the cooldown, for the same reason
- * `canCraftNow` does.
+ * Patch kits still in the locker this leg.
+ *
+ * A bare number, where `repairCost` builds an object, because the workshop
+ * asks this every frame to find out whether anything has changed and a frame
+ * loop is no place to be making garbage.
+ * @returns {number}
+ */
+export function patchKitsLeft() {
+  return Math.max(0, FLIGHT_WORK.patch.perLeg - patchesUsed);
+}
+
+/**
+ * Is a patch legal right now. The cooldown is not part of it, so a lit row
+ * does not blink off and on between presses.
  * @returns {boolean}
  */
 export function canRepairNow() {
@@ -518,7 +462,7 @@ export function canRepairNow() {
 }
 
 /**
- * Beat some ore into the hull at the maintenance station, mid flight.
+ * Beat some ore into the hull, mid flight.
  * @returns {boolean} did it patch
  */
 export function repairNow() {
@@ -547,7 +491,7 @@ export function repairNow() {
   S.hull = Math.min(S.hullMax, Math.round(S.hull + p.hull));
   emit('ship:patch', {
     amount: S.hull - before, hull: S.hull, hullMax: S.hullMax,
-    ore: p.ore, cost: p.cost, left: Math.max(0, p.perLeg - patchesUsed)
+    ore: p.ore, cost: p.cost, left: patchKitsLeft()
   });
   saveGame();
   return true;
@@ -653,6 +597,7 @@ export function upgradeCost(what) {
 export function upgradeUseful(what) {
   if (what === 'repair') return S.hull < S.hullMax;
   if (what === 'gun') return S.gunLevel < GUN.maxLevel;
+  if (what === 'beam') return S.beamLevel < BEAM.maxLevel;
   if (what === 'hold') return S.hold < UPGRADES.hold.max;
   if (what === 'plate') return S.hullMax < UPGRADES.plate.maxHullMax;
   return false;
@@ -664,7 +609,8 @@ export function upgradeUseful(what) {
  * @returns {boolean}
  */
 export function fullyKitted() {
-  return !upgradeUseful('hold') && !upgradeUseful('gun') && !upgradeUseful('plate');
+  return !upgradeUseful('hold') && !upgradeUseful('gun') && !upgradeUseful('beam')
+    && !upgradeUseful('plate');
 }
 
 /**
@@ -694,6 +640,9 @@ export function buy(what) {
   }
   if (what === 'gun') {
     S.gunLevel = Math.min(GUN.maxLevel, S.gunLevel + 1);
+  }
+  if (what === 'beam') {
+    S.beamLevel = Math.min(BEAM.maxLevel, S.beamLevel + 1);
   }
   if (what === 'plate') {
     const before = S.hullMax;
@@ -728,7 +677,7 @@ export function reservedCount(id) {
 /**
  * The crate a grabber should take, or null when there is nothing it may have.
  *
- * Never the contract's crates. The workbench drains the hold to almost nothing,
+ * Never the contract's crates. Crating in the air drains the hold to almost nothing,
  * so the pilot who works it hardest is exactly the pilot whose only stealable
  * cargo is crates, and losing the contract crate to a coin flip loses the leg
  * outright. Cheapest crate first, so a theft stings without gutting the run.

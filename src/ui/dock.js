@@ -19,7 +19,7 @@
  * nothing has to live on `window`.
  */
 
-import { ORE, ORE_KEYS, GOOD_NAME, RECIPES, UPGRADES, GUN } from '../data.js';
+import { ORE, ORE_KEYS, GOOD_NAME, RECIPES, UPGRADES, GUN, BEAM } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import {
   sanitiseState, canCraft, craft, missingFor,
@@ -233,7 +233,7 @@ function renderJobs() {
 
     if (!ready) {
       const hint = el('div', 'sub');
-      hint.textContent = 'Cast off anyway if you like. There is a workbench in the cockpit, so you can mine on the way and make it in the air.';
+      hint.textContent = 'Cast off anyway if you like. She carries a workshop, so you can mine on the way and make it in the air.';
       root.appendChild(hint);
     }
 
@@ -307,9 +307,14 @@ function renderUpgrades() {
       'Hold is as big as it goes, ' + S.hold,
       'FULL'],
     ['gun',
-      'Tune the harvest gun',
+      'Tune the gun',
       'Level ' + S.gunLevel + ' of ' + GUN.maxLevel + ', fires faster',
       'Gun is tuned right up, level ' + S.gunLevel,
+      'MAXED'],
+    ['beam',
+      'Tune the mining beam',
+      'Level ' + S.beamLevel + ' of ' + BEAM.maxLevel + ', cuts ore loose faster',
+      'Beam is tuned right up, level ' + S.beamLevel,
       'MAXED'],
     ['plate',
       'Bolt on plating',
