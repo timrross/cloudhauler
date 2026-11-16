@@ -24,6 +24,7 @@ export let shipGroup = null, ship = new THREE.Group(), muzzle = new THREE.Object
 export const props = [], exteriorOnly = [];
 export function buildShip() {}
 export function spinProps() {}
+export function setThrust() {}
 export function idleFloat() {}
 export function flyShip() {}
 export function setExteriorVisible() {}
@@ -53,6 +54,7 @@ export let cockpit = null;
 export function buildCockpit() {}
 export function updateCockpit() {}
 export function setCockpitVisible() {}
+export function setCabinView() {}
 
 // sky.js
 export function buildSky() {}

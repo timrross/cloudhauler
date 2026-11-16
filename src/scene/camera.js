@@ -18,7 +18,7 @@ import { CAMERA } from '../data.js';
 import { camera } from './setup.js';
 import { shipPos, shipQuat, shipFwd, shipUp } from '../flight/pose.js';
 import { ship, setExteriorVisible } from './ship.js';
-import { setCockpitVisible } from './cockpit.js';
+import { setCockpitVisible, setCabinView } from './cockpit.js';
 import { S } from '../state.js';
 import { on } from '../bus.js';
 
@@ -254,6 +254,8 @@ export function updateIdleCamera(t) {
   // Always show the whole ship while moored, whichever view is selected.
   setExteriorVisible(true);
   setCockpitVisible(true);
+  // Seen from the deck, so the projections on the glass are put away.
+  setCabinView(false);
 }
 
 /**
@@ -262,5 +264,14 @@ export function updateIdleCamera(t) {
  */
 function applyVisibility() {
   setExteriorVisible(blend < 0.85);
-  setCockpitVisible(blend > 0.02);
+  /*
+   * THE CABIN IS PART OF THE SHIP, so it is always drawn. It used to be
+   * switched off the moment the camera left it, and the ship seen from astern
+   * was a gas bag with a plain steel box under it: the glazed pod the pilot
+   * had just been sitting in was simply gone. What does go, from outside, is
+   * the light projected on the inside of the glass, which is drawn over
+   * everything and from astern would hang in the air in front of the hull.
+   */
+  setCockpitVisible(true);
+  setCabinView(blend > 0.02);
 }

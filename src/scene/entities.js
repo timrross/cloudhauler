@@ -13,7 +13,7 @@
  */
 
 import * as THREE from 'three';
-import { ORE, ORE_KEYS, ROCKS, FOES, FX, SHIP } from '../data.js';
+import { ORE, ORE_KEYS, ROCKS, FOES, FX, SHIP, GUN } from '../data.js';
 import { world, matte } from './setup.js';
 import { shipPos, shipFwd, shipRight, shipUp } from '../flight/pose.js';
 import { mulberry32 } from './sky/noise.js';
@@ -299,12 +299,33 @@ export function pulseRockDanger(t) {
 
 /* ---------- projectiles ---------- */
 
-const slugGeo = new THREE.CylinderGeometry(0.14, 0.14, 2.6, 6);
-const slugMat = new THREE.MeshBasicMaterial({ color: 0xbdf5d8 });
+/*
+ * SHOTS ARE LIGHT, NOT LUMPS. A shot used to be a solid cylinder, and a
+ * hostile's a solid pink ball half a unit across, which is a paint pellet.
+ * Each is now a thin white hot streak lying along the way it is going, inside
+ * a soft sheath of its own colour that adds to whatever is behind it: a bolt
+ * of energy, with a bright core and a glow. Both geometries lie along y, and
+ * the shot is turned to point y down its line of flight.
+ *
+ * How big a shot HITS is nothing to do with any of this.
+ */
+const LASER = FOES.bolt.laser;
+const energyCore = colour => new THREE.MeshBasicMaterial({ color: colour, fog: false });
+const energyGlow = colour => new THREE.MeshBasicMaterial({
+  color: colour, transparent: true, opacity: LASER.glowOpacity,
+  blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+});
+
+const slugGeo = new THREE.CylinderGeometry(GUN.laser.core, GUN.laser.core, GUN.laser.length, 6);
+const slugMat = energyCore(GUN.laser.coreColour);
+const slugGlowGeo = new THREE.CylinderGeometry(GUN.laser.glow, GUN.laser.glow, GUN.laser.length * 1.15, 8);
+const slugGlowMat = energyGlow(GUN.laser.colour);
 
 // Drawn bigger than it hits, and never fogged. See FOES.bolt.drawRadius.
-const boltGeo = new THREE.SphereGeometry(FOES.bolt.drawRadius, 10, 8);
-const boltMat = new THREE.MeshBasicMaterial({ color: FOES.bolt.colour, fog: false });
+const boltGeo = new THREE.CylinderGeometry(LASER.core, LASER.core, LASER.length, 6);
+const boltMat = energyCore(LASER.coreColour);
+const boltGlowGeo = new THREE.CylinderGeometry(LASER.glow, LASER.glow * 0.55, LASER.length * 1.2, 8);
+const boltGlowMat = energyGlow(FOES.bolt.colour);
 
 /* ---------- hostiles ---------- */
 
@@ -852,10 +873,12 @@ const UP = new THREE.Vector3(0, 1, 0);
  * @param {THREE.Material} mat
  * @returns {THREE.Mesh}
  */
-function takeProjectile(pool, geo, mat) {
+function takeProjectile(pool, geo, mat, glowGeo, glowMat) {
   const m = pool.pop();
   if (m) return m;
   const fresh = new THREE.Mesh(geo, mat);
+  // The glow rides inside the shot and is pooled with it.
+  if (glowGeo) fresh.add(new THREE.Mesh(glowGeo, glowMat));
   fresh.userData = {
     r: 0.7,
     dir: new THREE.Vector3(),
@@ -877,7 +900,7 @@ function takeProjectile(pool, geo, mat) {
  * @param {THREE.Vector3} [dir] unit direction, defaults to straight ahead
  */
 export function spawnSlug(x, y, z, dir) {
-  const m = takeProjectile(slugPool, slugGeo, slugMat);
+  const m = takeProjectile(slugPool, slugGeo, slugMat, slugGlowGeo, slugGlowMat);
   const u = m.userData;
 
   m.position.set(x, y, z);
@@ -913,7 +936,7 @@ export function spawnSlug(x, y, z, dir) {
  * @param {number} [spread] jitter on the heading, radians, for a salvo
  */
 export function spawnBolt(from, dir, spread) {
-  const m = takeProjectile(boltPool, boltGeo, boltMat);
+  const m = takeProjectile(boltPool, boltGeo, boltMat, boltGlowGeo, boltGlowMat);
   const u = m.userData;
   const s = spread || 0;
 
@@ -927,6 +950,8 @@ export function spawnBolt(from, dir, spread) {
     u.dir.z += (Math.random() - 0.5) * s;
   }
   u.dir.normalize();
+  // Lying along its line of flight, like the pilot's own shots.
+  m.quaternion.setFromUnitVectors(UP, u.dir);
 
   world.add(m);
   bolts.push(m);

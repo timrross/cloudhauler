@@ -426,12 +426,23 @@ function mineBeam(dt, t) {
   if (S.view === 'cockpit' && CAMERA.look.fireAlongLook) _aim.copy(lookDirection());
   else _aim.copy(shipFwd);
 
-  // The line it cuts along starts just clear of her nose. It is DRAWN from
-  // under her chin to the far end of that same line, so from the cabin it
-  // rises into view instead of starting between the pilot's eyes, and it is
-  // still one straight beam.
+  /*
+   * The line it CUTS along starts just clear of her nose and runs the way
+   * she is looking. It is DRAWN from the emitter, which is a place on the
+   * ship: under the cabin's chin, where the gun is slung, ahead of and below
+   * the dashboard.
+   *
+   * It used to be drawn from a point worked out from where she was LOOKING,
+   * a little below the line of sight. So when the pilot looked up or round,
+   * the beginning of the beam came up and round with her eye and hung in the
+   * windscreen, attached to nothing. Fixed to the hull, its beginning is
+   * always under the deck and behind the console, out of sight, and what she
+   * sees is a beam coming up from the ship past the bottom of the glass.
+   */
   _beamAt.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
-  beam.from.copy(_beamAt).addScaledVector(shipUp, -BEAM.below);
+  beam.from.copy(shipPos)
+    .addScaledVector(shipFwd, BEAM.emitter.ahead)
+    .addScaledVector(shipUp, -BEAM.emitter.below);
 
   if (!beam.on) { beam.on = true; emit('beam:start', {}); }
 
@@ -577,14 +588,25 @@ function streamOre(dt) {
       .addScaledVector(shipRight, Math.sin(yaw) * dist)
       .addScaledVector(shipUp, Math.sin(pitch) * dist);
   }
-  leg.pocketLeft--;
-
-  _v.copy(leg.pocketAt).set(
-    leg.pocketAt.x + (Math.random() - 0.5) * ROCKS.pocketSpread,
-    leg.pocketAt.y + (Math.random() - 0.5) * ROCKS.pocketSpread,
-    leg.pocketAt.z + (Math.random() - 0.5) * ROCKS.pocketSpread
-  );
-  spawnRock(_v.x, _v.y, _v.z, leg.pocketOre);
+  /*
+   * THE WHOLE POCKET GOES DOWN AT ONCE. It used to be laid a chunk at a time,
+   * a second or so apart, which was fine when a new chunk came every second.
+   * With ore scarce the gaps are several seconds, and at full ahead she had
+   * flown clean past a pocket's centre before its second chunk arrived, so
+   * the rest of it was seeded astern of her where nobody would ever find it.
+   * Now a pocket is there, whole, when she first sees it, and the wait is
+   * between one pocket and the next.
+   */
+  while (leg.pocketLeft > 0 && rocks.length < ROCKS.maxLive) {
+    leg.pocketLeft--;
+    _v.copy(leg.pocketAt).set(
+      leg.pocketAt.x + (Math.random() - 0.5) * ROCKS.pocketSpread,
+      leg.pocketAt.y + (Math.random() - 0.5) * ROCKS.pocketSpread,
+      leg.pocketAt.z + (Math.random() - 0.5) * ROCKS.pocketSpread
+    );
+    spawnRock(_v.x, _v.y, _v.z, leg.pocketOre);
+  }
+  leg.pocketLeft = 0;
   leg.rockTimer = ROCKS.spawnMin + Math.random() * (ROCKS.spawnMax - ROCKS.spawnMin);
 }
 

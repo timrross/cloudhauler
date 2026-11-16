@@ -5,7 +5,7 @@
  * and only this module changes it.
  */
 
-import { MAX_DELTA, ORE, GOOD_NAME } from './data.js';
+import { MAX_DELTA, ORE, GOOD_NAME, SHIP } from './data.js';
 import { S } from './state.js';
 import { on, emit } from './bus.js';
 import { loadGame, saveGame, writeSave, saveAvailable, clearSave, stopSaving } from './save.js';
@@ -14,7 +14,7 @@ import { initAudio } from './audio.js';
 
 import { initScene, renderer, scene, camera } from './scene/setup.js';
 import { buildSky, updateSky } from './scene/sky.js';
-import { buildShip, spinProps, idleFloat } from './scene/ship.js';
+import { buildShip, spinProps, setThrust, idleFloat } from './scene/ship.js';
 import { buildCockpit, updateCockpit } from './scene/cockpit.js';
 import { buildStation, updateStation } from './scene/station.js';
 import { buildWaypoint, updateWaypoint, hideWaypoint } from './scene/waypoint.js';
@@ -156,7 +156,11 @@ function tick() {
   const t = elapsed;
   const flying = S.mode === 'flight';
 
-  spinProps(dt);
+  // The propellers and the burners both follow her way through the air, so
+  // from astern the throttle can be read off the back of the ship.
+  const way = flying ? throttleFrac() : 0;
+  spinProps(dt, SHIP.propIdle + (SHIP.propFull - SHIP.propIdle) * way);
+  setThrust(way, t);
   // The dock reads the leg clock itself, so it needs no help from the modes.
   updateStation(t);
   // A real point in the sky rather than a number on the glass.

@@ -67,7 +67,7 @@ const inst = {
 const hud = { canvas: null, ctx: null, tex: null, mesh: null, lastText: '' };
 
 /** The compass card, its dock pip and the height readout under it. */
-const compass = { tex: null, pip: null, readCtx: null, readTex: null, lastRead: null };
+const compass = { tape: null, tex: null, pip: null, readCtx: null, readTex: null, lastRead: null };
 
 /**
  * The parts of the two benches that light up or move when the workshop has
@@ -352,6 +352,64 @@ function buildCapsule(brass, dark) {
   deckRim.rotation.x = Math.PI / 2;
   deckRim.position.y = COCKPIT.deckY + 0.025;
   cockpit.add(deckRim);
+
+  buildOuterSkin(R, G);
+}
+
+/**
+ * The cabin as it is seen from OUTSIDE.
+ *
+ * Everything above was built to be sat in. The deckhead is drawn on its
+ * inside face only, the glass is five parts in a hundred of a tint so as not
+ * to dim the world, and under the deck there is nothing at all, because from
+ * the seat there is nothing there to see. That was fine while the cabin was
+ * switched off whenever the camera left it. Drawn from the chase seat it was
+ * a brass cage with no roof, no belly and no glass in it.
+ *
+ * So it gets an outer skin, and every piece of it is drawn on its OUTSIDE
+ * face only. From outside it is a pod with a plated roof, a plated belly, a
+ * solid back where it meets the gondola, and glass that looks like glass.
+ * From the pilot's seat every one of those faces is turned away and is not
+ * drawn at all, so the view out is exactly what it was.
+ *
+ * @param {number} R the capsule's radius
+ * @param {{roofAngle:number, sweep:number}} G where the glazing runs
+ */
+function buildOuterSkin(R, G) {
+  const O = COCKPIT.outer;
+  const out = R * O.standoff;
+  const plate = new THREE.MeshStandardMaterial({
+    color: O.plateColour, roughness: 0.7, metalness: 0.4, flatShading: true
+  });
+  const belly = new THREE.MeshStandardMaterial({
+    color: O.bellyColour, roughness: 0.75, metalness: 0.35, flatShading: true
+  });
+
+  // How far down the sphere the deck sits, as an angle from straight up.
+  const deckAngle = Math.acos(Math.max(-1, Math.min(1, COCKPIT.deckY / R)));
+
+  // The roof, over the deckhead.
+  cockpit.add(new THREE.Mesh(
+    new THREE.SphereGeometry(out, 24, 8, 0, Math.PI * 2, 0, G.roofAngle), plate));
+
+  // The belly, from the deck down and closed underneath.
+  cockpit.add(new THREE.Mesh(
+    new THREE.SphereGeometry(out, 24, 8, 0, Math.PI * 2, deckAngle, Math.PI - deckAngle), belly));
+
+  // The back, between the two, either side of dead astern, where the cabin
+  // meets the gondola. On a sphere built this way a quarter turn is astern.
+  const half = O.backHalfDeg * DEG;
+  cockpit.add(new THREE.Mesh(
+    new THREE.SphereGeometry(out, 12, 8, Math.PI / 2 - half, half * 2, G.roofAngle, deckAngle - G.roofAngle),
+    plate));
+
+  // And glass in the windows that can be seen to be glass.
+  cockpit.add(new THREE.Mesh(
+    new THREE.SphereGeometry(out * 0.998, 28, 10, Math.PI / 2 + half, Math.PI * 2 - half * 2, G.roofAngle, deckAngle - G.roofAngle),
+    new THREE.MeshPhysicalMaterial({
+      color: O.glassColour, transparent: true, opacity: O.glassOpacity,
+      roughness: 0.08, metalness: 0.1, depthWrite: false
+    })));
 }
 
 /* ---------- the pilot station ---------- */
@@ -855,6 +913,7 @@ function buildCompass() {
   tape.rotation.x = COCKPIT.hud.tilt;
   tape.renderOrder = 10;
   cockpit.add(tape);
+  compass.tape = tape;
 
   // The line she reads against. Everything else on the strip moves; this is
   // the one thing that does not.
@@ -1991,4 +2050,20 @@ function watchReducedMotion() {
 /** Show or hide the whole cabin. @param {boolean} v */
 export function setCockpitVisible(v) {
   if (cockpit) cockpit.visible = v;
+}
+
+/**
+ * Say whether the cabin is being looked at from the pilot's seat.
+ *
+ * The destination plate and the compass are light thrown on the INSIDE of the
+ * glass. They are drawn over everything, so that a window frame can never
+ * hide the one thing that says where she is going, and for the same reason
+ * they have to be put away when the cabin is seen from outside: from the
+ * chase seat they would be floating words in front of the hull.
+ *
+ * @param {boolean} inside
+ */
+export function setCabinView(inside) {
+  if (hud.mesh) hud.mesh.visible = inside;
+  if (compass.tape) compass.tape.visible = inside;
 }

@@ -62,7 +62,7 @@ function watchLeg() { U.setLegEndHandler(crashed => { ended = crashed; }); }
 watchLeg();
 
 /** How much ore the bot stops for in a leg before it gets on with the run. */
-const BOT_ORE_PER_LEG = 12;
+const BOT_ORE_PER_LEG = 6;
 /** And how long into a leg it goes on looking for ore, seconds. */
 const BOT_MINES_UNTIL = 150;
 

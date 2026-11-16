@@ -28,12 +28,17 @@
  */
 
 import * as THREE from 'three';
-import { THREATS } from '../data.js';
+import { THREATS, ORE } from '../data.js';
 import { scene, camera } from './setup.js';
-import { foes } from './entities.js';
+import { foes, rocks } from './entities.js';
 
 /** @type {THREE.Sprite[]} one mark per hostile, pooled */
 const marks = [];
+
+/** @type {THREE.Sprite[]} one small diamond per chunk of ore, pooled */
+const oreMarks = [];
+/** The one arrow to the nearest ore, for when none of it is on the glass. */
+const oreArrow = { el: null, left: -1, top: -1, turn: 999, ore: '', on: false };
 
 /** @type {{el:HTMLElement, left:number, top:number, turn:number, kind:string, on:boolean}[]} */
 const arrows = [];
@@ -53,14 +58,16 @@ if (typeof window !== 'undefined' && window.matchMedia) {
 
 /** Four corner brackets, white, to be tinted by whoever wears them. */
 function bracketTexture() {
-  const N = 128;
+  // Drawn large and thin. At 128 with a line thirteen wide the brackets were
+  // chunky enough to hide the drifter they were round.
+  const N = 256;
   const c = document.createElement('canvas');
   c.width = c.height = N;
   const g = c.getContext('2d');
   g.strokeStyle = '#fff';
-  g.lineWidth = 13;
+  g.lineWidth = THREATS.lineWidth;
   g.lineCap = 'square';
-  const a = 14, b = 44;
+  const a = 18, b = 78;
   for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
     const x = sx > 0 ? a : N - a, y = sy > 0 ? a : N - a;
     g.beginPath();
@@ -74,8 +81,38 @@ function bracketTexture() {
   return tex;
 }
 
+/** A hollow diamond, white, to be tinted by the ore it sits on. */
+function diamondTexture() {
+  const N = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d');
+  g.strokeStyle = '#fff';
+  g.lineWidth = THREATS.lineWidth;
+  g.lineJoin = 'miter';
+  g.beginPath();
+  g.moveTo(N / 2, 16); g.lineTo(N - 16, N / 2); g.lineTo(N / 2, N - 16); g.lineTo(16, N / 2);
+  g.closePath();
+  g.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Build the marks and the arrows. Call once. */
 export function buildThreats() {
+  const diamond = diamondTexture();
+  for (let i = 0; i < THREATS.ore.max; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: diamond, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false
+    }));
+    s.visible = false;
+    // Under the hostile marks: a chunk is never more urgent than a drifter.
+    s.renderOrder = 6;
+    scene.add(s);
+    oreMarks.push(s);
+  }
+
   const tex = bracketTexture();
   for (let i = 0; i < THREATS.max; i++) {
     // A material each, so each can have its own colour and strength. They
@@ -109,11 +146,83 @@ export function buildThreats() {
     hud.appendChild(el);
     arrows.push({ el, left: -1, top: -1, turn: 999, kind: '', on: false });
   }
+
+  // The ore arrow: smaller than a hostile's, so the two are never confused.
+  const el = document.createElement('div');
+  el.style.cssText =
+    'position:absolute;left:50%;top:50%;width:0;height:0;display:none;' +
+    'border-top:9px solid transparent;border-bottom:9px solid transparent;' +
+    'border-left:15px solid #fff;margin:-9px 0 0 -7px;pointer-events:none;opacity:.85;' +
+    'filter:drop-shadow(0 0 2px #000) drop-shadow(0 0 5px rgba(0,0,0,.7))';
+  hud.appendChild(el);
+  oreArrow.el = el;
+}
+
+/**
+ * The diamonds on the ore, and the arrow to the nearest when none is in view.
+ * Uses the camera frame `updateThreats` has just worked out.
+ */
+function markOre() {
+  const O = THREATS.ore;
+  let used = 0, anyOnGlass = false;
+  let nearest = -1, nearestDist = Infinity, nx = 0, ny = 0;
+
+  for (let i = 0; i < rocks.length; i++) {
+    const r = rocks[i];
+    const dist = r.position.distanceTo(camera.position);
+
+    if (used < oreMarks.length) {
+      const m = oreMarks[used++];
+      // One on a collision line is already glowing red and needs no diamond.
+      m.visible = !r.userData.danger;
+      m.position.copy(r.position);
+      const size = Math.max(O.sizeMin, Math.min(O.sizeMax, dist * O.sizePerUnit));
+      m.scale.set(size, size, 1);
+      const far = Math.max(0, Math.min(1, (dist - O.nearRange) / (O.farRange - O.nearRange)));
+      m.material.opacity = O.opacityNear + (O.opacityFar - O.opacityNear) * far;
+      m.material.color.setHex(ORE[r.userData.ore] ? ORE[r.userData.ore].col : 0xffffff);
+    }
+
+    _p.copy(r.position).applyMatrix4(_inv);
+    const behind = _p.z > 0;
+    let dx = _p.x, dy = _p.y;
+    if (!behind) {
+      _p.applyMatrix4(camera.projectionMatrix);
+      dx = _p.x; dy = _p.y;
+      if (Math.abs(dx) < THREATS.edgeX && Math.abs(dy) < THREATS.edgeY) anyOnGlass = true;
+    }
+    if (dist < nearestDist) { nearestDist = dist; nearest = i; nx = dx; ny = dy; }
+  }
+  for (let i = used; i < oreMarks.length; i++) oreMarks[i].visible = false;
+
+  const a = oreArrow;
+  if (!a.el) return;
+  if (anyOnGlass || nearest < 0) {
+    if (a.on) { a.on = false; a.el.style.display = 'none'; }
+    return;
+  }
+  const len = Math.hypot(nx, ny) || 1;
+  nx /= len; ny /= len;
+  const reach = 0.93 / Math.max(Math.abs(nx) / THREATS.edgeX, Math.abs(ny) / THREATS.edgeY, 1e-4);
+  const left = Math.round((nx * reach * 0.5 + 0.5) * 200) / 2;
+  const top = Math.round((-ny * reach * 0.5 + 0.5) * 200) / 2;
+  const turn = Math.round(Math.atan2(-ny, nx) * 180 / Math.PI / 3) * 3;
+  const ore = rocks[nearest].userData.ore;
+  if (!a.on) { a.on = true; a.el.style.display = 'block'; }
+  if (left !== a.left) { a.left = left; a.el.style.left = left + '%'; }
+  if (top !== a.top) { a.top = top; a.el.style.top = top + '%'; }
+  if (turn !== a.turn) { a.turn = turn; a.el.style.transform = 'rotate(' + turn + 'deg)'; }
+  if (ore !== a.ore) {
+    a.ore = ore;
+    a.el.style.borderLeftColor = '#' + _colour.setHex(ORE[ore] ? ORE[ore].col : 0xffffff).getHexString();
+  }
 }
 
 /** Put every mark and arrow away. Call whenever she is not flying. */
 export function hideThreats() {
   for (let i = 0; i < marks.length; i++) marks[i].visible = false;
+  for (let i = 0; i < oreMarks.length; i++) oreMarks[i].visible = false;
+  if (oreArrow.on) { oreArrow.on = false; oreArrow.el.style.display = 'none'; }
   for (let i = 0; i < arrows.length; i++) {
     if (arrows[i].on) { arrows[i].on = false; arrows[i].el.style.display = 'none'; }
   }
@@ -194,6 +303,8 @@ export function updateThreats(t) {
       a.el.style.borderLeftColor = '#' + _colour.setHex(T.colours[kind] || T.colours.stinger).getHexString();
     }
   }
+
+  markOre();
 
   for (let i = used; i < marks.length; i++) marks[i].visible = false;
   for (let i = pointed; i < arrows.length; i++) {

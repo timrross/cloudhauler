@@ -333,6 +333,72 @@ export const SHIP = {
    */
   bankAtRest: 0.2,
   bankAtFull: 1.7,
+  /**
+   * How fast the propellers turn, radians a second, moored and at full
+   * ahead. They used to turn at one rate whatever she was doing.
+   */
+  propIdle: 7,
+  propFull: 34,
+  /** how finely the gas bag is cut: slices round it, and bands from nose to tail */
+  envelopeSegments: [48, 30],
+  /**
+   * THE GONDOLA'S HULL. See `hullGeometry` and `dressHull` in scene/ship.js.
+   *
+   * `stations` are slices across her from bow to stern, each
+   * [z, half width, top, keel]. She meets the cabin at the first, is fullest
+   * at the second and third, and draws in and up to a blunt stern at the
+   * last. Every slice has the same section: `deck` is how much of her width
+   * the flat top takes, `shoulder` how far down the side the chamfer under it
+   * ends, `chine` how far up from the keel the side turns under, and `keel`
+   * how wide the flat bottom is, each as a share.
+   *
+   * `strake` are the z positions the brass rubbing strake runs between,
+   * `ports` where the portholes are, `portRadius` their size and `portGlow`
+   * the colour of the light in them.
+   */
+  hull: {
+    stations: [
+      [-0.5, 0.56, 0.02, -0.74],
+      [0.0, 0.66, 0.02, -0.82],
+      [0.7, 0.66, 0.0, -0.8],
+      [1.3, 0.52, -0.04, -0.66],
+      [1.75, 0.3, -0.1, -0.5],
+      [2.0, 0.1, -0.18, -0.38]
+    ],
+    deck: 0.78,
+    shoulder: 0.2,
+    chine: 0.4,
+    keel: 0.42,
+    strake: [-0.4, 0.7, 1.3, 1.75],
+    ports: [0.1, 0.55, 1.0],
+    portRadius: 0.09,
+    portGlow: 0xffb65a
+  },
+  /**
+   * THE WINGS AND THE BURNERS on them. See `buildShip` in scene/ship.js.
+   *
+   * A short wing each side of the gondola carries the engine pod, `wingSpan`
+   * out from the gondola's shoulder and `wingChord` fore and aft, centred
+   * `wingZ` astern of her middle. On the back of each is a nozzle, and out of
+   * it a flame: `flameIdle` units long when she is stopped and `flameFull` at
+   * full ahead, trembling by `flicker` of its length. A pale core inside a
+   * wider, redder sheath.
+   */
+  thruster: {
+    wingSpan: 1.25,
+    wingChord: 1.15,
+    wingZ: 1.0,
+    nozzleRadius: 0.24,
+    nozzleLength: 0.5,
+    flameIdle: 0.3,
+    flameFull: 2.6,
+    flicker: 0.14,
+    flickerRate: 31,
+    opacityIdle: 0.35,
+    opacityFull: 0.85,
+    coreColour: 0xfff3c8,
+    sheathColour: 0xff8a2a
+  },
   tiltPerPitch: 0.3,
   /** idle bob, slow and shallow so the ship feels heavy rather than bouncy */
   bobAmp: 0.055,
@@ -428,6 +494,8 @@ export const GUN = {
   /** never faster than this */
   minCooldown: 0.08,
   maxLevel: 3,
+  /** how her own shots are drawn. See the projectiles in scene/entities.js. */
+  laser: { core: 0.05, glow: 0.2, length: 3.2, coreColour: 0xf2fff8, colour: 0x6fffb4 },
   /** slug travel speed, units per second */
   slugSpeed: 190,
   /** how far a slug flies before it fizzles out, units */
@@ -506,8 +574,13 @@ export const BEAM = {
   sizeSpan: [0.75, 1.25],
   shrink: 0.3,
   chipEvery: 0.16,
-  /** where it leaves the hull, below and ahead of her centre, units */
-  below: 1.1,
+  /**
+   * Where it leaves the hull, in her own frame: ahead of and below her
+   * centre, units. Under the cabin's chin at the mouth of the gun slung
+   * there, which from the pilot's seat is below the deck and behind the
+   * console, so the beginning of the beam is never in view.
+   */
+  emitter: { ahead: 2.5, below: 1.14 },
   coreWidth: 0.07,
   glowWidth: 0.34,
   /** how wide the near end of the beam is, as a share of the far end */
@@ -530,9 +603,21 @@ export const ROCKS = {
    * further apart to keep the sky from turning into gravel.
    */
   /** most chunks allowed in the sky at once, so hovering cannot pile them up */
-  maxLive: 26,
-  spawnMin: 0.85,
-  spawnMax: 1.5,
+  /**
+   * ORE IS SCARCE ENOUGH TO GO LOOKING FOR. There were twenty-six chunks in
+   * the sky at once, a new one every second or so, and with the beam bringing
+   * in a good load from each the hold was full before she had left the buoy
+   * behind. A hold ought to be several stops' work. So there are a third as
+   * many, and each is marked on the glass (THREATS.ore) because a thing that
+   * is rare has to be findable.
+   *
+   * `spawnMin` and `spawnMax` are the seconds between one POCKET and the
+   * next, each pocket being a few chunks of one ore laid down together. At
+   * full ahead that is a pocket every couple of hundred units.
+   */
+  maxLive: 9,
+  spawnMin: 5,
+  spawnMax: 8,
   /** geometry radius range */
   radiusMin: 0.9,
   radiusMax: 1.8,
@@ -630,12 +715,12 @@ export const ROCKS = {
     homeWithin: 2.6
   },
   /**
-   * More to a chunk than there was. A chunk is a few seconds of holding the
-   * beam on it now, where it used to be one slug among hundreds, so it has to
-   * be worth the stop: about twice the ore, from about a third as many chunks.
+   * Two or three to a chunk. The starting hold is twenty-four, so filling it
+   * is about ten chunks: several pockets, a few seconds of beam on each. At
+   * four to seven it was full in four, which is no time at all.
    */
-  yieldMin: 4,
-  yieldMax: 7,
+  yieldMin: 2,
+  yieldMax: 3,
   /** spawn spread */
   spreadX: 30,
   spreadY: 15,
@@ -688,8 +773,8 @@ export const ROCKS = {
   cullRadius: 260,
   aheadShare: 0.72,
   /** chunks laid down before the field moves on to another pocket */
-  pocketMin: 5,
-  pocketMax: 9,
+  pocketMin: 2,
+  pocketMax: 4,
   /** how tightly a pocket clumps, units either side of its centre */
   pocketSpread: 26,
   /**
@@ -1071,6 +1156,14 @@ export const FOES = {
      */
     drawRadius: 0.5,
     colour: 0xff2e8a,
+    /**
+     * How a bolt is drawn: a white hot core `core` across and `length` long,
+     * lying along its flight, in a sheath of the bolt's colour `glow` across
+     * that tapers to the tail and adds to what is behind it at `glowOpacity`.
+     * Long and thin, because it is a slow shot and has to be seen as a thing
+     * coming AT her rather than as a dot.
+     */
+    laser: { core: 0.075, glow: 0.3, length: 3.4, coreColour: 0xfff0f8, glowOpacity: 0.55 },
     despawnZ: 25,
     /** how far a bolt flies before it fizzles, units */
     range: 320
@@ -1474,6 +1567,25 @@ export const COCKPIT = {
    */
   /** the deckhead over the pilot's head, lit from the cabin lamp only */
   deckheadColour: 0x2b2118,
+  /**
+   * The cabin's outer skin, for when it is seen from outside. See
+   * `buildOuterSkin` in scene/cockpit.js. Every piece is drawn on its outside
+   * face only, so none of it shows from the pilot's seat.
+   *
+   * `standoff` is how far outside the capsule the skin sits, as a share of
+   * its radius, so it clears the brass frames. `backHalfDeg` is how far
+   * either side of dead astern the solid back runs; the rest of the way round
+   * is window. `glassOpacity` is how much the windows hide of what is inside
+   * them, far more than the five in a hundred the pilot looks out through.
+   */
+  outer: {
+    standoff: 1.012,
+    plateColour: 0x39434a,
+    bellyColour: 0x2a3136,
+    backHalfDeg: 62,
+    glassColour: 0x9fd8c2,
+    glassOpacity: 0.34
+  },
 
   glazing: {
     roofAngle: 62 * Math.PI / 180,
@@ -2182,6 +2294,8 @@ export const POST = {
  * The colours are none of them cream or amber, because the sky is.
  */
 export const THREATS = {
+  /** how thick a mark's lines are drawn, out of 256 across. Fine, like the reticle. */
+  lineWidth: 7,
   max: 12,
   arrows: 4,
   sizePerUnit: 0.06,
@@ -2197,6 +2311,23 @@ export const THREATS = {
   pulseRate: 14,
   edgeX: 0.9,
   edgeY: 0.84,
+  /**
+   * ORE IS MARKED TOO, more quietly: a small diamond in the ore's own colour
+   * on every chunk, through fog and cloud, so the few there are can be found
+   * and told apart from a long way off. It fades as she closes, where the
+   * stone can be seen for itself. And when there is not one chunk anywhere on
+   * the glass, a single small arrow on the edge of it points at the nearest.
+   */
+  ore: {
+    max: 12,
+    sizePerUnit: 0.045,
+    sizeMin: 3.4,
+    sizeMax: 8.5,
+    nearRange: 18,
+    farRange: 90,
+    opacityNear: 0.4,
+    opacityFar: 0.95
+  },
   colours: {
     stinger: 0xff2e63,
     grabber: 0xa6f04a,
