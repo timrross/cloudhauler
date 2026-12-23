@@ -28,6 +28,14 @@ export let ship = null;
 /** Spinning propellers. @type {THREE.Object3D[]} */
 export const props = [];
 
+/**
+ * What steers her, each hung on its own hinge. `axis` is the hinge, in the
+ * piece's own frame, and `yaw`, `pitch` how far it goes over, in radians, for
+ * full helm to port and for full nose up.
+ * @type {Array<{mesh:THREE.Object3D, rest:THREE.Quaternion, axis:THREE.Vector3, yaw:number, pitch:number}>}
+ */
+const flaps = [];
+
 /** Parts hidden while the camera is inside the cabin. @type {THREE.Object3D[]} */
 export const exteriorOnly = [];
 
@@ -117,8 +125,8 @@ function shipMaterials() {
  * models/airship.py, from the same numbers in SHIP that the flying uses, and
  * comes in as one mesh for each thing she is made of.
  *
- * What is left here is what moves or gives light: the propellers and the
- * flames.
+ * What is left here is what moves or gives light: the propellers, the flaps
+ * and the flames.
  */
 export function buildShip() {
   shipGroup = new THREE.Group();
@@ -187,6 +195,8 @@ export function buildShip() {
     discs.push(disc);
   }
 
+  hangFlaps(add, M.paint);
+
   // Everything solid throws a shadow and takes one. Light does neither.
   ship.traverse(o => {
     if (o.isMesh && o.material.isMeshStandardMaterial) o.castShadow = o.receiveShadow = true;
@@ -196,6 +206,81 @@ export function buildShip() {
   scene.add(shipGroup);
 
   return ship;
+}
+
+/**
+ * Hang the rudders, elevators, ailerons and winglet rudders on their hinges.
+ *
+ * WHICH WAY EACH GOES. She turns about her middle and these are all astern of
+ * it, so a flap pushes the TAIL, and the nose goes the other way. To bring
+ * the nose to port the rudders go over to port: the air throws the tail to
+ * starboard. To lift it the elevators go up, and the tail is pushed down. And
+ * she leans into a turn, so the aileron on the inside goes up and the one on
+ * the outside goes down.
+ *
+ * @param {(mesh:THREE.Mesh, outsideOnly:boolean) => THREE.Mesh} add
+ * @param {THREE.Material} paint
+ */
+function hangFlaps(add, paint) {
+  const FL = SHIP.flaps, F = SHIP.fin, rad = Math.PI / 180;
+  const hang = (piece, axis, yaw, pitch) => {
+    const mesh = add(new THREE.Mesh(modelPiece('airship', piece + '.paint'), paint), true);
+    const flap = { mesh, rest: new THREE.Quaternion(), axis, yaw, pitch };
+    flaps.push(flap);
+    return flap;
+  };
+
+  // The tail, a quarter turn at a time from the top one round by port. Each
+  // is modelled standing up, so the one hinge serves for all.
+  const upright = new THREE.Vector3(0, 1, 0), astern = new THREE.Vector3(0, 0, 1);
+  const r = FL.rudderDeg * rad, e = FL.elevatorDeg * rad;
+  [['rudder', -r, 0], ['elevator', 0, e], ['rudder', r, 0], ['elevator', 0, -e]].forEach(([piece, yaw, pitch], k) => {
+    const flap = hang(piece, upright, yaw, pitch);
+    flap.mesh.position.set(0, SHIP.envelopeY, F.rootZ + F.hinge);
+    flap.rest.setFromAxisAngle(astern, k * Math.PI / 2);
+    flap.mesh.quaternion.copy(flap.rest);
+  });
+
+  // The wings. Port is starboard in a mirror, hinge and all, so the same turn
+  // about a mirrored hinge sends one aileron up as the other goes down.
+  for (let s = -1; s <= 1; s += 2) {
+    for (const [piece, yaw] of [['aileron', FL.aileronDeg * rad], ['winglet', -FL.wingletDeg * rad]]) {
+      const { at, along } = FL[piece];
+      const { mesh } = hang(piece, new THREE.Vector3(along[0] * s, along[1], along[2]).normalize(), yaw, 0);
+      mesh.position.set(at[0] * s, at[1], at[2]);
+      mesh.scale.x = s;
+    }
+  }
+}
+
+/** Where the helm is, and where the flaps have got to on their way there. */
+const helm = { yaw: 0, pitch: 0 }, over = { yaw: 0, pitch: 0 };
+const _swing = new THREE.Quaternion();
+
+/**
+ * Tell the flaps where the helm is.
+ * @param {number} yaw -1 to 1, positive for the nose to port
+ * @param {number} pitch -1 to 1, positive for the nose up
+ */
+export function setHelm(yaw, pitch) {
+  helm.yaw = yaw;
+  helm.pitch = pitch;
+}
+
+/**
+ * Move the flaps towards the helm. Called every frame in every mode, so they
+ * come back to the middle when a leg ends with a key still down.
+ * @param {number} dt
+ */
+export function moveFlaps(dt) {
+  const k = 1 - Math.exp(-SHIP.flaps.quick * dt);
+  over.yaw += (helm.yaw - over.yaw) * k;
+  over.pitch += (helm.pitch - over.pitch) * k;
+  for (let i = 0; i < flaps.length; i++) {
+    const f = flaps[i];
+    _swing.setFromAxisAngle(f.axis, f.yaw * over.yaw + f.pitch * over.pitch);
+    f.mesh.quaternion.copy(f.rest).multiply(_swing);
+  }
 }
 
 /**
@@ -255,6 +340,7 @@ export function setThrust(frac, t) {
  * @param {number} t elapsed seconds
  */
 export function idleFloat(t) {
+  setHelm(0, 0);
   ship.position.set(0, Math.sin(t * 0.8) * 0.25, 0);
   ship.rotation.set(0, 0, Math.sin(t * 0.6) * 0.05);
   shipGroup.position.set(0, 0, 0);

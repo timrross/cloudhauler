@@ -34,12 +34,13 @@ import { S, holdFree } from '../state.js';
 import { stealableGood } from '../economy.js';
 import { emit } from '../bus.js';
 import {
-  rocks, foes, bolts, slugs, puffs, shards,
-  spawnRock, spawnSlug, spawnBolt, spawnShards, puff, despawn,
+  rocks, foes, bolts, slugs, shards,
+  spawnRock, spawnSlug, spawnBolt, spawnShards, despawn,
   setRockDanger, pulseRockDanger, setGrabberLatched, pulseBargeWeak, setFoeAiming,
   killBargePod, takeBargeCargo
 } from '../scene/entities.js';
-import { flyShip } from '../scene/ship.js';
+import { burst, stepFx } from '../scene/fx.js';
+import { flyShip, setHelm } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, eyePosition, resetLook } from '../scene/camera.js';
 import { updateCockpit } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
@@ -151,7 +152,7 @@ export function stepFlight(dt, t) {
   if (updateFoes(dt, t)) return;
   updateSlugs(dt);
   if (updateBolts(dt)) return;
-  updatePuffs(dt);
+  stepFx(dt);
   updateShards(dt);
 
   // This module owns the airspeed, so it hands it straight to the instruments
@@ -361,6 +362,7 @@ function steer(dt, t) {
   const { ax, ay } = readSteering();
   // Whether she is being asked to climb or dive, for the levelling above.
   pitchHeld = Math.abs(ay) > SHIP.levelPitchBelow;
+  setHelm(ax, ay);
   const look = readLook();
 
   // A coughing engine does not stop the ship, it makes her heavy. The player
@@ -523,7 +525,8 @@ function mineBeam(dt, t) {
   beamChip -= dt;
   if (beamChip <= 0) {
     beamChip = BEAM.chipEvery;
-    puff(rock.position, ORE[u.ore].col, FX.puffBeamChip);
+    // Off the face it is cutting, back toward her.
+    burst('beamChip', beam.to, { colour: ORE[u.ore].col, stone: FX.dust[u.ore], dir: _back.copy(beam.from).sub(beam.to).normalize() });
   }
 
   // It comes apart as it is cut: a few pieces at a time on the way through.
@@ -562,6 +565,7 @@ function fire(dt) {
   // Clear of her own nose, in world coordinates like everything else.
   _v.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
   spawnSlug(_v.x, _v.y, _v.z, _aim);
+  burst('muzzle', _v, { colour: GUN.laser.colour, dir: _aim, vel: _way.copy(shipFwd).multiplyScalar(speed / FX.keepsWay) });
   emit('gun:fire', { x: _v.x, y: _v.y, z: _v.z, level: S.gunLevel, jammed: leg.gunDown > 0 });
 }
 
@@ -661,6 +665,23 @@ function scheduleWaves(dt) {
 /** Scratch for swept tests. Reused every frame, never allocated in the loop. */
 const _prev = new THREE.Vector3();
 const _hitPos = new THREE.Vector3();
+/** Scratch for where a burst is, or which way it goes. */
+const _back = new THREE.Vector3();
+const _way = new THREE.Vector3();
+
+/** How a drifter was moving when it was hit, so its pieces carry on that way. */
+function heading(u) {
+  if (u.latched > 0) return _way.copy(shipFwd).multiplyScalar(speed);
+  return _way.copy(u.dir).multiplyScalar(u.pace || 0);
+}
+
+/** Smoke behind something that is on fire, a puff at a time. */
+function trail(u, dt, at) {
+  u.smoke = (u.smoke || 0) - dt;
+  if (u.smoke > 0) return;
+  u.smoke = FX.trailEvery;
+  burst('trail', at);
+}
 
 /** @returns {boolean} true if the leg ended and the frame must bail out */
 function updateRocks(dt, t) {
@@ -701,7 +722,7 @@ function updateRocks(dt, t) {
     if (range < u.hitR) {
       const bites = leg.rockGrace <= 0;
       _hitPos.copy(o.position);
-      puff(o.position, ORE[u.ore].col, FX.puffRockCrash);
+      burst('rockCrash', o.position, { colour: ORE[u.ore].col, stone: FX.dust[u.ore], size: u.size / FX.rockSize });
       emit('rock:crash', { ore: u.ore, pos: o.position.clone(), damaged: bites });
       despawn(o); rocks.splice(i, 1);
 
@@ -728,6 +749,7 @@ function updateFoes(dt, t) {
       u.sink += B.sinkGravity * dt;
       o.position.addScaledVector(u.dir, B.speed * B.crippled * dt);
       o.position.y -= u.sink * dt;
+      trail(u, dt, _back.copy(o.position).addScaledVector(u.dir, Math.sin(u.sink * 9) * FX.bargeBangReach * 0.7));
       o.rotateZ(B.wreckRoll * dt);
       o.rotateX(-B.wreckPitch * dt);
       if (u.baseY - o.position.y > B.wreckDrop || o.position.distanceTo(shipPos) > FOES.cullRadius) {
@@ -830,6 +852,7 @@ function updateFoes(dt, t) {
 
     const close = Math.max(speed * cfg.closeSpeed, cfg.minClose || 0);
     o.position.addScaledVector(u.dir, close * dt);
+    u.pace = close;
 
     if (u.kind === 'grabber') {
       // It weaves across her line on the way in rather than coming straight
@@ -880,7 +903,8 @@ function updateFoes(dt, t) {
 
       const pos = o.position.clone();
       _hitPos.copy(o.position);
-      puff(o.position, 0xff8a5c, FX.puffRam);
+      burst('ram', _back.copy(o.position).lerp(shipPos, 0.5));
+      burst('foeDie', o.position, { vel: heading(u) });
       despawn(o); foes.splice(i, 1);
       leg.alive--;
       emit('foe:die', { kind: u.kind, pos });
@@ -942,6 +966,7 @@ function stingerGun(o, u, dt) {
     setFoeAiming(o, false);
     // Scattered, so a shot can miss a ship that did nothing. See `spread`.
     spawnBolt(o, u.dir, S_.spread);
+    burst('muzzle', _back.copy(o.position).addScaledVector(u.dir, 2), { colour: FOES.bolt.colour, dir: u.dir, size: 2 });
     emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
     u.cool = S_.fireCoolMin + Math.random() * (S_.fireCoolMax - S_.fireCoolMin);
     return;
@@ -1091,7 +1116,7 @@ function updateBarge(o, dt, t) {
       if (a.pos.distanceToSquared(shipPos) >= (a.r + reach) * (a.r + reach)) continue;
       leg.hitGrace = SHIP.hitGrace;
       _hitPos.copy(a.pos);
-      puff(shipPos, B.clangColour, FX.puffRam);
+      burst('ram', _back.copy(a.pos).sub(shipPos).setLength(reach).add(shipPos));
       if (damage(B.ramDamage, 'ram', _hitPos)) return true;
       break;
     }
@@ -1165,7 +1190,7 @@ function hitBarge(j, k, at) {
 
   if (k < 0) {
     // Armour. No damage, but it has to make a noise or it reads as a bug.
-    puff(at, B.clangColour, FX.puffFoeHit);
+    burst('clang', at, { dir: _back.copy(shipPos).sub(at).normalize() });
     emit('foe:hit', { kind: 'barge', pos: at.clone(), hp: u.hp, blocked: true });
     return;
   }
@@ -1173,13 +1198,13 @@ function hitBarge(j, k, at) {
   const pod = u.pods[k];
   pod.hp--;
   u.hp--;
-  puff(at, 0xbdf5d8, FX.puffFoeHit);
+  burst('foeHit', at, { dir: _back.copy(shipPos).sub(at).normalize(), size: 1.3 });
   emit('foe:hit', { kind: 'barge', pos: at.clone(), hp: u.hp, blocked: false });
   if (pod.hp > 0) return;
 
   u.podsLeft--;
   killBargePod(f, k);
-  puff(pod.pos, 0xff8a5c, B.podBurst);
+  burst('podDie', pod.pos);
 
   if (u.podsLeft > 0) {
     spillCargo(f, B.cargoPerPod);
@@ -1189,7 +1214,10 @@ function hitBarge(j, k, at) {
 
   // The last of them. Everything still in the hopper comes out, and the
   // barge itself goes down into the cloud. See the wreck in `updateFoes`.
-  puff(f.position, 0xff8a5c, B.dieBurst);
+  // One bang after another down the length of her, and not all of her at once.
+  for (const [delay, along, size] of FX.bargeBangs) {
+    burst('bargeDie', _back.copy(f.position).addScaledVector(u.dir, along * FX.bargeBangReach), { delay, size });
+  }
   spillCargo(f, u.cargo);
   emit('foe:die', { kind: 'barge', pos: f.position.clone() });
   S.stats.hostilesDowned++;
@@ -1306,13 +1334,13 @@ function hitHostile(j, pod, at) {
   if (u.kind === 'barge') { hitBarge(j, pod, at); return; }
 
   u.hp--;
-  puff(at, 0xbdf5d8, FX.puffFoeHit);
+  burst('foeHit', at, { dir: _back.copy(shipPos).sub(at).normalize() });
   emit('foe:hit', { kind: u.kind, pos: at.clone(), hp: u.hp, blocked: false });
 
   if (u.hp > 0) return;
 
   const pos = f.position.clone();
-  puff(f.position, 0xff8a5c, FX.puffFoeDie);
+  burst('foeDie', f.position, { vel: heading(u) });
 
   // Shot off the hull with nothing to show for it. This is the save, and it
   // deserves its own event so it can be celebrated properly.
@@ -1348,7 +1376,7 @@ function updateBolts(dt) {
     // line it flew rather than the point it landed on.
     if (sweptHitShip(u.prev, o.position, SHIP.hitRadius + FOES.bolt.hitRadius)) {
       _hitPos.copy(o.position);
-      puff(o.position, FOES.bolt.colour, FX.puffBolt);
+      burst('boltHit', o.position, { colour: FOES.bolt.colour });
       despawn(o); bolts.splice(i, 1);
       // One blow at a time. A bolt that arrives inside the grace of the last
       // is spent on the hull for nothing. See SHIP.hitGrace.
@@ -1374,7 +1402,11 @@ function shootRock(j) {
   const rock = rocks[j];
   const u = rock.userData;
   u.hp--;
-  puff(rock.position, ROCKS.fullColour, FX.puffFoeHit);
+  // Off the near face of it, where the slug went in.
+  _back.copy(shipPos).sub(rock.position).normalize();
+  const near = _hitPos.copy(rock.position).addScaledVector(_back, u.size * 0.85);
+  if (u.hp > 0) burst('rockHit', near, { colour: ORE[u.ore].col, stone: FX.dust[u.ore], dir: _back });
+  else burst('rockBreak', rock.position, { colour: ORE[u.ore].col, stone: FX.dust[u.ore], size: u.size / FX.rockSize });
 
   if (u.hp > 0) {
     spawnShards(rock.position, u.ore, u.size, ROCKS.shards.perBreak, 0);
@@ -1421,30 +1453,6 @@ function updateShards(dt) {
       if (gone >= 1) { despawn(o); shards.splice(i, 1); continue; }
       o.scale.setScalar(u.size * (1 - gone * gone));
     }
-  }
-}
-
-function updatePuffs(dt) {
-  for (let i = puffs.length - 1; i >= 0; i--) {
-    const o = puffs[i];
-    const u = o.userData;
-    u.life -= dt;
-
-    // Positions and velocities are both flat float arrays on a pooled burst,
-    // so this walks two buffers and allocates nothing.
-    const pos = o.geometry.attributes.position;
-    const arr = pos.array;
-    const vel = u.vel;
-    const n = u.count * 3;
-    for (let k = 0; k < n; k += 3) {
-      arr[k] += vel[k] * dt;
-      arr[k + 1] += vel[k + 1] * dt;
-      arr[k + 2] += vel[k + 2] * dt;
-    }
-    pos.needsUpdate = true;
-    o.material.opacity = Math.max(0, u.life / FX.puffLife);
-
-    if (u.life <= 0) { despawn(o); puffs.splice(i, 1); }
   }
 }
 
@@ -1507,6 +1515,12 @@ export function sweptHitShip(prev, pos, rad) {
    INTERACTIONS
    ============================================================ */
 
+/** A chunk the beam has finished with. */
+function broken(rock) {
+  const u = rock.userData;
+  burst('rockBreak', rock.position, { colour: ORE[u.ore].col, stone: FX.dust[u.ore], size: u.size / FX.rockSize });
+}
+
 /** @param {THREE.Mesh} rock */
 function mine(rock) {
   const key = rock.userData.ore;
@@ -1518,10 +1532,10 @@ function mine(rock) {
     S.ore[key] += got;
     S.stats.oreMined += got;
     leg.oreMined += got;
-    puff(rock.position, ORE[key].col, FX.puffRockMine);
+    broken(rock);
     emit('rock:mine', { ore: key, amount: got, pos: rock.position.clone() });
   } else {
-    puff(rock.position, ROCKS.fullColour, FX.puffFoeHit);
+    broken(rock);
     // Said at once when the hold fills, then only now and then. Once full,
     // every chunk mined reports it, so a wreck shedding five loads used to
     // fire five identical toasts that overwrote each other as the reward for

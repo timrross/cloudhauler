@@ -255,26 +255,84 @@ for k in range(4):
         a1, h1, t1 = edge(s1)
         th0, th1 = lerp(0.13, 0.06, s0), lerp(0.13, 0.06, s1)
         M.add(foil((out(s0, a0), h0 - a0), (out(s1, a1), h1 - a1), th0, th1, zc, xn, 1, FIXED), 'trim', 'paint', colour, turn)
-        M.add(foil((out(s0, h0 + 0.03), t0 - h0 - 0.03), (out(s1, h1 + 0.03), t1 - h1 - 0.03), th0, th1, zc, xn, 1, RUDDER), 'trim', 'paint', shade(colour, 0.88), turn)
     # Ribs under the cloth.
     for s in (0.4, 0.56, 0.7):
         a, h, t = edge(s)
         th = lerp(0.13, 0.06, s) + 0.014
         M.add(foil((out(s, a + 0.02), h - a - 0.03), (out(s + 0.018, a + 0.034), h - a - 0.044), th, th, zc, xn, 1, FIXED), 'trim', 'paint', shade(RED, 0.8), turn)
     a, b = edge(0.0)[0], edge(1.0)[0]
-    M.add(tube([out(0, a - 0.004), out(1, b - 0.004), out(1.01, edge(1.0)[2])], 0.02, 6), 'trim', 'bronze', AGED, turn)
+    M.add(tube([out(0, a - 0.004), out(1, b - 0.004), out(1.01, edge(1.0)[1])], 0.02, 6), 'trim', 'bronze', AGED, turn)
     M.add(tube([out(0.2, edge(0)[1] + 0.015), out(1.02, edge(0)[1] + 0.015)], 0.022, 8), 'trim', 'bronze', AGED, turn)
-    # A fillet where she meets the bag, and the horn her rudder is pulled by.
+    # A fillet where she meets the bag, as far aft as the hinge.
     tall = E['squash'] if k % 2 == 0 else 1
     rise = (SPAN - F['rootIn']) / F['sweep']
     comes_out = min(z for z in (FZ + i * 0.01 for i in range(81)) if F['rootIn'] + (z - FZ) * rise >= girth(z / L + 0.5) * tall)
-    zs_f = [lerp(comes_out - 0.06, 3.5, i / 6) for i in range(7)]
+    zs_f = [lerp(comes_out - 0.06, edge(0)[1], i / 6) for i in range(7)]
     for s in (-1, 1):
         path = []
         for z in zs_f:
             path.append(V(s * lerp(0.02, 0.05, ramp(z, comes_out - 0.06, comes_out + 0.3)), girth(z / L + 0.5) * tall + 0.004, z))
         M.add(tube(path, [0.008, 0.028, 0.038, 0.04, 0.036, 0.028, 0.01], 6), 'trim', 'paint', shade(RED, 0.9), turn)
-        M.add(tube([out(0.5, h + 0.03) + V(s * 0.03, 0, 0), out(0.5, h + 0.06) + V(s * 0.13, 0, 0)], [0.022, 0.012], 5), 'trim', 'iron', STEEL, turn)
+
+
+def tail_flap(node, tall):
+    """
+    What is hinged to the back of a fin: a rudder on the upright pair, an
+    elevator on the level pair. ONE OF EACH, lying at the origin with its
+    hinge up the y axis and reaching aft, because the game hangs two of each
+    and swings them (see `flaps` in ship.js). `tall` is the bag's height there
+    as a share of its width, since its foot is cut to clear the tail cone.
+    """
+    hinge = edge(0)[1]
+    zc, xn = V(0, 0, 1), V(1, 0, 0)
+
+    def at(s, f):
+        """`s` of the way out the fin, `f` of the way aft from the hinge."""
+        return V(0, lerp(F['rootIn'], SPAN, s), lerp(0.03, edge(s)[2] - hinge, f))
+
+    def foot(f):
+        z = hinge + lerp(0.03, edge(0.4)[2] - hinge, f)
+        return (girth(z / L + 0.5) * tall + 0.075 - F['rootIn']) / (SPAN - F['rootIn'])
+
+    def thick(s):
+        return lerp(0.13, 0.06, s)
+
+    def dark(c):
+        # In the shade of the fin at the hinge, and of the bag at the foot.
+        def of(p):
+            low = foot(min(1, max(0, p.z / 0.45))) * (SPAN - F['rootIn']) + F['rootIn']
+            return shade(c, 0.88 * (1 - 0.42 * ramp(p.z, 0.1, 0.02)) * (1 - 0.25 * ramp(p.y - low, 0.16, 0.0)))
+        return of
+    # From its slanted foot out to the band, and then square to the hinge.
+    for s0, s1, colour in ((None, 0.72, RED), (0.72, 0.84, CREAM), (0.84, 1.0, RED)):
+        rows = []
+        for u in (0, 0.35, 0.7, 1):
+            top, bot = [], []
+            for f, k in RUDDER:
+                s = lerp(foot(f) if s0 is None else s0, s1, u)
+                p, half = at(s, f), xn * (k * thick(s) / 2)
+                top.append(p + half)
+                bot.append(p - half)
+            rows.append(top + bot[::-1])
+        M.add(solid(rows), node, 'paint', dark(colour))
+    for s in (0.56, 0.7):
+        rows = []
+        for ss in (s, s + 0.018):
+            top, bot = [], []
+            for f, k in RUDDER:
+                p, half = at(ss, f * 0.985), xn * (k * thick(ss) / 2 + 0.007)
+                top.append(p + half)
+                bot.append(p - half)
+            rows.append(top + bot[::-1])
+        M.add(solid(rows), node, 'paint', dark(shade(RED, 0.9)))
+    # Bound round its edge, and the horns the control lines pull it by.
+    M.add(tube([at(1.01, 0.02), at(1.01, 1), at(foot(1), 1)], 0.013, 5), node, 'paint', AGED)
+    for s in (-1, 1):
+        M.add(tube([at(0.6, 0) + V(s * 0.03, 0, 0), at(0.6, 0.08) + V(s * 0.13, 0, 0)], [0.022, 0.012], 5), node, 'paint', STEEL)
+
+
+tail_flap('rudder', E['squash'])
+tail_flap('elevator', 1)
 
 
 # ------------------------------------------------------------ the keel girder
@@ -548,16 +606,58 @@ def wing_at(t):
 
 
 zc, up = V(0, 0, 1), V(0, 1, 0)
-for t0, t1, colour in ((INBOARD, 0, CREAM), (0, 0.8, CREAM), (0.8, 0.88, RED), (0.88, 1.0, CREAM)):
+# Where she is cut away for the aileron: a panel each side of the engine, which
+# sits on the wing between them, and both on the one hinge.
+CUT, PANELS = 0.74, ((0.13, 0.335), (0.85, 0.95))
+WHOLE = ((0, 0.0), (0.06, 0.55), (0.3, 1.0), (0.65, 0.8), (1.0, 0.12))
+AHEAD = ((0, 0.0), (0.06, 0.55), (0.3, 1.0), (0.65, 0.8), (CUT - 0.008, 0.63))
+AFT = ((CUT + 0.018, 0.42), (CUT + 0.035, 0.58), (1.0, 0.12))
+for t0, t1, colour, prof in ((INBOARD, 0.12, CREAM, WHOLE), (0.12, 0.345, CREAM, AHEAD), (0.345, 0.8, CREAM, WHOLE),
+                             (0.8, 0.84, RED, WHOLE), (0.84, 0.88, RED, AHEAD), (0.88, 1.0, CREAM, AHEAD)):
     a, ca, ta = wing_at(t0)
     b, cb, tb = wing_at(t1)
-    M.add(foil((a, ca), (b, cb), ta, tb, zc, up, 1), 'trim', 'paint', colour, both=True)
+    M.add(foil((a, ca), (b, cb), ta, tb, zc, up, 1, prof), 'trim', 'paint', colour, both=True)
 for t in (0.14, 0.3, 0.74):
     a, ca, ta = wing_at(t)
     b, cb, tb = wing_at(t + 0.022)
-    M.add(foil((a - zc * 0.006, ca + 0.01), (b - zc * 0.006, cb + 0.01), ta + 0.018, tb + 0.018, zc, up, 1), 'trim', 'paint', rgb(P['rib']), both=True)
-# The aileron, split from the wing by its hinge.
-M.add(tube([wing_at(0.12)[0] + zc * (wing_at(0.12)[1] * 0.74) + up * 0.055, wing_at(0.97)[0] + zc * (wing_at(0.97)[1] * 0.74) + up * 0.026], 0.012, 5), 'trim', 'brass', BRASS, both=True)
+    M.add(foil((a - zc * 0.006, ca + 0.01), (b - zc * 0.006, cb + 0.01), ta + 0.018, tb + 0.018, zc, up, 1, AHEAD if t < 0.345 else WHOLE), 'trim', 'paint', rgb(P['rib']), both=True)
+
+
+def hinge_of(name, a, b):
+    """
+    A flap lies at the origin, moved but not turned, so the game must know
+    where to hang it and which way its hinge runs. That is `flaps` in data.js,
+    and if a wing is changed there without it, this says what to put.
+    """
+    way = (b - a).normalized()
+    says = SHIP['flaps'][name]
+    if (V(*says['at']) - a).length > 0.004 or (V(*says['along']) - way).length > 0.004:
+        raise SystemExit(f"airship: SHIP.flaps.{name} should be at {[round(x, 3) for x in a]}, along {[round(x, 3) for x in way]}")
+    return Matrix.Translation(-a)
+
+
+def aft_of(t):
+    a, c, _ = wing_at(t)
+    return a + zc * (c * CUT)
+
+
+swing = hinge_of('aileron', aft_of(PANELS[0][0]), aft_of(PANELS[1][1]))
+for t0, t1 in PANELS:
+    M.add(tube([aft_of(t0) + up * wing_at(t0)[2] * 0.33, aft_of(t1) + up * wing_at(t1)[2] * 0.33], 0.01, 5), 'trim', 'brass', BRASS, both=True)
+    stripe = ((t0, t1, CREAM),) if t1 < 0.5 else ((t0, 0.88, RED), (0.88, t1, CREAM))
+    for s0, s1, colour in stripe:
+        a, ca, ta = wing_at(s0)
+        b, cb, tb = wing_at(s1)
+        M.add(foil((a, ca), (b, cb), ta, tb, zc, up, 1, AFT), 'aileron', 'paint',
+              lambda p, c=colour: shade(c, 0.92 * (1 - 0.4 * ramp(p.z - (aft_of(t0).z), 0.08, 0.02))), swing, local=True)
+    for s in ((0.16, 0.3) if t1 < 0.5 else ()):
+        a, ca, ta = wing_at(s)
+        b, cb, tb = wing_at(s + 0.022)
+        M.add(foil((a, ca + 0.004), (b, cb + 0.004), ta + 0.018, tb + 0.018, zc, up, 1, AFT), 'aileron', 'paint', shade(rgb(P['rib']), 0.9), swing)
+    # The horn on top, and the rod that works it from inside the wing.
+    a, c, th = wing_at((t0 + t1) / 2)
+    root = a + zc * (c * (CUT + 0.05)) + up * th * 0.2
+    M.add(tube([root, root + up * 0.085 + zc * 0.01], [0.016, 0.009], 5), 'aileron', 'paint', STEEL, swing)
 M.add(tube([wing_at(0)[0] - V(0.08, 0, 0), wing_at(0)[0], wing_at(1)[0], wing_at(1)[0] - V(0.03, 0, 0.01)], 0.022, 8), 'trim', 'bronze', AGED, both=True)
 # A fillet round the root, following her side.
 root = [(z, station(z)[0]) for z in (lerp(le0 - 0.03, le0 + T['wingChord'] + 0.02, i / 9) for i in range(10))]
@@ -585,19 +685,22 @@ def fin_at(s):
     return tip + V(lerp(0, 0.05, s), 0.0 + y, lerp(-0.02, 0.3, s) + front), chord - front - back, lerp(0.075, 0.045, s)
 
 
+hinge = [fin_at(s)[0] + zc * (fin_at(s)[1] * 0.69) for s in (0.01, 0.99)]
+hung = hinge_of('winglet', *hinge)
 for ss, colour in (((0, 0.05, 0.1, 0.16, 0.38, 0.6), RED), ((0.6, 0.74), CREAM), ((0.74, 0.8, 0.88, 0.95, 1.0), RED)):
-    for prof, k in ((FIN, 1), (FLAP, 0.86)):
-        M.add(loft([fin_at(s) for s in ss], zc, V(1, 0, 0), prof), 'trim', 'paint', shade(colour, k), both=True)
+    M.add(loft([fin_at(s) for s in ss], zc, V(1, 0, 0), FIN), 'trim', 'paint', colour, both=True)
+    M.add(loft([fin_at(s) for s in ss], zc, V(1, 0, 0), FLAP), 'winglet', 'paint', shade(colour, 0.8), hung)
 for s in (0.2, 0.36, 0.52):
     M.add(loft([(a + zc * 0.004, c, t + 0.016) for a, c, t in (fin_at(s), fin_at(s + 0.035))], zc, V(1, 0, 0), FIN), 'trim', 'paint', shade(RED, 0.78), both=True)
-hinge = [fin_at(s)[0] + zc * (fin_at(s)[1] * 0.69) for s in (0.01, 0.99)]
 M.add(tube(hinge, 0.013, 6), 'trim', 'bronze', AGED, both=True)
 rim = [fin_at(s)[0] for s in (0, 0.05, 0.1, 0.16, 0.8, 0.88, 0.95, 1.0)]
-rim = [fin_at(0)[0] + zc * fin_at(0)[1]] + rim + [fin_at(1)[0] + zc * fin_at(1)[1]]
+rim = [fin_at(0)[0] + zc * fin_at(0)[1] * 0.68] + rim + [fin_at(1)[0] + zc * fin_at(1)[1] * 0.68]
 M.add(tube(rim, 0.015, 6), 'trim', 'bronze', AGED, both=True)
+rim = [fin_at(0)[0] + zc * fin_at(0)[1] * 0.72] + [fin_at(s)[0] + zc * fin_at(s)[1] for s in (0, 0.08, 0.16, 0.8, 0.9, 1.0)] + [fin_at(1)[0] + zc * fin_at(1)[1] * 0.72]
+M.add(tube(rim, 0.011, 5), 'winglet', 'paint', AGED, hung)
 q, c, _ = fin_at(0.42)
 horn = q + zc * (c * 0.74)
-M.add(tube([horn, horn + V(0.1, 0, 0.0)], [0.022, 0.01], 5), 'trim', 'iron', STEEL, both=True)
+M.add(tube([horn, horn + V(0.1, 0, 0.0)], [0.022, 0.01], 5), 'winglet', 'paint', STEEL, hung)
 M.add(tube([horn + V(0.09, 0, 0), q + V(0.035, 0, c * 0.2)], 0.006, 4), 'trim', 'iron', STEEL, both=True)
 q, c, _ = fin_at(1.0)
 top = q + zc * (c * 0.4)
@@ -805,10 +908,16 @@ VERDIGRIS, OIL, RUST = rgb(0x4c5236), rgb(0x241a10), rgb(0x7a4322)
 STACKS = V(0, station(1.5)[1] + 0.4, 1.9)
 
 
+FLAPS = ('rudder', 'elevator', 'aileron', 'winglet')
+
+
 def weather(c, at, n, sky, node, mat):
     """What the years have done, by where on her a thing is."""
     if node == 'prop':
         return c
+    if node in FLAPS:
+        # Not where it will hang, so nothing here that goes by place.
+        return shade(c, 1 + (noise.noise(at * 3.7) * 0.5 + noise.noise(at * 11.3) * 0.3) * 0.22)
     x, y, z = abs(at.x), at.y, at.z
     rough = noise.noise(at * 3.7) * 0.5 + noise.noise(at * 11.3) * 0.3
     if mat == 'canvas':
@@ -841,4 +950,4 @@ def weather(c, at, n, sky, node, mat):
     return c
 
 
-M.finish(os.path.join(out_dir, 'airship.glb'), ao_reach=1.1, ao_strength=0.8, alone=('prop',), whole=('bag',), weather=weather)
+M.finish(os.path.join(out_dir, 'airship.glb'), ao_reach=1.1, ao_strength=0.8, alone=('prop', *FLAPS), whole=('bag',), weather=weather)

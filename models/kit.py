@@ -22,7 +22,7 @@ from mathutils.bvhtree import BVHTree
 TAU = math.pi * 2
 # The materials with a grain. The rest get no coordinates for one, because a
 # seam in the coordinates is a second copy of every corner along it.
-GRAINED = {'canvas', 'paint', 'shell', 'frame'}
+GRAINED = {'canvas', 'paint', 'shell', 'frame', 'stone'}
 # Lit from inside, so no shade and no dirt.
 LIT = {'glow', 'lens'}
 
@@ -93,7 +93,9 @@ def solid(rows):
 def lathe(profile, seg=16, squash=1.0, loop=False):
     """Spin [z, r] about z. `loop` joins the last to the first, for a wall."""
     prof = list(profile) + ([profile[0]] if loop else [])
-    rows = [[V(math.cos(a) * max(r, 1e-4), math.sin(a) * max(r, 1e-4) * squash, z)
+    # A tip is a hair wide and not a point, and small enough that `add` closes
+    # it even on a model built four times life size, as the cabin is.
+    rows = [[V(math.cos(a) * max(r, 1e-5), math.sin(a) * max(r, 1e-5) * squash, z)
              for a in (j / seg * TAU for j in range(seg))] for z, r in prof]
     pts, faces = grid(rows, close=True)
     return pts, faces, [i // seg + 1 for i in range(len(faces))]
@@ -347,7 +349,11 @@ class Model:
         p, f = drain(bm)
         if flat:
             self.flat.add(self.shapes)
-        self.made[self.shapes] = sys._getframe(2 if sys._getframe(1).f_code is self.add.__code__ else 1).f_lineno
+        # Whose line it was, past any helper that only passes shapes along.
+        frame = sys._getframe(1)
+        while frame.f_code.co_name in ('add', 'put'):
+            frame = frame.f_back
+        self.made[self.shapes] = frame.f_lineno
         bit = self.bits.setdefault((node, mat), {'p': [], 'f': [], 'c': [], 'uv': [], 'band': [], 'from': []})
         bit['band'] += kept
         base = len(bit['p'])
@@ -366,7 +372,7 @@ class Model:
         for p, n in zip(points, normals):
             self.add(lathe([(0, r), (r * 0.8, 0)], 5), node, mat, colour, aim(p, n), closed=False)
 
-    def finish(self, path, ao_reach=1.0, ao_strength=0.85, rays=72, grime=0.12, alone=(), whole=(), weather=None):
+    def finish(self, path, ao_reach=1.0, ao_strength=0.85, rays=72, grime=0.12, alone=(), whole=(), weather=None, crease=34):
         """
         Build the meshes, bake the shade into their colours, and export.
         `weather(colour, at, normal, open, node, mat)` has the last word on a
@@ -374,6 +380,7 @@ class Model:
 
         `alone` are nodes that move, so nothing shades them but themselves.
         `whole` are nodes sometimes seen without the rest.
+        `crease` is the bend, in degrees, past which an edge is drawn sharp.
         """
         bpy.ops.wm.read_factory_settings(use_empty=True)
         objs = []
@@ -383,7 +390,7 @@ class Model:
             me.from_pydata(bit['p'], [], bit['f'])
             for poly in me.polygons:
                 poly.use_smooth = True
-            me.set_sharp_from_angle(angle=math.radians(34))
+            me.set_sharp_from_angle(angle=math.radians(crease))
             meets = {}
             for poly, band in zip(me.polygons, bit['band']):
                 for key in poly.edge_keys:

@@ -2,54 +2,51 @@
  * The models, unpacked.
  *
  * They are built in Blender by the scripts in models/, and arrive here as
- * text in src/models/packed.js: see models/build.mjs for why. Unpacking is
- * plain arithmetic, done at once and with nothing to wait for, so it works
- * from a double clicked file and in the test harness alike.
+ * text in src/models/packed.js: see models/build.mjs for why, and
+ * models/unsqueeze.js for how. Unpacking is done at once and with nothing to
+ * wait for, so it works from a double clicked file and in the test harness
+ * alike. The browser's own way of inflating is no use here: it makes you wait.
  */
 
 import { BufferAttribute, BufferGeometry } from 'three';
+// Named by its path, because the pages opened without building know three by one name only.
+import { inflateSync } from '../../node_modules/three/examples/jsm/libs/fflate.module.js';
 import { PACKED } from '../models/packed.js';
-
-function bytesOf(text) {
-  const raw = atob(text), out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out.buffer;
-}
-
-function unpack(m) {
-  const g = new BufferGeometry();
-  const p = new Int16Array(bytesOf(m.p)), pos = new Float32Array(p.length);
-  for (let i = 0; i < p.length; i++) pos[i] = p[i] / 32767 * m.reach;
-  const c = new Uint8Array(bytesOf(m.c)), col = new Float32Array(c.length);
-  for (let i = 0; i < c.length; i++) col[i] = (c[i] / 255) ** 2;
-  g.setAttribute('position', new BufferAttribute(pos, 3));
-  g.setAttribute('normal', new BufferAttribute(new Int8Array(bytesOf(m.q)), 3, true));
-  g.setAttribute('color', new BufferAttribute(col, 3));
-  // Only what wears a grain has coordinates for one.
-  if (m.t) {
-    const t = new Int16Array(bytesOf(m.t)), uv = new Float32Array(t.length);
-    for (let i = 0; i < t.length; i++) uv[i] = t[i] / 32767 * m.far;
-    g.setAttribute('uv', new BufferAttribute(uv, 2));
-  }
-  g.setIndex(new BufferAttribute(new Uint16Array(bytesOf(m.i)), 1));
-  g.computeBoundingSphere();
-  return g;
-}
+import { bytesOf, unsqueeze } from '../models/unsqueeze.js';
 
 const shelf = {};
 
+/** Every piece of one model. They are packed together, so they come together. */
+function unpack(model) {
+  const m = PACKED[model], sum = list => list.reduce((a, b) => a + b, 0);
+  const small = bytesOf(m.text, sum(m.squeezed)), full = new Uint8Array(sum(m.lanes));
+  let from = 0, to = 0;
+  m.lanes.forEach((n, i) => {
+    if (n) inflateSync(small.subarray(from, from + m.squeezed[i]), { out: full.subarray(to, to + n) });
+    from += m.squeezed[i]; to += n;
+  });
+  const pieces = unsqueeze(full, m);
+  for (const name in pieces) {
+    const p = pieces[name], g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(p.position, 3));
+    g.setAttribute('normal', new BufferAttribute(p.normal, 3, true));
+    g.setAttribute('color', new BufferAttribute(p.color, 3));
+    if (p.uv) g.setAttribute('uv', new BufferAttribute(p.uv, 2));
+    g.setIndex(new BufferAttribute(p.index, 1));
+    g.computeBoundingSphere();
+    shelf[model + '/' + name] = g;
+  }
+}
+
 /**
- * One piece of a model. Unpacked the first time and shared after that.
+ * One piece of a model. Its model is unpacked the first time, and shared after that.
  * @param {string} model the .glb it is in
  * @param {string} piece "node.material", as it is named in Blender
  * @returns {BufferGeometry}
  */
 export function modelPiece(model, piece) {
   const key = model + '/' + piece;
-  if (!shelf[key]) {
-    const m = PACKED[model] && PACKED[model][piece];
-    if (!m) throw new Error('models: there is no ' + key + '. Run npm run models.');
-    shelf[key] = unpack(m);
-  }
+  if (!shelf[key] && PACKED[model]) unpack(model);
+  if (!shelf[key]) throw new Error('models: there is no ' + key + '. Run npm run models.');
   return shelf[key];
 }

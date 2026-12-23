@@ -264,5 +264,17 @@ export function renderPost() {
   renderer.autoClear = autoClear;
 }
 
+/**
+ * Have the sun's shafts ready. They are the one pass that is left out until
+ * the sun is on the glass, so without this the first look at it is late.
+ */
+export function warmPost() {
+  if (!enabled) return;
+  fit();
+  mats.shaft.uniforms.tSrc.value = blurB.texture;
+  draw(mats.shaft, shaft);
+  renderer.setRenderTarget(null);
+}
+
 /** Whether the light is being added on this machine, for the checks. */
 export function postEnabled() { return enabled; }

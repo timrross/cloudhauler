@@ -14,14 +14,16 @@ import { initAudio } from './audio.js';
 
 import { initScene, renderer, scene, camera } from './scene/setup.js';
 import { buildSky, updateSky } from './scene/sky.js';
-import { buildShip, spinProps, setThrust, idleFloat } from './scene/ship.js';
+import { buildShip, spinProps, moveFlaps, setThrust, idleFloat } from './scene/ship.js';
 import { buildCockpit, updateCockpit } from './scene/cockpit.js';
 import { buildStation, updateStation } from './scene/station.js';
 import { buildWaypoint, updateWaypoint, hideWaypoint } from './scene/waypoint.js';
 import { buildThreats, updateThreats, hideThreats } from './scene/threats.js';
+import { buildFx } from './scene/fx.js';
 import { buildBeam, updateBeam, hideBeam } from './scene/beam.js';
 import { buildReticle, updateReticle, resetReticle } from './scene/reticle.js';
 import { buildPost, renderPost } from './scene/post.js';
+import { warmStep, finishWarming, warmLeft } from './scene/warm.js';
 import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
 import { initInput, releaseAll, clearPointerAim } from './flight/input.js';
@@ -52,6 +54,7 @@ function boot() {
   buildWaypoint();
   buildThreats();
   buildBeam();
+  buildFx();
   buildReticle();
   buildPost();
   initInput();
@@ -92,7 +95,7 @@ function boot() {
   // Development hook. Handy for poking at the scene from the console, and
   // harmless in the shipped build.
   window.CH = {
-    S, scene, camera, bus: { on, emit }, tutorial: Tutorial,
+    S, scene, camera, renderer, warmLeft, bus: { on, emit }, tutorial: Tutorial,
     leg: currentLeg, airspeed, throttleFrac
   };
 
@@ -120,6 +123,7 @@ export function goDock() {
 
 function castOff() {
   if (!S.mission) { toast('TAKE A JOB FIRST', 'bad'); return; }
+  finishWarming();
   resetFlight();
   resetHUD();
   resetReticle();
@@ -163,6 +167,7 @@ function tick() {
   // from astern the throttle can be read off the back of the ship.
   const way = flying ? throttleFrac() : 0;
   spinProps(dt, SHIP.propIdle + (SHIP.propFull - SHIP.propIdle) * way);
+  moveFlaps(dt);
   setThrust(way, t);
   // The dock reads the leg clock itself, so it needs no help from the modes.
   updateStation(t);
@@ -209,6 +214,9 @@ function tick() {
    * tearing past the glass.
    */
   updateSky(dt, S.mode === 'flight', throttleFrac());
+
+  // While there is nothing to fly, have the next leg's things ready.
+  if (S.mode !== 'flight') warmStep();
 
   renderer.render(scene, camera);
   // Sun shafts and bloom, added to the picture just drawn. Does nothing on

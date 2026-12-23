@@ -1,7 +1,8 @@
 /*
- * Build the models. `npm run models`
+ * Build the models. `npm run models`, or `npm run models -- ore` for only the
+ * scripts, or the one ore, with that in the name.
  *
- *   src/data.js  ->  Blender (airship.py, drifters.py)  ->  models/*.glb
+ *   src/data.js  ->  Blender (airship.py, cabin.py, drifters.py, ore.py)  ->  models/*.glb
  *                ->  src/models/packed.js
  *
  * The .glb files are the models. They open in Blender or anything else, and
@@ -10,8 +11,9 @@
  *
  * WHY THEY ARE PACKED. The game ships as one file that is double clicked, so
  * it cannot fetch anything, and the enemies' shapes are wanted the moment
- * entities.js loads, by the test harness as well. So each mesh is squeezed to
- * small whole numbers and written into a module as text. See scene/models.js.
+ * entities.js loads, by the test harness as well. So they are squeezed hard and
+ * written into a module as text. squeeze.mjs does it, src/models/unsqueeze.js
+ * undoes it, and scene/models.js hands out what it gets back.
  */
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,6 +22,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import * as D from '../src/data.js';
+import { squeeze } from './squeeze.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BLENDER = process.env.BLENDER || '/Applications/Blender.app/Contents/MacOS/Blender';
@@ -27,15 +30,18 @@ const BLENDER = process.env.BLENDER || '/Applications/Blender.app/Contents/MacOS
 if (process.argv[2] !== 'pack') {
   const tmp = mkdtempSync(join(tmpdir(), 'hauler-models-'));
   const facts = join(tmp, 'facts.json');
-  writeFileSync(facts, JSON.stringify({ SHIP: D.SHIP, COCKPIT: D.COCKPIT, CAMERA: D.CAMERA, BEAM: D.BEAM, FOES: D.FOES }));
+  writeFileSync(facts, JSON.stringify({ SHIP: D.SHIP, COCKPIT: D.COCKPIT, CAMERA: D.CAMERA, BEAM: D.BEAM, FOES: D.FOES, ROCKS: D.ROCKS, ORE: D.ORE }));
   try {
-    await Promise.all(['airship.py', 'drifters.py'].map(async script => {
+    const jobs = [['airship.py'], ['cabin.py'], ['drifters.py'], ...D.ORE_KEYS.map(k => ['ore.py', k])];
+    const wanted = jobs.filter(j => !process.argv[2] || j.join(' ').includes(process.argv[2]));
+    if (!wanted.length) throw new Error('nothing to build is called ' + process.argv[2]);
+    await Promise.all(wanted.map(async ([script, ...which]) => {
       const { stdout } = await promisify(execFile)(BLENDER, ['--background', '--factory-startup', '--python-exit-code', '1',
-        '--python', join(HERE, script), '--', facts, HERE], { maxBuffer: 1 << 26 });
+        '--python', join(HERE, script), '--', facts, HERE, ...which], { maxBuffer: 1 << 26 });
       console.log(stdout.split('\n').filter(l => l.startsWith('MODEL')).join('\n'));
     }));
   } catch (e) {
-    console.error((e.stdout || '').slice(-1500) + (e.stderr || '').slice(-3000));
+    console.error(e.stderr === undefined ? e.message : (e.stdout || '').slice(-1500) + (e.stderr || '').slice(-3000));
     process.exit(1);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
@@ -62,12 +68,11 @@ function readGlb(file) {
   return { json, get };
 }
 
-const b64 = typed => Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength).toString('base64');
 const packed = {};
-let bytes = 0;
+let chars = 0, corners = 0;
 for (const file of readdirSync(HERE).filter(f => f.endsWith('.glb')).sort()) {
   const { json, get } = readGlb(join(HERE, file));
-  const model = packed[file.replace('.glb', '')] = {};
+  const pieces = {};
   for (const node of json.nodes) {
     if (node.mesh === undefined) continue;
     if (node.translation || node.rotation || node.scale || node.matrix) {
@@ -75,25 +80,22 @@ for (const file of readdirSync(HERE).filter(f => f.endsWith('.glb')).sort()) {
     }
     for (const prim of json.meshes[node.mesh].primitives) {
       const A = prim.attributes;
-      const pos = get(A.POSITION), nor = get(A.NORMAL), uv = get(A.TEXCOORD_0), col = get(A.COLOR_0), idx = get(prim.indices);
+      const pos = get(A.POSITION), col = get(A.COLOR_0), idx = get(prim.indices);
       if (pos.count > 65535) throw new Error(`${file}: ${node.name} has ${pos.count} vertices, and 65535 is the most`);
-      let reach = 0; for (const v of pos.data) reach = Math.max(reach, Math.abs(v));
-      let far = 1e-6; for (const v of uv.data) far = Math.max(far, Math.abs(v));
-      const p = new Int16Array(pos.count * 3), n = new Int8Array(pos.count * 3), t = new Int16Array(pos.count * 2), c = new Uint8Array(pos.count * 3);
-      for (let i = 0; i < p.length; i++) { p[i] = Math.round(pos.data[i] / reach * 32767); n[i] = Math.round(nor.data[i] * 127); }
-      for (let i = 0; i < t.length; i++) t[i] = Math.round(uv.data[i] / far * 32767);
+      const c = new Uint8Array(pos.count * 3);
       // Square rooted, because eight bits of linear light is all steps in the dark end.
       for (let i = 0; i < pos.count; i++) for (let k = 0; k < 3; k++) c[i * 3 + k] = Math.round(Math.sqrt(Math.min(1, Math.max(0, col.data[i * col.w + k]))) * 255);
-      const mesh = { reach: +reach.toFixed(6), p: b64(p), q: b64(n), c: b64(c), i: b64(Uint16Array.from(idx.data)) };
-      if (far > 1e-5) { mesh.far = +far.toFixed(6); mesh.t = b64(t); }
-      model[node.name] = mesh;
-      bytes += JSON.stringify(mesh).length;
+      pieces[node.name] = { pos: pos.data, nor: get(A.NORMAL).data, uv: get(A.TEXCOORD_0).data, col: c, index: idx.data };
       console.log(`  ${file.padEnd(14)} ${node.name.padEnd(16)} ${String(pos.count).padStart(6)} vertices ${String(idx.count / 3).padStart(6)} triangles`);
+      corners += pos.count;
     }
   }
+  const model = packed[file.replace('.glb', '')] = squeeze(pieces);
+  chars += model.text.length;
+  console.log(`  ${file.padEnd(14)} ${(model.text.length / 1024).toFixed(0)} kB, to 1/${model.grid} of a unit`);
 }
 mkdirSync(join(HERE, '../src/models'), { recursive: true });
 writeFileSync(join(HERE, '../src/models/packed.js'),
   '// Built from models/*.glb by `npm run models`. Do not edit.\n' +
-  'export const PACKED = ' + JSON.stringify(packed, null, 1) + ';\n');
-console.log(`packed ${(bytes / 1024).toFixed(0)} kB into src/models/packed.js`);
+  'export const PACKED = {\n' + Object.entries(packed).map(([k, m]) => JSON.stringify(k) + ': ' + JSON.stringify(m)).join(',\n') + '\n};\n');
+console.log(`packed ${(chars / 1024).toFixed(0)} kB into src/models/packed.js, ${(chars / corners).toFixed(1)} letters to a vertex`);

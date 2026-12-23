@@ -5,20 +5,26 @@
  * `npm run shots` photographs a fixed set of views with it. By hand, run
  * `npm run dev` and open /.harness/viewer.html?what=ship&yaw=40&pitch=10&dist=12
  *
- *   what    ship | stinger | grabber | barge | ferrite | cobalt | aetherite | ores
+ *   what    ship | stinger | grabber | barge | ferrite | cobalt | aetherite | ores | cabin | fx
  *   yaw     degrees round from dead astern, pitch above it, dist away
  *   way     throttle, 0 to 1      aim=1 a stinger winding up, latch=1 a grabber on
+ *   fx      kind=foeDie: a burst, seen at each of at=0.05,0.2,0.6 seconds, side by side
  *   v       which chunk of an ore, 0 to 1, and turn, degrees it is turned round
  *   n       that many different ones in a row, danger=1 lit up, bits=1 broken up
  *   ores    is one of each, side by side
+ *   cabin   from the pilot's eye: yaw is where they look, positive to the left, and
+ *           pitch up. dist leans back from there, x y z move the eye. hull=0.3 is
+ *           how much hull is left, work=1 lights the benches
  */
 import * as THREE from 'three';
 import { initScene, renderer, scene, camera } from '../src/scene/setup.js';
 import { buildSky, updateSky } from '../src/scene/sky.js';
-import { buildShip, shipGroup, spinProps, setThrust, setExteriorVisible } from '../src/scene/ship.js';
-import { buildCockpit, setCabinView } from '../src/scene/cockpit.js';
-import { ORE_KEYS } from '../src/data.js';
+import { buildShip, shipGroup, spinProps, setHelm, moveFlaps, setThrust, setExteriorVisible } from '../src/scene/ship.js';
+import { buildCockpit, setCabinView, updateCockpit } from '../src/scene/cockpit.js';
+import { ORE, ORE_KEYS, CAMERA, FX } from '../src/data.js';
+import { S } from '../src/state.js';
 import { buildPost, renderPost } from '../src/scene/post.js';
+import * as entities from '../src/scene/entities.js';
 import { spawnFoe, setFoeAiming, setGrabberLatched, spawnRock, setRockDanger, spawnShards } from '../src/scene/entities.js';
 
 const q = new URLSearchParams(location.search);
@@ -27,8 +33,15 @@ const what = q.get('what') || 'ship';
 
 initScene(document.body);
 buildSky(); buildShip(); buildCockpit(); buildPost();
-setCabinView(false);
-setExteriorVisible(true);
+const inside = what === 'cabin';
+setCabinView(inside);
+setExteriorVisible(!inside);
+if (inside) {
+  S.hull = S.hullMax * num('hull', 1);
+  S.hold = 24;
+  S.ore.ferrite = num('ore', 5); S.ore.cobalt = num('ore', 3); S.ore.aetherite = num('ore', 4);
+  S.mode = q.get('work') ? 'flight' : 'dock';
+}
 
 /** Do something with the dice loaded, so the same picture is taken every time. */
 function fixed(roll, fn) {
@@ -42,7 +55,22 @@ function showRock(ore, v, x) {
   const rock = fixed(Math.min(0.999, v), () => spawnRock(x, 0, 0, ore));
   rock.scale.setScalar(num('size', 1.35));
   rock.rotation.set(0.35, num('turn', 0) * Math.PI / 180 + v * 5, 0.2);
-  if (q.get('danger')) setRockDanger(rock, true);
+  if (q.get('danger')) {
+    setRockDanger(rock, true);
+    for (const m of [].concat(rock.material)) m.emissiveIntensity = num('danger', 1);
+  }
+}
+
+/** What each burst was before there was scene/fx.js, for the picture of before. */
+function oldBurst(kind, pos, ore, sec) {
+  const col = ORE[ore].col;
+  const [c, n] = { foeDie: [0xff8a5c, 26], podDie: [0xff8a5c, 26], bargeDie: [0xff8a5c, 40], foeHit: [0xbdf5d8, 8], clang: [0xffd9a0, 8],
+    boltHit: [0xff6a9a, 10], ram: [0xff8a5c, 20], rockCrash: [col, 14], rockBreak: [col, 22], rockHit: [0xe8c27a, 8], beamChip: [col, 3] }[kind];
+  let s = 7;
+  const p = fixed(() => (s = (s * 16807) % 2147483647) / 2147483647, () => entities.puff(pos, c, n));
+  const a = p.geometry.attributes.position.array;
+  for (let i = 0; i < n * 3; i++) a[i] += p.userData.vel[i] * sec;
+  p.material.opacity = Math.max(0, 1 - sec / 0.7);
 }
 
 let look = new THREE.Vector3(0, 0.6, 0);
@@ -59,7 +87,28 @@ if (what === 'ores' || ORE_KEYS.includes(what)) {
       fixed(() => (s = (s * 16807) % 2147483647) / 2147483647, () => spawnShards(new THREE.Vector3(x, 0, 0), ore, 3, 12, 0.6));
     } else showRock(ore, n > 1 && what !== 'ores' ? (i + 0.5) / n : num('v', 0.1), x);
   }
-} else if (what !== 'ship') {
+} else if (what === 'fx') {
+  shipGroup.visible = false;
+  look.set(0, 0, 0);
+  const at = (q.get('at') || '0.05,0.2,0.5,1,1.8').split(',').map(Number), gap = num('gap', 12);
+  const ore = q.get('ore') || 'ferrite', dir = q.get('dir') ? new THREE.Vector3(0, 0.3, 1).normalize() : undefined;
+  const fx = await import('../src/scene/fx.js').catch(() => null);
+  if (fx) { fx.buildFx(); fx.stepFx(9); }
+  at.forEach((sec, i) => {
+    const pos = new THREE.Vector3((i - (at.length - 1) / 2) * gap, 0, 0);
+    if (q.get('foe') && sec < 0.02) { spawnFoe(q.get('foe')).position.copy(pos); }
+    if (fx) {
+      const kind = q.get('kind'), how = { colour: kind === 'boltHit' ? 0xff6a9a : ORE[ore].col, stone: FX.dust[ore], dir, size: num('size', 1), delay: -sec };
+      if (kind === 'bargeDie') {
+        for (const [when, along, size] of FX.bargeBangs) {
+          fx.burst(kind, pos.clone().add(new THREE.Vector3(along * FX.bargeBangReach, 0, 0)), { delay: when - sec, size });
+        }
+      } else fx.burst(kind, pos, how);
+      fx.stepFx(1e-4);
+    }
+    else oldBurst(q.get('kind'), pos, ore, sec);
+  });
+} else if (what !== 'ship' && !inside) {
   shipGroup.visible = false;
   const foe = spawnFoe(what);
   foe.position.set(0, 0, 0);
@@ -70,22 +119,32 @@ if (what === 'ores' || ORE_KEYS.includes(what)) {
 }
 look.set(num('x', look.x), num('y', look.y), num('z', look.z));
 
-const yaw = num('yaw', 35) * Math.PI / 180, pitch = num('pitch', 12) * Math.PI / 180;
-const dist = num('dist', what === 'ship' ? 11 : what === 'barge' ? 32 : what === 'ores' ? 11 : 7);
+const yaw = num('yaw', what === 'cabin' ? 0 : 35) * Math.PI / 180, pitch = num('pitch', what === 'cabin' ? 0 : 12) * Math.PI / 180;
+const dist = num('dist', what === 'ship' ? 11 : what === 'barge' ? 32 : what === 'ores' ? 11 : what === 'fx' ? 55 : 7);
 let last = performance.now(), frames = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const way = num('way', 0.6);
   spinProps(dt, way * 20);
+  setHelm(num('ax', 0), num('ay', 0));
+  moveFlaps(1);
   setThrust(way, now / 1000);
   camera.position.set(
     look.x + Math.sin(yaw) * Math.cos(pitch) * dist,
     look.y + Math.sin(pitch) * dist,
     look.z + Math.cos(yaw) * Math.cos(pitch) * dist);
-  camera.fov = num('fov', 45);
+  camera.fov = num('fov', inside ? CAMERA.cockpit.fov : 45);
+  if (inside) {
+    const E = CAMERA.cockpit.offset, back = num('dist', 0);
+    camera.position.set(
+      E.x + num('x', 0) + Math.sin(yaw) * Math.cos(pitch) * back,
+      E.y + num('y', 0) - Math.sin(pitch) * back,
+      E.z + num('z', 0) + Math.cos(yaw) * Math.cos(pitch) * back);
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    updateCockpit(now / 1000, { t: 20, dist: 900, toGo: 1400, startToGo: 2600 }, 0, 0.7);
+  } else camera.lookAt(look);
   camera.updateProjectionMatrix();
-  camera.lookAt(look);
   updateSky(dt, false, 0);
   renderer.render(scene, camera);
   window.SHOT = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };

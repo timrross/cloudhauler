@@ -79,10 +79,11 @@ try {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${targetId}`);
     await new Promise(r => { ws.onopen = r; });
     let id = 0; const waiting = new Map(), problems = [];
+    let broken = 0;
     ws.onmessage = e => {
       const m = JSON.parse(e.data);
       if (m.id) { waiting.get(m.id)(m.result || m); waiting.delete(m.id); }
-      else if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+      else if (m.method === 'Runtime.exceptionThrown') broken = problems.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
       else if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) problems.push(m.params.args.map(a => a.value || a.description).join(' '));
     };
     const send = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
@@ -90,10 +91,10 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width: WIDE, height: TALL, deviceScaleFactor: 1, mobile: false });
     for (let next = todo.shift(); next; next = todo.shift()) {
       const [name, query] = next;
-      problems.length = 0;
+      problems.length = broken = 0;
       await send('Page.navigate', { url: `${base}/.harness/viewer.html?${query}` });
       let state = null;
-      for (let i = 0; i < 200 && !state; i++) {
+      for (let i = 0; i < 200 && !state && !broken; i++) {
         await new Promise(r => setTimeout(r, 60));
         const r = await send('Runtime.evaluate', { expression: 'window.READY && location.search.slice(1) === ' + JSON.stringify(query) + ' ? JSON.stringify(window.SHOT) : ""', returnByValue: true });
         state = r.result?.value;

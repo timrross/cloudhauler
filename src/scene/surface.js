@@ -95,7 +95,7 @@ const grains = {};
 /**
  * The grain of a surface: its bumps, where it is worn smooth, and its dirt.
  * Made the first time it is asked for, and shared by everything that wears it.
- * @param {'metal'|'cloth'} kind
+ * @param {'metal'|'cloth'|'wood'|'brushed'} kind
  */
 function grain(kind) {
   if (grains[kind]) return grains[kind];
@@ -115,6 +115,27 @@ function grain(kind) {
       roughnessMap: greyFrom(i => 0.86 + mid[i] * 0.14),
       map: greyFrom(i => 0.80 + broad[i] * 0.13 + mid[i] * 0.09)
     };
+  } else if (kind === 'wood') {
+    // Long streaks and nothing else, running along u. Wood used to borrow the
+    // hammered plate below and looked like leather.
+    const streak = tileNoise(61, 3, 96), band = tileNoise(67, 2, 31), pore = tileNoise(73, 9, 128);
+    const dark = i => Math.max(0, Math.min(1, (streak[i] * 0.55 + band[i] * 0.45 - 0.22) / 0.56));
+    for (let i = 0; i < height.length; i++) height[i] = streak[i] * 0.7 + band[i] * 0.4 + pore[i] * 0.5;
+    grains[kind] = {
+      normalMap: normalsFrom(height, 0.8),
+      roughnessMap: greyFrom(i => 0.98 - dark(i) * 0.22),
+      map: greyFrom(i => 0.60 + dark(i) * 0.40 - (pore[i] < 0.24 ? 0.10 : 0))
+    };
+  } else if (kind === 'brushed') {
+    // Brass that is polished every week: hairlines the way the rag goes, and a
+    // little tarnish. Any more than this, seen from a foot away, is pine.
+    const hair = tileNoise(59, 4, 128);
+    for (let i = 0; i < height.length; i++) height[i] = hair[i] * 0.6 + broad[i] * 0.5;
+    grains[kind] = {
+      normalMap: normalsFrom(height, 0.6),
+      roughnessMap: greyFrom(i => 0.78 + hair[i] * 0.05 + broad[i] * 0.17),
+      map: greyFrom(i => 0.88 + broad[i] * 0.11)
+    };
   } else {
     // Plate that has been hammered, and scratched along its length since.
     const drag = tileNoise(53, 7, 128);
@@ -126,6 +147,38 @@ function grain(kind) {
     };
   }
   return grains[kind];
+}
+
+let stone = null;
+
+/**
+ * The grain of broken stone, for laying on from three sides: which way it
+ * leans in red and green, how high it stands in the alpha, and in the blue a
+ * slow cloudiness, for blotches and for the flaws in a crystal.
+ */
+export function stoneGrain() {
+  if (stone) return stone;
+  const broad = tileNoise(101, 4, 4), mid = tileNoise(113, 11, 11), small = tileNoise(127, 29, 29), fine = tileNoise(131, 71, 71);
+  const crack = tileNoise(149, 7, 7), veil = tileNoise(151, 6, 9), wisp = tileNoise(163, 15, 23);
+  const height = new Float32Array(N * N), px = new Uint8Array(N * N * 4);
+  for (let i = 0; i < height.length; i++) {
+    // Cracks run where a noise crosses its middle.
+    const line = Math.min(1, Math.abs(crack[i] + (small[i] - 0.5) * 0.25 - 0.5) / 0.035);
+    const pit = Math.min(1, small[i] / 0.28);
+    height[i] = broad[i] * 0.20 + mid[i] * 0.26 + small[i] * 0.22 + fine[i] * 0.14 + line * 0.05 + pit * 0.13;
+  }
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const at = (dx, dy) => height[((y + dy + N) % N) * N + (x + dx + N) % N];
+      const i = y * N + x;
+      px[i * 4] = Math.max(0, Math.min(1, 0.5 + (at(-1, 0) - at(1, 0)) * 3.2)) * 255;
+      px[i * 4 + 1] = Math.max(0, Math.min(1, 0.5 + (at(0, -1) - at(0, 1)) * 3.2)) * 255;
+      px[i * 4 + 2] = Math.min(1, veil[i] * 0.65 + wisp[i] * 0.35) * 255;
+      px[i * 4 + 3] = Math.max(0, Math.min(1, (height[i] - 0.5) * 1.7 + 0.5)) * 255;
+    }
+  }
+  stone = repeating(px, true);
+  return stone;
 }
 
 /* ---------- the sky, as seen in a brass rail ---------- */
@@ -183,7 +236,7 @@ export function lightSurfaces(renderer) {
  * a grain.
  * @template {THREE.MeshStandardMaterial} M
  * @param {M} mat
- * @param {{sky?:number, grain?:'metal'|'cloth', bump?:number}} [how]
+ * @param {{sky?:number, grain?:'metal'|'cloth'|'wood'|'brushed', bump?:number}} [how]
  *   `sky` is how strongly it takes the reflected light, 1 being SURFACE.strength
  * @returns {M}
  */

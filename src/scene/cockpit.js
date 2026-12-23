@@ -16,6 +16,10 @@
  * is written across the canopy in cracks, across the coaming in warning lamps,
  * and in soot on the brass, not only on a gauge.
  *
+ * The furniture is one model, built in Blender by models/cabin.py: the board,
+ * the frames, the deck, the roof and the benches. What is made here is what
+ * moves, what lights, and what has words on it.
+ *
  * The group origin IS the pilot's eye, so every part below is positioned in eye
  * relative coordinates. Keep it in step with CAMERA.cockpit.offset.
  *
@@ -29,6 +33,7 @@ import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES, FLIGHT_WORK } from '
 import { nav } from '../flight/nav.js';
 import { ship } from './ship.js';
 import { dress } from './surface.js';
+import { modelPiece } from './models.js';
 import { S, oreTotal } from '../state.js';
 import { on } from '../bus.js';
 import { workshopState, PATCH_ROW } from '../workshop-rows.js';
@@ -36,6 +41,9 @@ import { mulberry32 } from './sky/noise.js';
 
 /** @type {THREE.Group} */
 export let cockpit = null;
+
+/** What is on the board and the benches. @type {THREE.Group} */
+let fittings = null;
 
 const DEG = Math.PI / 180;
 const BN = COCKPIT.benches;
@@ -61,7 +69,8 @@ const inst = {
   holdLamp: null,
   oreLamps: [],
   legBar: null,
-  yoke: null
+  yoke: null,
+  lever: null
 };
 
 /** The projected head up display. */
@@ -98,8 +107,8 @@ const dmg = {
   sparkGap: 0,
   smoke: [],
   smokeTimer: 0,
-  brassMat: null,
-  panelMat: null
+  /** what soot settles on */
+  sooted: []
 };
 
 /** Canvases that must be repainted once the display fonts have loaded. */
@@ -159,6 +168,82 @@ function canvasTexture(w, h) {
 }
 
 /* ============================================================
+   THE MODEL
+   ============================================================ */
+
+/** What the cabin is made of. The colour is in the model, all but the lamps'. */
+const mats = {};
+
+function makeMaterials() {
+  const painted = (roughness, metalness, grain, bump, sky) => dress(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness, metalness }),
+    { grain, bump, sky });
+  mats.brass = painted(0.46, 0.85, 'brushed', 0.05, 0.85);
+  // Sprayed steel, so no grain. Nearly all of its shine is taken off as well: the
+  // key lamp comes over her shoulder straight on to the fascia, and at full
+  // strength its gleam covered the whole board and turned teal paint to cream.
+  mats.enamel = dress(new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, vertexColors: true, roughness: 0.36, metalness: 0, specularIntensity: 0.25
+  }), { sky: 0.15 });
+  mats.iron = painted(0.62, 0.55, undefined, 0, 0.7);
+  mats.wood = painted(0.7, 0, 'wood', 0.35, 0.45);
+  mats.leather = painted(0.8, 0, 'cloth', 0.3, 0.4);
+  mats.glow = new THREE.MeshBasicMaterial({ vertexColors: true });
+  // The brass goes black and the paint chars as the hull goes.
+  dmg.sooted.push([mats.brass, 1], [mats.enamel, 0.8]);
+}
+
+/** The materials each part of the model is in. */
+const MADE_OF = {
+  cab: ['brass', 'enamel', 'iron', 'wood', 'leather', 'glow'],
+  yoke: ['wood', 'brass'], lever: ['brass', 'wood'], boss: ['brass'], valve: ['iron', 'brass'],
+  // The bare metal of each good. Its painted part is `lit`, in the recipe's colour.
+  valve0: ['brass'], coil0: ['brass'], ballast0: ['iron']
+};
+
+/** A part of the cabin, brought down to life size. */
+function piece(node) {
+  const g = new THREE.Group();
+  for (const m of MADE_OF[node]) g.add(new THREE.Mesh(modelPiece('cabin', node + '.' + m), mats[m]));
+  g.scale.setScalar(1 / COCKPIT.modelScale);
+  return g;
+}
+
+/** A part that is lit from here, in a material of its own. `size` is its size, for one modelled a unit big. */
+function lit(node, material, size) {
+  const m = new THREE.Mesh(modelPiece('cabin', node + '.lit'), material);
+  m.scale.setScalar((size === undefined ? 1 : size) / COCKPIT.modelScale);
+  return m;
+}
+
+/** Coloured glass with a lamp behind it. */
+function lampGlass(colour, glow) {
+  // Dark until it is lit. In this light a lens in its full colour looks on
+  // when it is off, and a red one that looks on is a false alarm.
+  return dress(new THREE.MeshStandardMaterial({
+    color: new THREE.Color(colour).multiplyScalar(0.22), emissive: glow === undefined ? colour : glow, emissiveIntensity: 0, roughness: 0.16, metalness: 0
+  }), { sky: 0.7 });
+}
+
+const OUT = new THREE.Vector3(0, 0, 1);
+
+/**
+ * Fit a lamp to the fascia, facing square out of it.
+ * @param {number} a yaw in radians, positive to the left
+ * @param {number} y how high
+ * @param {number} proud how far it stands off
+ */
+function seat(lamp, a, y, proud) {
+  const [tr, ty] = COCKPIT.board.top, [fr, fy] = COCKPIT.board.foot;
+  const run = Math.hypot(fr - tr, fy - ty), inward = (fy - ty) / run, up = (tr - fr) / run;
+  const r = tr + (fr - tr) * (y - ty) / (fy - ty);
+  arc(lamp.position, a, r + inward * proud, y + up * proud);
+  lamp.quaternion.setFromUnitVectors(OUT, new THREE.Vector3(-Math.sin(a) * inward, up, -Math.cos(a) * inward));
+  cockpit.add(lamp);
+  return lamp;
+}
+
+/* ============================================================
    BUILD
    ============================================================ */
 
@@ -174,27 +259,22 @@ export function buildCockpit() {
     CAMERA.cockpit.offset.z
   );
 
-  // Shared materials. Two of them are tinted by damage, so they are held on
-  // `dmg` rather than rebuilt anywhere.
-  dmg.brassMat = new THREE.MeshStandardMaterial({
-    color: COCKPIT.frameColour, roughness: 0.5, metalness: 0.7, flatShading: true
-  });
-  dmg.panelMat = new THREE.MeshStandardMaterial({
-    color: COCKPIT.panelColour, roughness: 0.78, metalness: 0.3, flatShading: true
-  });
-
-  const brass = dmg.brassMat;
-  const panel = dmg.panelMat;
-  const dark = new THREE.MeshStandardMaterial({
-    color: 0x161b1e, roughness: 0.8, metalness: 0.2, flatShading: true
-  });
-
-  buildCapsule(brass, dark);
-  buildConsole(brass, panel, dark);
+  makeMaterials();
+  buildCapsule();
+  // All of it that stands still, one mesh to a material.
+  cockpit.add(piece('cab'));
+  const shell = cockpit.children.length;
+  buildConsole();
   buildHud();
   buildCompass();
-  buildBenches(brass, dark);
-  buildDamage(brass);
+  buildBenches();
+  buildDamage();
+
+  // Everything on the board and the benches, together, so it can be left out
+  // from far enough off that nobody could see it. See `setFittings`.
+  fittings = new THREE.Group();
+  fittings.add(...cockpit.children.slice(shell));
+  cockpit.add(fittings);
 
   // Without this the console is a black silhouette against a bright sky,
   // which is exactly what we do not want.
@@ -226,7 +306,7 @@ export function buildCockpit() {
  * see, and stops at the roof line. Look up and you get the deckhead, the
  * hanging rails, and the belly of the bag through the roof lights.
  */
-function buildCapsule(brass, dark) {
+function buildCapsule() {
   const R = COCKPIT.capsuleRadius;
   const G = COCKPIT.glazing;
 
@@ -246,111 +326,6 @@ function buildCapsule(brass, dark) {
     })
   );
   cockpit.add(glass);
-
-  /*
-   * How far to roll a meridian arc so it lies on the glass.
-   *
-   * A torus arc is drawn in the XY plane from +x toward +y, so a point at arc
-   * parameter u sits at a polar angle of 90 - u - roll from straight up. Note
-   * the sign: the angle FALLS as the arc is drawn, so the arc climbs. Roll it
-   * to put the roof line at the start and it runs up over the crown and down
-   * the back of the cabin, which is where every rib in this cabin has been
-   * living, out of sight behind the deckhead, since they were written.
-   *
-   * So the start is pinned to the BOTTOM of the glass instead, and the arc
-   * climbs from there to the roof line, covering exactly the glazed band.
-   */
-  const GLAZING_ROLL = Math.PI / 2 - (G.roofAngle + G.sweep);
-
-  /*
-   * The cage, and the windscreen frames, as one ring.
-   *
-   * Members are spaced evenly right round the bubble and offset by half a
-   * step, so none of them runs down the middle of the forward view. The two
-   * either side of dead ahead are drawn thick: those are the mullions.
-   *
-   * Dead ahead is a yaw of 90 degrees, because the arc is built on +x and the
-   * pilot faces -z. Walking i from 0 puts the first member half a step to one
-   * side of that and the last one half a step to the other, which is why the
-   * mullions are simply the first and last of the ring.
-   */
-  const ribGeo = new THREE.TorusGeometry(R, COCKPIT.ribThickness, 6, 30, G.sweep);
-  const mullionGeo = new THREE.TorusGeometry(R, COCKPIT.mullionThickness, 8, 30, G.sweep);
-
-  const n = COCKPIT.meridians;
-  const step = (Math.PI * 2) / n;
-  for (let i = 0; i < n; i++) {
-    const isMullion = i === 0 || i === n - 1;
-    const member = new THREE.Mesh(isMullion ? mullionGeo : ribGeo, brass);
-    member.rotation.y = Math.PI / 2 + step * (i + 0.5);
-    member.rotation.z = GLAZING_ROLL;
-    cockpit.add(member);
-  }
-
-  // Where the glass meets the roof. This is the top of the window, and it
-  // wants to read as a hard edge, because above it is structure.
-  // Thick enough to cap the mullions where they meet it. A torus arc is an
-  // open shell, so a frame fatter than the header left a crescent of its
-  // hollow end showing under the roof line.
-  const header = new THREE.Mesh(
-    new THREE.TorusGeometry(R * Math.sin(G.roofAngle), COCKPIT.mullionThickness * 1.2, 8, 44), brass
-  );
-  header.rotation.x = Math.PI / 2;
-  header.position.y = R * Math.cos(G.roofAngle);
-  cockpit.add(header);
-
-  /* ---------- the deckhead ---------- */
-
-  // A solid roof, very slightly domed. The gas bag is up there.
-  //
-  // BackSide on purpose: the pilot is inside this cap, so the faces pointing
-  // at them are its back faces. With the default winding the deckhead is
-  // culled and the player looks up through their own roof at open sky.
-  const roof = new THREE.Mesh(
-    new THREE.SphereGeometry(R * 1.005, 24, 10, 0, Math.PI * 2, 0, G.roofAngle),
-    new THREE.MeshStandardMaterial({
-      color: COCKPIT.deckheadColour,
-      roughness: 0.85,
-      metalness: 0.1,
-      flatShading: true,
-      side: THREE.BackSide
-    })
-  );
-  cockpit.add(roof);
-
-  // Hanging rails running fore and aft across the deckhead, so looking up
-  // shows a built thing rather than a blank lid.
-  const railGeo = new THREE.BoxGeometry(0.02, 0.02, R * 1.5);
-  for (let i = -1; i <= 1; i++) {
-    const rail = new THREE.Mesh(railGeo, brass);
-    rail.position.set(i * R * 0.34, R * Math.cos(G.roofAngle) * 0.94, 0);
-    cockpit.add(rail);
-  }
-
-  // The suspension trunks, where the cab is hung off the envelope above.
-  // They pass up through the deckhead and are the reason it is over there.
-  const trunkGeo = new THREE.CylinderGeometry(0.028, 0.034, 0.30, 8);
-  for (let s = -1; s <= 1; s += 2) {
-    for (let f = -1; f <= 1; f += 2) {
-      const trunk = new THREE.Mesh(trunkGeo, brass);
-      trunk.position.set(s * R * 0.44, R * Math.cos(G.roofAngle) + 0.06, f * R * 0.46);
-      cockpit.add(trunk);
-    }
-  }
-
-  // Solid floor, so the player is standing on something rather than floating
-  // in a bubble over an abyss.
-  const deck = new THREE.Mesh(
-    new THREE.CylinderGeometry(R * 0.92, R * 0.80, 0.05, 24),
-    dark
-  );
-  deck.position.y = COCKPIT.deckY;
-  cockpit.add(deck);
-
-  const deckRim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.92, 0.022, 6, 32), brass);
-  deckRim.rotation.x = Math.PI / 2;
-  deckRim.position.y = COCKPIT.deckY + 0.025;
-  cockpit.add(deckRim);
 
   buildOuterSkin(R, G);
 }
@@ -427,44 +402,15 @@ function buildOuterSkin(R, G) {
 
 /* ---------- the pilot station ---------- */
 
-function buildConsole(brass, panel, dark) {
-  const n = COCKPIT.consolePanels;
+function buildConsole() {
   const spread = COCKPIT.consoleSpreadDeg * DEG;
-  const cr = COCKPIT.consoleRadius;
-  const tilt = COCKPIT.consoleTilt;
-  const v = new THREE.Vector3();
+  const B = COCKPIT.board;
 
-  const panelGeo = new THREE.BoxGeometry(COCKPIT.panelWidth, COCKPIT.panelThickness, COCKPIT.panelDepth);
-  const lipGeo = new THREE.BoxGeometry(COCKPIT.panelWidth + 0.014, 0.016, 0.016);
-
-  for (let i = 0; i < n; i++) {
-    const a = (i - (n - 1) / 2) * spread;
-
-    // Yaw first, then lean back about the yawed axis. Order matters: an XYZ
-    // euler here tilts about world x and skews the outer panels.
-    const seg = new THREE.Mesh(panelGeo, panel);
-    seg.position.copy(arc(v, a, cr, COCKPIT.consoleY));
-    seg.rotation.set(tilt, a, 0, 'YXZ');
-    cockpit.add(seg);
-
-    // Brass lip along the near edge. Leaning the panel back by `tilt` swings
-    // that edge in toward the pilot by depth/2 * cos(tilt) and down by
-    // depth/2 * sin(tilt), which is where the lip has to land.
-    const half = COCKPIT.panelDepth * 0.5;
-    const lip = new THREE.Mesh(lipGeo, brass);
-    lip.position.copy(arc(v, a,
-      cr - Math.cos(tilt) * half,
-      COCKPIT.consoleY - Math.sin(tilt) * half - 0.006));
-    lip.rotation.set(tilt, a, 0, 'YXZ');
-    cockpit.add(lip);
-  }
-
-  // Three gauges, hull on the left, hold on the right, speed outboard of the
-  // hold, standing proud of the panels either side of centre so the forward
-  // view stays clear. Angles are positive to the left, so the hull gauge
-  // takes +spread. Left to right the order is the same as the flat dials in
-  // the corner, hull, hold, speed, so there is one arrangement to learn.
-  inst.hullNeedle = addDial(spread, 'HULL', 0xc4342b, 'hull');
+  // Four gauges, standing proud of the board either side of centre so the
+  // forward view stays clear. Angles are positive to the left, so the hull
+  // gauge takes +spread. Left to right the order is the same as the flat
+  // dials in the corner, so there is one arrangement to learn.
+  inst.hullNeedle = addDial(spread, 'HULL', 0xe0503c, 'hull');
   inst.holdNeedle = addDial(-spread, 'HOLD', 0x7fd1a6, 'hold');
 
   // The speedo's scale is derived rather than written down, so tuning the top
@@ -487,52 +433,56 @@ function buildConsole(brass, panel, dark) {
     { radiusScale: CD.radiusScale, lift: CD.lift }
   );
 
-  // Inboard of its old seat too, now the climb gauge stands where it sat.
-  inst.hullLamp = addLamp(spread * CD.lampAngleScale, CD.lampLift, 0xc4342b, 0.017);
-  // Inboard of its old seat, because the speedo now stands where it sat.
-  inst.holdLamp = addLamp(spread * SD.lampAngleScale, SD.lampLift, 0xe8c27a, 0.017);
+  // Hull and hold each have a lamp of their own, under their pair of dials.
+  const side = B.sideLampDeg * DEG;
+  inst.hullLamp = seat(lit('lens', lampGlass(0xc4342b), B.sideLamp), side, B.sideLampY, 0);
+  inst.holdLamp = seat(lit('lens', lampGlass(0xe8a23a), B.sideLamp), -side, B.sideLampY, 0);
 
   // Three ore lamps on the centre panel, one per ore type.
-  const oreGeo = new THREE.SphereGeometry(0.014, 8, 6);
   for (let i = 0; i < ORE_KEYS.length; i++) {
-    const col = ORE[ORE_KEYS[i]].col;
-    const lamp = new THREE.Mesh(oreGeo, new THREE.MeshStandardMaterial({
-      color: col, emissive: col, emissiveIntensity: 0.2, roughness: 0.4
-    }));
-    lamp.position.copy(arc(v, (i - (ORE_KEYS.length - 1) / 2) * COCKPIT.oreLampSpreadDeg * DEG, cr - 0.055, COCKPIT.consoleY + 0.036));
-    cockpit.add(lamp);
+    const lamp = lit('lens', lampGlass(ORE[ORE_KEYS[i]].col), B.oreLamp);
+    seat(lamp, (i - (ORE_KEYS.length - 1) / 2) * COCKPIT.oreLampSpreadDeg * DEG, B.oreY, 0);
     inst.oreLamps.push(lamp);
   }
 
-  // Leg progress bar across the centre panel, under the ore lamps.
-  const barY = COCKPIT.consoleY + 0.012;
-  const barZ = -(cr - 0.032);
-  const barTrack = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.012, 0.012), dark);
-  barTrack.position.set(0, barY, barZ);
-  cockpit.add(barTrack);
+  // How far along the leg she is: a glass tube under the ore lamps that fills.
+  const [tr, ty] = B.top, [fr, fy] = B.foot;
+  const barZ = -(tr + (fr - tr) * (B.barY - ty) / (fy - ty) - 0.012);
+  const tube = r => new THREE.CylinderGeometry(r, r, 1, 12, 1, true).rotateZ(Math.PI / 2);
+  const glass = new THREE.Mesh(tube(0.0066), dress(new THREE.MeshStandardMaterial({
+    color: 0x000000, roughness: 0.08, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
+  }), { sky: 1.6 }));
+  glass.scale.x = B.barWidth;
+  glass.position.set(0, B.barY, barZ);
+  cockpit.add(glass);
 
   inst.legBar = new THREE.Mesh(
-    new THREE.BoxGeometry(1, 0.016, 0.016),
+    tube(0.0050),
     new THREE.MeshStandardMaterial({
-      color: 0x7fd1a6, emissive: 0x7fd1a6, emissiveIntensity: 1.4, roughness: 0.3
+      color: 0x7fd1a6, emissive: 0x7fd1a6, emissiveIntensity: 0.9, roughness: 0.3
     })
   );
-  inst.legBar.position.set(-0.15, barY, barZ);
+  inst.legBar.position.set(-B.barWidth / 2, B.barY, barZ);
   inst.legBar.scale.x = 0.001;
   cockpit.add(inst.legBar);
 
-  // Control column. Small, and set low and forward so it sits under the console
-  // rather than filling the bottom of the screen.
-  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.020, 0.18, 8), brass);
-  column.position.set(0, COCKPIT.deckY + 0.09, -0.33);
-  column.rotation.x = 0.20;
-  cockpit.add(column);
-
-  const yoke = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.011, 8, 18), dark);
+  // Her wheel. Small, and set low, so it sits under the board rather than
+  // filling the bottom of the screen.
+  const yoke = piece('yoke');
   yoke.position.set(0, COCKPIT.deckY + 0.18, -0.348);
   yoke.rotation.x = Math.PI / 2 + 0.20;
   cockpit.add(yoke);
   inst.yoke = yoke;
+
+  // The throttle, which follows how fast she is going. On the shelf, square
+  // to it, half way from the back of it to the front.
+  const a = -45.5 * DEG, er = B.edge[0] + 0.008, ey = B.edge[1] + 0.007;
+  const quadrant = new THREE.Group();
+  arc(quadrant.position, a, (fr + er) / 2, (fy + 0.002 + ey) / 2 + 0.004);
+  quadrant.rotation.set(Math.atan2(fy + 0.002 - ey, fr - er), a, 0, 'YXZ');
+  cockpit.add(quadrant);
+  inst.lever = piece('lever');
+  quadrant.add(inst.lever);
 }
 
 /**
@@ -573,55 +523,61 @@ function addDial(angle, caption, colour, faceKey, opts) {
   faceEye(g);
   cockpit.add(g);
 
-  const { ctx, tex } = canvasTexture(256, 256);
+  const { ctx, tex } = canvasTexture(512, 512);
   const paint = () => drawDialFace(ctx, caption, faceKey, labels);
   paint();
   repaints.push(() => { paint(); tex.needsUpdate = true; });
 
   const face = new THREE.Mesh(
-    new THREE.CircleGeometry(RD, 32),
+    new THREE.CircleGeometry(RD, 40),
     new THREE.MeshStandardMaterial({
       map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35,
-      roughness: 0.55, metalness: 0.1
+      roughness: 0.7, metalness: 0
     })
   );
-  face.position.z = 0.006;
+  // At the bottom of the bezel, so there is a depth to it.
+  face.position.z = -0.0035;
   g.add(face);
-
-  // The barrel behind the glass, so the gauge reads as a fitted instrument
-  // rather than a sticker floating over the panel.
-  const can = new THREE.Mesh(
-    new THREE.CylinderGeometry(RD * 0.97, RD * 0.92, 0.055, 20),
-    dmg.panelMat
-  );
-  can.rotation.x = Math.PI / 2;
-  can.position.z = -0.024;
-  g.add(can);
-
-  const bezel = new THREE.Mesh(new THREE.TorusGeometry(RD + 0.005, 0.008, 8, 26), dmg.brassMat);
-  bezel.position.z = 0.006;
-  g.add(bezel);
 
   // Rotating this about its own z swings the needle across the drawn face.
   const pivot = new THREE.Object3D();
-  pivot.position.z = 0.010;
+  pivot.position.z = 0.0005;
   g.add(pivot);
+  pivot.add(lit('needle', new THREE.MeshStandardMaterial({
+    color: colour, emissive: colour, emissiveIntensity: 0.75, roughness: 0.4
+  }), RD * 0.82));
 
-  const needle = new THREE.Mesh(
-    new THREE.BoxGeometry(0.008, RD * 1.02, 0.006),
-    new THREE.MeshStandardMaterial({
-      color: colour, emissive: colour, emissiveIntensity: 1.4, roughness: 0.4
-    })
-  );
-  // Offset so the needle sticks out from the spindle rather than through it.
-  needle.position.y = RD * 0.43;
-  pivot.add(needle);
+  const boss = piece('boss');
+  boss.position.z = 0.0015;
+  g.add(boss);
 
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 8), dmg.brassMat);
-  cap.position.z = 0.014;
-  g.add(cap);
+  // The glass over it, a little domed. It adds the sky it reflects and takes
+  // nothing away, so it can never make a gauge harder to read.
+  const bow = 2.4;
+  const glass = new THREE.Mesh(
+    new THREE.SphereGeometry(RD * bow, 24, 4, 0, Math.PI * 2, 0, Math.asin(1 / bow)).rotateX(Math.PI / 2),
+    dialGlass || (dialGlass = skyOnly(dress(new THREE.MeshStandardMaterial({
+      color: 0x000000, roughness: 0.06, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
+    }), { sky: 1.1 }))));
+  glass.position.z = 0.0035 - RD * Math.sqrt(bow * bow - 1);
+  g.add(glass);
 
   return pivot;
+}
+
+/** The glass every dial shares. */
+let dialGlass = null;
+
+/**
+ * Leave the lamps out of what a glass reflects, and keep the sky. Each lamp in
+ * the cabin put a white hot dot on every dial, brighter than the needle.
+ */
+function skyOnly(mat) {
+  mat.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_maps>',
+      'reflectedLight.directSpecular = vec3(0.0);\n#include <lights_fragment_maps>');
+  };
+  return mat;
 }
 
 /**
@@ -640,6 +596,8 @@ function addDial(angle, caption, colour, faceKey, opts) {
  * @param {string[]} [labels] fills in any mark whose label is null, in order
  */
 function drawDialFace(g, caption, faceKey, labels) {
+  // Drawn at twice the size its numbers are in, so it is sharp up close.
+  g.setTransform(2, 0, 0, 2, 0, 0);
   const C = 128, R = 116;
   const sweep = COCKPIT.needleSweep * DEG;
 
@@ -694,51 +652,33 @@ function drawDialFace(g, caption, faceKey, labels) {
   // tuning number rather than off the table.
   let supplied = 0;
   for (let i = 0; i < face.marks.length; i++) {
-    const p = at(face.marks[i][0], R - 52);
+    // The two end ones go past the ends of the scale, where no needle reaches.
+    const end = face.marks[i][0] === 0 ? 1 : face.marks[i][0] === 1 ? -1 : 0;
+    const p = end ? [C - end * Math.sin(142 * DEG) * 84, C - Math.cos(142 * DEG) * 84]
+      : at(face.marks[i][0], R - 52);
     const label = face.marks[i][1] === null
       ? String((labels && labels[supplied++]) || '')
       : face.marks[i][1];
     g.fillText(label, p[0], p[1]);
   }
 
-  // Caption below the spindle, and a maker's line above it.
-  g.font = '600 27px ' + STENCIL;
-  g.fillStyle = '#c9a227';
-  g.fillText(caption, C, C + 58);
-  g.font = '600 14px ' + MONO;
-  g.fillStyle = 'rgba(143,136,122,0.9)';
-  g.fillText('ORDO DEEP', C, C - 46);
+  // Caption below the spindle, and a maker's line under it.
+  g.font = '600 25px ' + STENCIL;
+  g.fillStyle = '#d9b545';
+  g.fillText(caption, C, C + 42);
+  g.font = '600 9px ' + MONO;
+  g.fillStyle = 'rgba(160,152,136,0.85)';
+  g.fillText('ORDO DEEP No 7', C, C + 92);
 
-  // Glass highlight.
-  const hl = g.createLinearGradient(0, 0, 0, 256);
-  hl.addColorStop(0, 'rgba(255,255,255,0.16)');
-  hl.addColorStop(0.45, 'rgba(255,255,255,0)');
-  g.fillStyle = hl;
-  g.beginPath(); g.arc(C, C, R, 0, Math.PI * 2); g.fill();
+  // The bezel's shadow, all round and heavier under the top of it.
+  const sh = g.createRadialGradient(C, C + 7, R - 22, C, C + 3, R + 8);
+  sh.addColorStop(0, 'rgba(0,0,0,0)');
+  sh.addColorStop(1, 'rgba(0,0,0,0.75)');
+  g.fillStyle = sh;
+  g.beginPath(); g.arc(C, C, 128, 0, Math.PI * 2); g.fill();
 
   g.textAlign = 'left';
   g.textBaseline = 'alphabetic';
-}
-
-/**
- * A warning lamp on the console coaming.
- * @param {number} angle radians, positive to the left
- * @param {number} lift height above the console
- * @param {number} colour
- * @param {number} size
- * @returns {THREE.Mesh}
- */
-function addLamp(angle, lift, colour, size) {
-  const v = new THREE.Vector3();
-  const lamp = new THREE.Mesh(
-    new THREE.SphereGeometry(size, 10, 8),
-    new THREE.MeshStandardMaterial({
-      color: colour, emissive: colour, emissiveIntensity: 0, roughness: 0.35
-    })
-  );
-  lamp.position.copy(arc(v, angle, COCKPIT.consoleRadius - 0.04, COCKPIT.consoleY + lift));
-  cockpit.add(lamp);
-  return lamp;
 }
 
 /* ============================================================
@@ -1055,9 +995,9 @@ function updateCompass(flying) {
  * makes the cabin a place somebody works in, and it still tells the truth:
  * `updateBenches` lights it from the same rows the panel draws.
  */
-function buildBenches(brass, dark) {
-  buildMoulds(buildBench(BN.craftYaw * DEG, brass));
-  buildRepairRig(buildBench(BN.repairYaw * DEG, brass), brass, dark);
+function buildBenches() {
+  buildMoulds(benchAt(BN.craftYaw * DEG));
+  buildRepairRig(benchAt(BN.repairYaw * DEG));
 
   /*
    * NO SIGNS. There were two stencilled plates on the coaming, one pointing
@@ -1070,72 +1010,50 @@ function buildBenches(brass, dark) {
 }
 
 /**
- * One bench: a top, a brass rail along its near edge, and legs to the deck.
+ * Where a bench stands. The bench is in the model: this is for what is on it.
  * @param {number} yaw radians, positive to the left
- * @returns {THREE.Group} the bench, with its top surface at benchThickness / 2
+ * @returns {THREE.Group} with the bench's top surface at benchThickness / 2
  */
-function buildBench(yaw, brass) {
-  const v = new THREE.Vector3();
-
+function benchAt(yaw) {
   const bench = new THREE.Group();
-  bench.position.copy(arc(v, yaw, BN.benchRadius, BN.benchY));
+  arc(bench.position, yaw, BN.benchRadius, BN.benchY);
   bench.rotation.y = yaw;
   cockpit.add(bench);
-
-  const top = new THREE.Mesh(
-    new THREE.BoxGeometry(BN.benchWidth, BN.benchThickness, BN.benchDepth), dmg.panelMat
-  );
-  bench.add(top);
-
-  const rail = new THREE.Mesh(
-    new THREE.BoxGeometry(BN.benchWidth + 0.016, 0.014, 0.014), brass
-  );
-  rail.position.set(0, 0.010, BN.benchDepth * 0.5);
-  bench.add(rail);
-
-  // Legs down to the deck, so the bench is furniture and not a floating slab.
-  const legGeo = new THREE.CylinderGeometry(0.008, 0.010, BN.benchLegDrop, 6);
-  for (let s = -1; s <= 1; s += 2) {
-    const leg = new THREE.Mesh(legGeo, brass);
-    leg.position.set(s * BN.benchWidth * 0.42, -(BN.benchThickness + BN.benchLegDrop) * 0.5, 0);
-    bench.add(leg);
-  }
-
   return bench;
 }
 
 /**
- * Three moulds on the workbench, one per recipe, each in the colour of the
- * good it beats out. A mould whose recipe can be built right now stands lit
- * and raised, so a glance left says the same thing the workshop panel does.
+ * Three moulds on the workbench, one per recipe, each holding the good it
+ * beats out, in that good's colour. One whose recipe can be built right now
+ * stands lit and raised, so a glance left says the same thing the workshop
+ * panel does.
  */
 function buildMoulds(bench) {
-  const padGeo = new THREE.CylinderGeometry(BN.mouldRadius, BN.mouldRadius * 1.19, 0.018, 6);
-  const ringGeo = new THREE.TorusGeometry(BN.mouldRingRadius, 0.005, 6, 18);
+  const ringGeo = new THREE.TorusGeometry(BN.mouldRadius * 1.02, 0.0016, 6, 28).rotateX(Math.PI / 2);
   // Everything on the bench is stacked from its top surface.
   const baseY = BN.benchThickness * 0.5;
 
   for (let i = 0; i < RECIPES.length; i++) {
     const r = RECIPES[i];
-    const col = BN.goodColour[r.id] || COCKPIT.frameColour;
+    const col = BN.goodColour[r.id] || 0xc9a227;
 
     const holder = new THREE.Group();
     holder.position.set((i - (RECIPES.length - 1) / 2) * BN.slotOffsetX, baseY, 0);
     bench.add(holder);
 
-    const padMat = new THREE.MeshStandardMaterial({
-      color: col, emissive: col, emissiveIntensity: 0, roughness: 0.55, metalness: 0.4
-    });
-    const pad = new THREE.Mesh(padGeo, padMat);
-    pad.position.y = 0.009;
+    const padMat = dress(new THREE.MeshStandardMaterial({
+      color: col, vertexColors: true, emissive: col, emissiveIntensity: 0, roughness: 0.4, metalness: 0.55
+    }), { sky: 0.9 });
+    const pad = new THREE.Group();
+    pad.add(lit(r.id + '0', padMat), piece(r.id + '0'));
+    pad.position.y = 0.0025;
+    pad.rotation.y = 0.5;
     holder.add(pad);
 
     const ringMat = new THREE.MeshStandardMaterial({
-      color: COCKPIT.frameColour, emissive: COCKPIT.frameColour,
-      emissiveIntensity: 0, roughness: 0.4, metalness: 0.8
+      color: 0xc9a227, emissive: 0xc9a227, emissiveIntensity: 0, roughness: 0.4, metalness: 0.8
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.003;
     holder.add(ring);
 
@@ -1143,45 +1061,23 @@ function buildMoulds(bench) {
   }
 }
 
-/** The maintenance rig: a scarred hull plate, a patch hopper and a valve wheel. */
-function buildRepairRig(bench, brass, dark) {
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.016, 0.10), dark);
-  plate.position.set(-0.075, 0.021, 0);
-  plate.rotation.z = 0.06;
-  bench.add(plate);
-
-  // Rivets across the patch, because that is what a patch looks like.
-  const rivGeo = new THREE.SphereGeometry(0.006, 6, 5);
-  for (let i = -2; i <= 2; i++) {
-    const riv = new THREE.Mesh(rivGeo, brass);
-    riv.position.set(-0.075 + i * 0.032, 0.030, 0.030);
-    bench.add(riv);
-  }
-
-  // The ore hopper, in the colour of the ore a patch is beaten out of. Lights
-  // when a patch would work.
+/** What lights and turns on the repair bench: the ore in its hopper, and the valve wheel. */
+function buildRepairRig(bench) {
+  // In the colour of the ore a patch is beaten out of. Lights when one would work.
   const ore = ORE[FLIGHT_WORK.patch.ore];
   const oreCol = ore ? ore.col : ORE[ORE_KEYS[0]].col;
-  work.hopperMat = new THREE.MeshStandardMaterial({
-    color: oreCol, emissive: oreCol, emissiveIntensity: 0, roughness: 0.5
-  });
-  const hopper = new THREE.Mesh(new THREE.ConeGeometry(0.030, 0.05, 8), work.hopperMat);
-  hopper.position.set(0.062, 0.038, -0.020);
-  hopper.rotation.x = Math.PI;
-  bench.add(hopper);
+  work.hopperMat = dress(new THREE.MeshStandardMaterial({
+    color: oreCol, vertexColors: true, emissive: oreCol, emissiveIntensity: 0, roughness: 0.4, metalness: 0.4
+  }));
+  const charge = lit('charge', work.hopperMat);
+  charge.position.fromArray(BN.hopperAt);
+  bench.add(charge);
 
   // A valve wheel that spins a turn every time a patch goes on.
-  const wheel = new THREE.Group();
-  wheel.position.set(0.100, 0.040, 0.040);
+  const wheel = piece('valve');
+  wheel.position.fromArray(BN.valveAt);
   wheel.rotation.x = Math.PI / 2;
   bench.add(wheel);
-  wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.030, 0.006, 6, 16), brass));
-  const spokeGeo = new THREE.BoxGeometry(0.056, 0.006, 0.006);
-  for (let i = 0; i < 3; i++) {
-    const spoke = new THREE.Mesh(spokeGeo, brass);
-    spoke.rotation.z = i * Math.PI / 3;
-    wheel.add(spoke);
-  }
   work.wheel = wheel;
 }
 
@@ -1189,26 +1085,15 @@ function buildRepairRig(bench, brass, dark) {
    BATTLE DAMAGE
    ============================================================ */
 
-function buildDamage(brass) {
+function buildDamage() {
   buildCracks();
 
   /* ---------- warning lamp bank ---------- */
 
-  const v = new THREE.Vector3();
-  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.020, 0.020), brass);
-  strip.position.copy(arc(v, 0, DM.lampRadius, DM.lampY));
-  cockpit.add(strip);
-
-  const lampGeo = new THREE.SphereGeometry(DM.lampSize, 8, 6);
   const step = DM.lampSpreadDeg / (DM.lampCount - 1);
   for (let i = 0; i < DM.lampCount; i++) {
     const a = (i - (DM.lampCount - 1) / 2) * step * DEG;
-    const lamp = new THREE.Mesh(lampGeo, new THREE.MeshStandardMaterial({
-      color: 0x5a2f16, emissive: 0xff5a3c, emissiveIntensity: 0, roughness: 0.35
-    }));
-    lamp.position.copy(arc(v, a, DM.lampRadius, DM.lampY + 0.014));
-    cockpit.add(lamp);
-    dmg.lamps.push(lamp);
+    dmg.lamps.push(seat(lit('lens', lampGlass(0x6a2418, 0xff4a2c), DM.lampSize), a, DM.lampY, 0.007));
   }
 
   /* ---------- sparks off the panel ---------- */
@@ -1675,10 +1560,9 @@ function applyDamage(frac) {
       * (stages > 1 ? (stage - 1) / (stages - 1) : 1)
     : 0;
 
-  // Soot. The brass goes black and the panels go charred, in step with the hull.
+  // Soot. The brass goes black and the paint goes charred, in step with the hull.
   const soot = (1 - frac) * DM.scorchMax;
-  dmg.brassMat.color.setHex(COCKPIT.frameColour).multiplyScalar(1 - soot);
-  dmg.panelMat.color.setHex(COCKPIT.panelColour).multiplyScalar(1 - soot * 0.8);
+  for (const [mat, share] of dmg.sooted) mat.color.setScalar(1 - soot * share);
 
   // A lamp bank that fills up as the hull empties, read left to right.
   const lit = Math.round((1 - frac) * DM.lampCount);
@@ -1841,11 +1725,14 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   // Leg progress.
   const prog = leg && leg.startToGo > 0
     ? Math.max(0.001, Math.min(1, 1 - leg.toGo / leg.startToGo)) : 0.001;
-  inst.legBar.scale.x = prog * 0.30;
-  inst.legBar.position.x = -0.15 + (prog * 0.30) / 2;
+  const bar = COCKPIT.board.barWidth;
+  inst.legBar.scale.x = prog * bar;
+  inst.legBar.position.x = (prog - 1) * bar / 2;
 
-  // The yoke turns with the steering. Small, but it sells the ship as a machine.
-  if (inst.yoke) inst.yoke.rotation.y = -vx * 0.014;
+  // The wheel turns with the steering and the throttle stands where the speed
+  // is. Small, but it sells the ship as a machine.
+  inst.yoke.rotation.y = -vx * 0.014;
+  inst.lever.rotation.x = 0.6 - speed * 1.2;
 
   updateHud(leg);
   updateCompass(!!leg);
@@ -1957,6 +1844,19 @@ function watchReducedMotion() {
     dmg.sparkLife = 0;
     work.wheelSpin = 0;
   });
+}
+
+/**
+ * Draw the dials, the wheel and the benches, or leave them out.
+ *
+ * From the far view they are a few hundred pixels behind glass and cost fifty
+ * odd calls to the graphics card. The pod itself, its frames and its glass
+ * stay, because without them she is a bag over a box. So does the lamp: take
+ * a light away and every program in the game is built again.
+ * @param {boolean} v
+ */
+export function setFittings(v) {
+  if (fittings) fittings.visible = v;
 }
 
 /** Show or hide the whole cabin. @param {boolean} v */

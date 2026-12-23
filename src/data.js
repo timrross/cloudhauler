@@ -378,6 +378,27 @@ export const SHIP = {
     hinge: 0.98
   },
   /**
+   * WHAT STEERS HER: the rudders and elevators on the tail, the ailerons on
+   * the wings and a small rudder on each winglet. They follow the helm, not
+   * the turn, so they go over the moment a key is down and she comes round
+   * after them.
+   *
+   * The first four are how far each goes at full helm, in degrees. `quick` is
+   * how fast they get there: they are most of the way over in one part in
+   * `quick` of a second. `at` and `along` are where a hinge starts and which
+   * way it runs, on her starboard side; models/airship.py checks them against
+   * the wing and says what they should be if she is changed.
+   */
+  flaps: {
+    rudderDeg: 26,
+    elevatorDeg: 24,
+    aileronDeg: 20,
+    wingletDeg: 20,
+    quick: 9,
+    aileron: { at: [0.675, -0.162, 1.274], along: [0.999, 0.044, -0.01] },
+    winglet: { at: [1.85, -0.265, 1.121], along: [0.087, 0.907, 0.412] }
+  },
+  /**
    * The gondola's paint: the topsides, the red lead on her bottom and the
    * frames that stand proud of her plating. The cabin pod's outer
    * skin takes the same topsides and bottom, so the two are one vessel.
@@ -715,62 +736,76 @@ export const ROCKS = {
   radiusMin: 0.9,
   radiusMax: 1.8,
   /**
-   * HOW A CHUNK IS GROWN. See the ore section of scene/entities.js.
+   * THE CHUNKS, AS MODELS. Built by models/ore.py, so run `npm run models`
+   * after changing any of these, or the bands in `looks`.
    *
-   * Every chunk is one of `variants` shapes grown per ore at load, from
-   * `seed`. Each is a ball pushed about by two noises: `lump` is how far the
-   * broad swellings go and `lumpScale` how many of them there are, `pit` and
-   * `pitScale` the same for the finer dents. `cuts` flat faces are sheared
-   * off it, each between `cutDepth` of the way out from the middle. It is
-   * stretched by up to `squash` on each axis. Each entry in `fused` is the
-   * chance of one more smaller lump stuck to its side, sized `fusedSize` and
-   * set `fusedOut` from the centre.
+   * There are `variants` shapes of each ore, grown from `seed`, of about
+   * `faces` triangles of stone and the crystals on top of that, and `bits`
+   * small pieces of about `bitFaces` for it to break up into.
    *
-   * `stone` is the colour of the rock and `stoneTint` how far it leans toward
-   * the ore, so the kind shows in the body of it. Faces vary by `shade`. Where
-   * a third noise (`seamScale`) rises above `seamAbove` a face is pure ore: a
-   * seam. `crystals` of the ore stand out of it, `crystalLength` long and
-   * `crystalWidth` of that across, rooted `crystalRoot` out from the middle.
-   *
-   * `extent` is how far the furthest point of the finished chunk sits from
-   * its centre, in units of the chunk's own scale. What collides is a ball of
-   * exactly that scale, so this is how far stone may be seen beyond what
-   * hits. `glow` is how strongly it shines in its ore's colour.
-   *
-   * Every pair is a [least, most].
+   * `extent` is how far the furthest point of a chunk sits from its centre,
+   * in units of the chunk's own scale. What collides is a ball of exactly
+   * that scale, so this is how far stone may be seen beyond what hits.
    */
   shape: {
     seed: 41077,
-    variants: 9,
-    lump: 0.62,
-    lumpScale: 1.5,
-    pit: 0.26,
-    pitScale: 4.2,
-    cuts: [2, 4],
-    cutDepth: [0.62, 0.9],
-    squash: [0.72, 1.18],
-    fused: [0.7, 0.35],
-    fusedSize: [0.42, 0.68],
-    fusedOut: [0.62, 0.95],
-    stone: 0x8a7b6c,
-    stoneTint: 0.14,
-    shade: [0.72, 1.15],
-    seamScale: 2.3,
-    seamAbove: 0.63,
-    /** how far past its plain colour the ore in a seam or crystal is pushed, so it catches the light */
-    oreLift: 1.5,
-    crystals: [2, 5],
-    crystalLength: [0.3, 0.58],
-    crystalWidth: 0.3,
-    crystalRoot: 0.72,
-    extent: 1.22,
-    /**
-     * Low. At the old 0.28 the glow drowned the stone and every chunk was
-     * simply a red, blue or green lump: the ore's colour belongs on the seams
-     * and crystals, with only enough of it in the air around the chunk to
-     * carry through the murk.
+    variants: 4,
+    faces: 1500,
+    bits: 3,
+    bitFaces: 170,
+    extent: 1.22
+  },
+  /**
+   * WHAT EACH IS MADE OF, close to. See scene/ore.js.
+   *
+   * `bands` is a pattern laid through the stone, `span` units deep: up the
+   * beds of ferrite, over and over, and inward from the hide in aetherite.
+   * Cobalt's is outward from a vein. Each band is [where it ends, 0 to 1, its
+   * colour, how much of it is ore, how far it stands proud]. The last is only
+   * used by ferrite, and by Blender: a hard bed sticks out of the rock.
+   *
+   * `rag` is how rough the edge of a band is, `bump` how deep the grain cuts,
+   * `metal` how far the ore is metal and not glass, `oreRough` how dull the
+   * ore in the stone is, and `crease` the bend in degrees past which an edge
+   * of the stone is sharp.
+   *
+   * `glow` is how strongly the stone shines in its ore's colour, which is
+   * only enough to carry through the murk: any more and it drowns the stone.
+   * `gemGlow` is the same for the crystals, and `gemSky` how much of the
+   * amber sky they mirror, which is what turns a blue one lilac.
+   */
+  looks: {
+    /*
+     * Banded ironstone is GREY AND RED. Two fifths of it is hematite, which
+     * is blue grey and hard. When the grey was left out and the whole thing
+     * was one red with bright ochre lines, it was a jam sponge.
      */
-    glow: 0.07
+    ferrite: {
+      span: 1.05, repeat: true, rag: 0.022, bump: 0.6, metal: 0.92, oreRough: 0.56, crease: 28,
+      glow: 0.02, gemRough: 0.36, gemGlow: 0.04, gemSky: 1.25,
+      bands: [
+        [0.075, 0x74483a, 0, 0.4], [0.084, 0x4c4a4c, 0.5, 0.45], [0.13, 0x663c30, 0, 0.35], [0.137, 0x8a5c48, 0, 0.35], [0.17, 0x663c30, 0, 0.3],
+        [0.235, 0x5c6066, 0.8, 1.0], [0.243, 0x34373c, 0.8, 0.95], [0.30, 0x666b72, 0.8, 1.0], [0.308, 0x3c3f45, 0.8, 0.95], [0.34, 0x5c6066, 0.8, 0.95],
+        [0.355, 0x7a5a40, 0, 0.0], [0.41, 0x74483a, 0, 0.4], [0.418, 0x42302a, 0, 0.35], [0.47, 0x683e32, 0, 0.4], [0.479, 0x55575c, 0.6, 0.5], [0.54, 0x784c3c, 0, 0.45],
+        [0.60, 0x5a5e64, 0.8, 0.9], [0.608, 0x34373c, 0.8, 0.85], [0.68, 0x646970, 0.8, 0.9], [0.69, 0x7e5444, 0, 0.3], [0.75, 0x623a2e, 0, 0.35],
+        [0.757, 0x474043, 0.4, 0.4], [0.82, 0x74483a, 0, 0.45], [0.87, 0x62666c, 0.8, 1.0], [0.877, 0x3a3d42, 0.8, 0.95], [0.94, 0x5c6066, 0.8, 1.0], [1, 0x663c30, 0, 0.2]
+      ]
+    },
+    cobalt: {
+      span: 0.25, rag: 0, bump: 0.6, metal: 0.1, oreRough: 0.3, crease: 42,
+      glow: 0.05, gemRough: 0.12, gemGlow: 0.6, gemSky: 0.6,
+      bands: [[0.036, 0x8cc0ff, 1, 0], [0.070, 0x3f7fd8, 0.8, 0], [0.095, 0x3a5c94, 0.4, 0], [0.13, 0x38435c, 0.1, 0], [0.18, 0x454b58, 0, 0], [1, 0x4d5058, 0, 0]]
+    },
+    /* Agate is a great many thin bands in greys that are nearly the same. */
+    aetherite: {
+      span: 0.32, rag: 0.035, bump: 0.55, metal: 0, oreRough: 0.34, crease: 42,
+      glow: 0.05, gemRough: 0.12, gemGlow: 0.5, gemSky: 0.9,
+      bands: [
+        [0.13, 0x7a6e5a, 0, 0], [0.155, 0x3e3a30, 0, 0], [0.24, 0x7d8a7a, 0.1, 0], [0.26, 0x66796c, 0.1, 0], [0.31, 0x88a494, 0.2, 0], [0.33, 0xd6dccb, 0.1, 0],
+        [0.39, 0x6f8f80, 0.2, 0], [0.42, 0x557a6a, 0.3, 0], [0.44, 0x7fa08f, 0.3, 0], [0.50, 0x5f8a77, 0.3, 0], [0.53, 0x2f5447, 0.3, 0], [0.59, 0x6d9c88, 0.4, 0],
+        [0.61, 0x88a494, 0.4, 0], [0.66, 0x4f8570, 0.5, 0], [0.68, 0xc8d8c8, 0.3, 0], [0.75, 0x5a9a80, 0.6, 0], [0.78, 0x74b096, 0.7, 0], [0.84, 0x4c967a, 0.8, 0], [1, 0x5fae90, 1, 0]
+      ]
+    }
   },
   /** ore granted when shot */
   /**
@@ -892,8 +927,6 @@ export const ROCKS = {
   warnPulseRate: 6,
   warnGlowMin: 0.55,
   warnGlowRange: 0.75,
-  /** the puff colour when a chunk is shot with no room left in the hold */
-  fullColour: 0x888888,
   /**
    * Seconds before HOLD FULL is worth saying again.
    *
@@ -1304,11 +1337,6 @@ export const FOES = {
     trimColour: 0xe0a21c,
     /** The engines to shoot at. Was amber once, the colour of the fog. */
     weakColour: 0xff4fa8,
-    /** the puff colour when a slug clangs off its armour */
-    clangColour: 0xdedede,
-    /** particles when an engine goes, and when the whole of it does */
-    podBurst: 30,
-    dieBurst: 60,
     /**
      * The wreck. With no engines it goes down into the cloud: `sinkGravity`
      * is how fast its fall gathers, units per second each second, and it
@@ -1806,8 +1834,6 @@ export const COCKPIT = {
    * cabin into a letterbox. The sweep carries the glass down past the floor,
    * because a hauler pilot needs to see what is below them.
    */
-  /** the deckhead over the pilot's head, lit from the cabin lamp only */
-  deckheadColour: 0x2b2118,
   /**
    * The cabin's outer skin, for when it is seen from outside. See
    * `buildOuterSkin` in scene/cockpit.js. Every piece is drawn on its outside
@@ -1863,23 +1889,39 @@ export const COCKPIT = {
   /** the deck plate the capsule sits on, below the eye */
   deckY: -0.40,
   /**
-   * Curved console: panels arranged on an arc in front of the pilot.
-   * Deliberately delicate. It has to read as a real instrument board without
-   * eating the bottom of the screen, because the player needs to see ore and
-   * drifters coming in low.
+   * THE BOARD. A curved console in front of the pilot, modelled with the rest
+   * of the cabin in models/cabin.py. Run `npm run models` after changing it.
+   *
+   * It has to read as a real instrument board without eating the bottom of
+   * the screen, because the player needs to see ore and drifters coming in
+   * low: nothing on it stands higher in front of her than the dials do.
+   *
+   * `top`, `foot` and `edge` are a slice through it, each [out from the eye,
+   * up]: the fascia runs from `top` down to `foot`, leaning back to face her,
+   * and the shelf from there to `edge`, under her hands. It runs `sweepDeg`
+   * either side of dead ahead. The rest say how high on the fascia each row
+   * of lamps sits and how big a lamp is.
    */
+  board: {
+    top: [0.520, -0.158],
+    foot: [0.455, -0.262],
+    edge: [0.405, -0.275],
+    sweepDeg: 52,
+    oreY: -0.1985,
+    oreLamp: 0.0105,
+    barY: -0.227,
+    barWidth: 0.15,
+    /** the hull's red lamp to port and the hold's amber to starboard */
+    sideLampDeg: 36,
+    sideLampY: -0.224,
+    sideLamp: 0.013
+  },
+  /** how much bigger than life the cabin is modelled. See models/cabin.py. */
+  modelScale: 4,
+  /** the arc the dials stand on, how far apart they are, and how far back they lean */
   consoleRadius: 0.48,
   consoleY: -0.205,
-  consolePanels: 5,
   consoleSpreadDeg: 21,
-  panelWidth: 0.195,
-  panelThickness: 0.034,
-  panelDepth: 0.20,
-  /**
-   * How far the console leans back toward the pilot, radians from flat.
-   * A board tilted away from the eye reads as a black edge, so this angle is
-   * what makes the panels visible at all.
-   */
   consoleTilt: 0.55,
   dialRadius: 0.072,
 
@@ -1910,9 +1952,6 @@ export const COCKPIT = {
   /** glass canopy tint and how much it dims the world behind it */
   glassColour: 0x9fe8c6,
   glassOpacity: 0.055,
-  /** brass frame around the canopy */
-  frameColour: 0xc9a227,
-  panelColour: 0x2a3238,
   /** gauge needle sweep, degrees either side of centre */
   needleSweep: 120,
   /** the console's own warning lamp thresholds, as a fraction of max */
@@ -1945,14 +1984,6 @@ export const COCKPIT = {
      */
     radiusScale: 0.78,
     lift: 0.052,
-    /**
-     * The amber hold lamp sits in the gap between the hold gauge and the
-     * speedo. Outboard of the speedo it would be off the end of the five
-     * panels the console is actually made of, floating in the cabin.
-     */
-    lampAngleScale: -1.58,
-    /** and rides higher than its opposite number, to clear both bezels */
-    lampLift: 0.05,
     colour: 0xe8c27a
   },
 
@@ -1962,17 +1993,11 @@ export const COCKPIT = {
    * The speedo's opposite number, outboard of the hull gauge on the port side,
    * the same size and at the same height so the console stays symmetrical.
    * Straight up is level flight; it leans the way she is going.
-   *
-   * The red hull lamp used to sit where this now stands, so it has come
-   * inboard into the gap between the two dials, exactly as the amber hold
-   * lamp did when the speedo arrived on the other side.
    */
   climbDial: {
     angleScale: 1.92,
     radiusScale: 0.78,
     lift: 0.052,
-    lampAngleScale: 1.58,
-    lampLift: 0.05,
     colour: 0x8ff0bd
   },
 
@@ -2093,7 +2118,7 @@ export const COCKPIT = {
     mouldRadius: 0.032,
     mouldRingRadius: 0.046,
     /** how far a mould that can be built stands proud, and how it breathes */
-    mouldLift: 0.010,
+    mouldLift: 0.008,
     mouldBobAmp: 0.003,
     mouldBobRate: 3,
     /**
@@ -2110,6 +2135,9 @@ export const COCKPIT = {
     hopperIdle: 0.05,
     /** how hard a mould or the hopper flares in the moment its job is done */
     flashGain: 2,
+    /** where the hopper and the valve wheel stand on the repair bench, from its middle */
+    hopperAt: [0.062, 0.046, -0.020],
+    valveAt: [0.105, 0.044, 0.034],
     /** how fast the valve wheel unwinds after a patch, radians per second */
     wheelSpinRate: 9,
 
@@ -2313,12 +2341,11 @@ export const COCKPIT = {
       chip: 'rgba(236,245,252,0.42)'
     },
 
-    /** the warning lamp bank across the top of the console */
+    /** the warning lamp bank in the top of the fascia, all of it between the two big dials */
     lampCount: 5,
-    lampSpreadDeg: 30,
-    lampRadius: 0.505,
-    lampY: -0.150,
-    lampSize: 0.0155,
+    lampSpreadDeg: 17,
+    lampY: -0.172,
+    lampSize: 0.0095,
     /** how black the brass and the panels go at zero hull, 0 none, 1 charcoal */
     scorchMax: 0.72,
     /** sparks off the console */
@@ -2855,18 +2882,158 @@ export const SKY = {
 };
 
 export const FX = {
-  /** particle burst sizes */
-  puffLife: 0.7,
-  puffSpeed: 22,
-  puffSize: 0.55,
-  puffRockMine: 22,
-  puffRockCrash: 14,
-  puffFoeDie: 26,
-  puffFoeHit: 8,
-  /** the grit a chunk throws off while the beam is cutting it */
-  puffBeamChip: 3,
-  puffBolt: 10,
-  puffRam: 20,
+  /*
+   * WHAT EACH THING THAT BURSTS IS MADE OF. See scene/fx.js.
+   *
+   * A burst is a list of parts, laid down in order, the later over the
+   * earlier, so smoke comes first and light last. In each part:
+   *
+   *   kind    smoke, spark, chip, flash or ring
+   *   n       how many of them
+   *   from    how far out from the middle they start, at most
+   *   speed   how fast they leave, units a second, and `drag` how soon the
+   *           air stops them
+   *   cone    how wide a spray they make, 0 a jet and 1 half the sky, when
+   *           the burst is told which way it goes. Without it, every way.
+   *   life    seconds
+   *   late    how long after the first of it, seconds
+   *   size    across, half of it, at the end, and `start` the share of that
+   *           it begins at
+   *   fall    how it is pulled down, or up for hot smoke, units a second a second
+   *   heat    how hot it starts: 1 is white, and under 0.1 is soot
+   *   colour  a colour, or 'colour' or 'stone' for the one the caller gives
+   *   vary    how much darker some of them are
+   *   lamp    how much light it throws on what is near
+   *
+   * Two that stand between are [least, most]. Sizes and speeds are for a
+   * burst of size 1. None of this has any say in what hits what.
+   */
+  bursts: {
+    /** A drifter, about four units across, blown apart. */
+    foeDie: [
+      { kind: 'smoke', n: 14, from: 1.2, speed: [2, 7], drag: 2.2, life: [1.5, 2.6], late: [0.05, 0.25], size: [2.8, 5.3], start: 0.3, fall: 1.6, spin: 0.6, colour: 0x54463c, vary: 0.45, solid: 0.75 },
+      { kind: 'smoke', n: 14, from: 0.7, speed: [4, 13], drag: 4.5, life: [0.8, 1.5], late: [0, 0.07], size: [1.8, 3.9], start: 0.42, fall: 1.2, spin: 1.2, heat: 1.25, colour: 0x4a3a30, vary: 0.4 },
+      { kind: 'chip', n: 15, from: 0.6, speed: [9, 26], drag: 0.9, life: [0.9, 1.8], size: [0.13, 0.44], fall: -9, spin: 9, heat: 0.5, colour: 0x6b5a48, vary: 0.6 },
+      { kind: 'spark', n: 26, from: 0.4, speed: [16, 44], drag: 2.6, life: [0.35, 1.1], size: [0.035, 0.075], fall: -11, colour: 0xff8a3a, vary: 0.3 },
+      { kind: 'smoke', n: 3, from: 1.6, speed: [2, 6], drag: 4, life: [0.6, 0.9], late: [0.13, 0.30], size: [1.5, 2.7], start: 0.2, heat: 1.1, colour: 0x352823 },
+      { kind: 'ring', n: 1, life: [0.24, 0.24], size: [8, 8], start: 0.3, colour: 0xffc48a, solid: 0.16 },
+      { kind: 'flash', n: 1, life: [0.12, 0.12], size: [6, 6], start: 0.7, colour: 0xffb060, solid: 1.0, lamp: 260 }
+    ],
+    /** One of the barge's engines. */
+    podDie: [
+      { kind: 'smoke', n: 10, from: 0.8, speed: [2, 6], drag: 2.2, life: [1.4, 2.4], late: [0.05, 0.2], size: [2.2, 4.5], start: 0.3, fall: 2, spin: 0.6, colour: 0x2e2623, vary: 0.4, solid: 0.85 },
+      { kind: 'smoke', n: 10, from: 0.5, speed: [4, 12], drag: 4.5, life: [0.7, 1.3], size: [1.6, 3.4], start: 0.42, spin: 1.2, heat: 1.25, colour: 0x4a3a30, vary: 0.4 },
+      { kind: 'chip', n: 10, from: 0.5, speed: [8, 22], drag: 0.9, life: [0.9, 1.6], size: [0.13, 0.46], fall: -9, spin: 9, heat: 0.6, colour: 0x5a4c40, vary: 0.6 },
+      { kind: 'spark', n: 24, from: 0.4, speed: [14, 40], drag: 2.4, life: [0.4, 1.2], size: [0.04, 0.08], fall: -11, colour: 0xff8a3a, vary: 0.3 },
+      { kind: 'ring', n: 1, life: [0.22, 0.22], size: [6, 6], start: 0.3, colour: 0xffc48a, solid: 0.14 },
+      { kind: 'flash', n: 1, life: [0.12, 0.12], size: [5, 5], start: 0.7, colour: 0xffb060, solid: 1.0, lamp: 260 }
+    ],
+    /** One bang of the several that finish a barge. */
+    bargeDie: [
+      { kind: 'smoke', n: 9, from: 3, speed: [2, 8], drag: 1.6, life: [1.4, 2.6], late: [0.1, 0.4], size: [5, 9.8], start: 0.3, fall: 1.8, spin: 0.4, colour: 0x2e2623, vary: 0.4, solid: 0.6 },
+      { kind: 'smoke', n: 15, from: 1.8, speed: [6, 18], drag: 3.6, life: [1.0, 2.0], late: [0, 0.1], size: [3.5, 7.3], start: 0.40, fall: 1.5, spin: 0.9, heat: 1.35, colour: 0x4a3a30, vary: 0.4 },
+      { kind: 'chip', n: 16, from: 1.5, speed: [10, 30], drag: 0.6, life: [1.2, 2.6], size: [0.24, 0.9], fall: -9, spin: 7, heat: 0.9, colour: 0x5a4c40, vary: 0.6 },
+      { kind: 'chip', n: 1, from: 2, speed: [5, 12], drag: 0.4, life: [1.8, 2.8], size: [0.8, 1.5], fall: -9, spin: 3, heat: 0.6, colour: 0x5a4c40, vary: 0.5 },
+      { kind: 'spark', n: 34, from: 1, speed: [18, 56], drag: 1.9, life: [0.5, 1.6], size: [0.05, 0.10], fall: -11, colour: 0xff8a3a, vary: 0.3 },
+      { kind: 'ring', n: 1, life: [0.32, 0.32], size: [16, 16], start: 0.3, colour: 0xffc48a, solid: 0.12 },
+      { kind: 'flash', n: 1, life: [0.15, 0.15], size: [12, 12], start: 0.7, colour: 0xffb060, solid: 1.1, lamp: 700 }
+    ],
+    /** What a wreck, or a dead engine, leaves behind it. One puff at a time. */
+    trail: [
+      { kind: 'smoke', n: 1, from: 0.4, speed: [0.5, 2], drag: 1.2, life: [1.6, 2.6], size: [1.6, 2.8], start: 0.25, fall: 1.4, spin: 0.7, heat: 0.55, colour: 0x2e2623, vary: 0.4, solid: 0.7 }
+    ],
+    /** Her shot, home on a hull. */
+    foeHit: [
+      { kind: 'smoke', n: 5, from: 0.2, speed: [1.5, 5], drag: 3, cone: 0.7, life: [0.35, 0.7], size: [0.8, 1.6], start: 0.4, fall: 1, spin: 1, heat: 0.95, colour: 0x3a2f2a, vary: 0.3, solid: 0.85 },
+      { kind: 'chip', n: 7, speed: [6, 16], drag: 1, cone: 0.7, life: [0.4, 0.9], size: [0.08, 0.2], fall: -9, spin: 12, heat: 0.7, colour: 0x6b5a48, vary: 0.4 },
+      { kind: 'spark', n: 10, speed: [8, 24], drag: 3, cone: 0.6, life: [0.25, 0.6], size: [0.035, 0.06], fall: -11, colour: 0xff7a2a, vary: 0.3 },
+      { kind: 'flash', n: 1, life: [0.09, 0.09], size: [1.5, 1.5], start: 0.8, colour: 0xffa050, solid: 0.7 }
+    ],
+    /**
+     * The same shot, off plating it cannot hurt. Cold and gone at once, where
+     * one that counts is hot and leaves smoke: she has to know which it was
+     * from a hundred units away.
+     */
+    clang: [
+      { kind: 'spark', n: 16, speed: [22, 46], drag: 4.5, cone: 0.9, life: [0.10, 0.26], size: [0.025, 0.04], fall: -6, colour: 0xbfd8ff, vary: 0.2 },
+      { kind: 'flash', n: 1, life: [0.06, 0.06], size: [0.8, 0.8], start: 0.8, colour: 0xcfe0ff, solid: 0.8 }
+    ],
+    /** A drifter's bolt, spent on her. */
+    boltHit: [
+      { kind: 'smoke', n: 6, from: 0.2, speed: [1, 4], drag: 3, life: [0.5, 1.0], size: [0.88, 1.8], start: 0.3, fall: 1, spin: 1, heat: 0.75, colour: 0x4a3a34, solid: 0.7 },
+      { kind: 'spark', n: 18, speed: [10, 30], drag: 3, life: [0.2, 0.6], size: [0.03, 0.06], fall: -8, colour: 'colour', vary: 0.2 },
+      { kind: 'ring', n: 1, life: [0.26, 0.26], size: [2.6, 2.6], start: 0.15, colour: 'colour', solid: 0.15 },
+      { kind: 'flash', n: 1, life: [0.13, 0.13], size: [2.0, 2.0], start: 0.7, colour: 'colour', solid: 0.8, lamp: 40 }
+    ],
+    /** Her hull against something else's. */
+    ram: [
+      { kind: 'smoke', n: 9, from: 0.5, speed: [2, 6], drag: 2.6, life: [0.8, 1.5], size: [1.4, 2.8], start: 0.3, fall: 1, spin: 0.8, heat: 0.85, colour: 0x3a2f2a, vary: 0.4, solid: 0.8 },
+      { kind: 'chip', n: 12, from: 0.3, speed: [8, 20], drag: 0.9, life: [0.7, 1.4], size: [0.10, 0.34], fall: -9, spin: 10, heat: 0.3, colour: 0x7a5f3a, vary: 0.5 },
+      { kind: 'spark', n: 22, speed: [12, 34], drag: 2.8, life: [0.25, 0.8], size: [0.035, 0.065], fall: -10, colour: 0xffb060, vary: 0.3 },
+      { kind: 'flash', n: 1, life: [0.14, 0.14], size: [3.4, 3.4], start: 0.7, colour: 0xffc48a, solid: 1.1, lamp: 90 }
+    ],
+    /** A chunk of ore gone to pieces: dust in its stone's colour, and bright grit in its ore's. */
+    rockBreak: [
+      { kind: 'smoke', n: 11, from: 1.0, speed: [2.5, 9], drag: 2.6, life: [0.9, 1.9], size: [1.5, 3.2], start: 0.35, fall: -0.6, spin: 0.7, colour: 'stone', vary: 0.35, solid: 0.5 },
+      { kind: 'chip', n: 14, from: 0.8, speed: [4, 15], drag: 0.8, life: [0.7, 1.5], size: [0.08, 0.45], fall: -8, spin: 9, colour: 'stone', vary: 0.5 },
+      { kind: 'chip', n: 4, from: 0.6, speed: [3, 8], drag: 0.6, life: [0.9, 1.6], size: [0.4, 0.7], fall: -8, spin: 4, colour: 'stone', vary: 0.4 },
+      { kind: 'chip', n: 14, from: 0.8, speed: [4, 13], drag: 1, life: [0.7, 1.4], size: [0.07, 0.20], fall: -6, spin: 11, colour: 'colour' },
+      { kind: 'spark', n: 9, from: 1.0, speed: [5, 15], drag: 2.2, life: [0.4, 0.9], size: [0.03, 0.05], fall: -4, colour: 'colour', solid: 0.65 }
+    ],
+    /** The same, against her bow: harder, with sparks off the iron. */
+    rockCrash: [
+      { kind: 'smoke', n: 12, from: 1.0, speed: [4, 13], drag: 2.8, life: [0.8, 1.7], size: [1.5, 3.4], start: 0.35, fall: -0.6, spin: 0.9, colour: 'stone', vary: 0.35, solid: 0.55 },
+      { kind: 'chip', n: 20, from: 0.8, speed: [7, 22], drag: 0.8, life: [0.7, 1.5], size: [0.08, 0.5], fall: -8, spin: 10, colour: 'stone', vary: 0.5 },
+      { kind: 'chip', n: 8, from: 0.6, speed: [6, 18], drag: 1, life: [0.7, 1.4], size: [0.07, 0.20], fall: -6, spin: 11, colour: 'colour' },
+      { kind: 'spark', n: 14, from: 0.9, speed: [12, 30], drag: 2.8, life: [0.2, 0.6], size: [0.03, 0.055], fall: -9, colour: 0xffb060 }
+    ],
+    /** A slug on stone. */
+    rockHit: [
+      { kind: 'smoke', n: 8, from: 0.2, speed: [2, 7], drag: 3.2, cone: 0.6, life: [0.4, 0.9], size: [0.62, 1.4], start: 0.3, fall: -0.5, spin: 1, colour: 'stone', vary: 0.3, solid: 0.7 },
+      { kind: 'chip', n: 8, speed: [5, 16], drag: 0.9, cone: 0.8, life: [0.4, 0.9], size: [0.04, 0.12], fall: -9, spin: 12, colour: 'stone', vary: 0.4 },
+      { kind: 'spark', n: 6, speed: [8, 22], drag: 3, cone: 0.8, life: [0.15, 0.4], size: [0.03, 0.045], fall: -9, colour: 0xffb060 },
+      { kind: 'flash', n: 1, life: [0.1, 0.1], size: [1.2, 1.2], start: 0.7, colour: 0xffc890, solid: 0.8 }
+    ],
+    /** What the beam throws off where it cuts, a little and often. */
+    beamChip: [
+      { kind: 'smoke', n: 1, from: 0.1, speed: [1, 2.5], drag: 2, cone: 0.6, life: [0.5, 1.0], size: [0.35, 0.7], start: 0.25, fall: 0.8, spin: 1, heat: 0.35, colour: 'stone', solid: 0.45 },
+      { kind: 'chip', n: 2, speed: [3, 9], drag: 0.9, cone: 0.8, life: [0.4, 0.8], size: [0.03, 0.08], fall: -9, spin: 12, heat: 0.7, colour: 'stone' },
+      { kind: 'spark', n: 4, speed: [6, 18], drag: 2.4, cone: 0.85, life: [0.2, 0.55], size: [0.025, 0.04], fall: -10, colour: 'colour' }
+    ],
+    /** A gun going off, hers or theirs. */
+    muzzle: [
+      { kind: 'flash', n: 1, life: [0.07, 0.07], size: [0.8, 0.8], start: 0.8, colour: 'colour', solid: 0.8 },
+      { kind: 'spark', n: 3, speed: [10, 22], drag: 5, cone: 0.25, life: [0.08, 0.18], size: [0.025, 0.035], colour: 'colour' }
+    ]
+  },
+  /** what the dust of each ore looks like: its stone, broken, and so paler */
+  dust: { ferrite: 0xa88672, cobalt: 0x7c8290, aetherite: 0x9a9474 },
+  /** the size of chunk those bursts are drawn for */
+  rockSize: 1.35,
+  /**
+   * A barge goes up in this many bangs, up and down its length. Each is
+   * [when, seconds, where along it, -1 to 1, how big].
+   *
+   * KEEP EVERY GAP OVER A THIRD OF A SECOND. More than three bright flashes
+   * in a second can bring on a seizure. The last is the biggest, because it
+   * is the end of it.
+   */
+  bargeBangs: [[0, 0.1, 1.0], [0.42, -0.75, 0.75], [0.78, 0.7, 0.8], [1.25, -0.3, 0.7], [1.75, 0.2, 1.3]],
+  bargeBangReach: 8,
+  /** the most heat there is in any fire for somebody who asked for less movement */
+  calmHeat: 0.85,
+  /** seconds between the puffs a wreck or a dead engine trails */
+  trailEvery: 0.07,
+  /** particles there is room for at once. The oldest are written over. */
+  capacity: 1600,
+  /** how many a phone gets of each */
+  liteShare: 0.55,
+  /** of the way a thing was going, how much its pieces keep */
+  keepsWay: 0.5,
+  /** over the clouds, and under the beam */
+  renderOrder: 4,
+  /** the one lamp that every bang shares */
+  lamp: { colour: 0xffa050, reach: 45, fade: 9 },
   /** how long the red damage vignette holds, milliseconds */
   hitFlashMs: 60,
   /** toast dwell, milliseconds */
