@@ -363,7 +363,7 @@ function steer(dt, t) {
   // Whether she is being asked to climb or dive, for the levelling above.
   pitchHeld = Math.abs(ay) > SHIP.levelPitchBelow;
   setHelm(ax, ay);
-  const look = readLook();
+  const look = readLook(dt);
 
   // A coughing engine does not stop the ship, it makes her heavy. The player
   // can still fly, they just cannot swing her about, which is legible the

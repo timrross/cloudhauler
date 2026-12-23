@@ -23,27 +23,40 @@
  * outside the tools point down the hull, which the camera looks along from
  * above and behind, so the cross rides wherever that line ends: further up
  * the screen on nothing, lower when the beam stops short on a near chunk.
+ * Carried round to look at her from the side or from ahead, that line is off
+ * the glass or behind the lens, and there is no cross.
  */
 
 import * as THREE from 'three';
 import { RETICLE } from '../data.js';
 import { camera } from './setup.js';
+import { lookedAway } from './camera.js';
 import { sight } from '../flight/update.js';
 
 let el = null;
+/** The way back, written up while she is being looked at and not along. */
+let back = null, backOn = false;
 /** What was last written, so the style is only touched when it changes. */
-let left = '', top = '';
+let left = '', top = '', shown = true;
 
 const _p = new THREE.Vector3();
 
 /** Find the cross. Call once, after the page exists. */
 export function buildReticle() {
   el = document.getElementById('reticle');
+  back = document.getElementById('lookback');
 }
 
 /** Back to the middle. Call when a leg starts, before its first frame. */
 export function resetReticle() {
+  show(true);
   place(0, 0);
+}
+
+function show(on) {
+  if (on === shown) return;
+  shown = on;
+  el.style.visibility = on ? '' : 'hidden';
 }
 
 function place(x, y) {
@@ -61,16 +74,18 @@ function place(x, y) {
  */
 export function updateReticle() {
   if (!el || !camera) return;
+  const away = lookedAway();
+  if (away !== backOn) back.classList.toggle('on', backOn = away);
 
   // Placed this frame and not yet drawn, so its matrices are a frame old
   // until they are asked for.
   camera.updateMatrixWorld();
   _p.copy(sight.at).project(camera);
 
-  // Behind her, or off the glass altogether: there is nowhere honest to put
-  // it, so it rests in the middle. Only ever for a moment, as the camera
-  // swings through the hull between the two views.
+  // Behind the lens, or off the glass altogether: there is nowhere honest to
+  // put it, and a cross in the middle would say the gun points there.
   const m = RETICLE.margin;
-  if (_p.z > 1 || _p.z < -1 || Math.abs(_p.x) > m || Math.abs(_p.y) > m) { place(0, 0); return; }
+  if (_p.z > 1 || _p.z < -1 || Math.abs(_p.x) > m || Math.abs(_p.y) > m) { show(false); return; }
+  show(true);
   place(_p.x, _p.y);
 }

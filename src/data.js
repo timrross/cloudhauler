@@ -535,12 +535,6 @@ export const SHIP = {
   pointerGainY: 1.6,
   /** how hard the ship chases the pointer's aim point */
   pointerSteerGain: 0.16,
-  /**
-   * Pixels the mouse must travel before it takes steering back off the keys.
-   * Without this a one pixel jitter from a resting hand steals the ship back
-   * the instant the player lets go of a key.
-   */
-  pointerClaimPx: 6,
 
   /* ---------- damage model ---------- */
 
@@ -1769,6 +1763,33 @@ export const CAMERA = {
     fireAlongLook: true
   },
 
+  /**
+   * LOOKING ROUND HER FROM OUTSIDE. In the close and far views the mouse
+   * carries the camera round the ship, all the way and as often as you like,
+   * and over and under her. It stays where it is put, so she can be flown and
+   * watched from the side at once. R swings it back astern.
+   *
+   * The gun and the beam still point down the hull from out here. They only
+   * follow the eye in the cabin, where there is one.
+   */
+  orbit: {
+    /** degrees round for a pixel of mouse: a window's width is about once round */
+    perPixel: 0.25,
+    /** degrees over and under. Short of 90, where up stops meaning anything. */
+    pitchMax: 84,
+    /** the middle of her, bag and gondola together, in ship space */
+    pivotY: 1.1,
+    /** how quickly the camera catches up with the mouse, per second */
+    smoothing: 10,
+    /** degrees round by which she has come to the middle of the picture */
+    centreBy: 50,
+    /** degrees round before the way back is written on the glass */
+    awayDeg: 40,
+    /** a mouse this near the edge of the window goes on turning, degrees a second */
+    edgePx: 3,
+    edgeRate: 110
+  },
+
   /** deck and title, slow drift around the moored ship */
   idle: {
     fov: 62,
@@ -2557,7 +2578,7 @@ export const POST = {
 export const RETICLE = {
   /**
    * How far past the edge of the glass the sight point may fall before the
-   * cross gives up and rests in the middle. 1 is the edge itself. A shade
+   * cross is put away. 1 is the edge itself. A shade
    * over, so it does not snap back while half of it is still on screen.
    */
   margin: 1.05

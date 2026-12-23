@@ -4,19 +4,18 @@
  * Exposes a read model that the flight simulation samples each frame. Nothing
  * here knows about the game, it only reports what the hands are doing.
  *
- * The mouse means different things in the two views, which is the right call
- * for each:
- *   cockpit  the mouse turns the pilot's head, the keys fly the ship
- *   chase    the mouse steers the ship, as it always did
+ * The keys fly the ship and the mouse looks about, in every view:
+ *   cockpit  the mouse turns the pilot's head
+ *   outside  the mouse carries the camera round her, as far round as you like
  *
- * Touch always steers by dragging, in both views, because a finger cannot do
+ * Touch always steers by dragging, in every view, because a finger cannot do
  * two jobs at once.
  *
  * Two rules run through all of it:
  *
  *   Last input wins.  A player who reaches for the keys gets the keys. A
- *   player who then moves the mouse gets the mouse. Neither device may keep
- *   a claim on the ship after the player has stopped using it.
+ *   finger then put on the glass gets the ship. Neither may keep a claim on
+ *   her after the player has stopped using it.
  *
  *   Nothing latches.  Every mode flag is recomputed from the event that just
  *   arrived, never accumulated, so a hybrid laptop cannot end up stuck in a
@@ -63,7 +62,7 @@ function syncMouseButtons(e) {
   beamDown = (e.buttons & 2) !== 0;
 }
 
-/** Normalised steering aim in -1..1, or null when the pointer is not steering. */
+/** Normalised steering aim in -1..1, or null when no finger is steering. */
 export let pointerAim = null;
 
 /**
@@ -76,18 +75,18 @@ export let pointerAim = null;
  */
 export let touchActive = false;
 
-/** Where the mouse is, normalised to -1..1, for free look. */
+/** Where the mouse is, normalised to -1..1, for turning the pilot's head. */
 const lookNorm = { x: 0, y: 0 };
 
-/** Smoothed target head angles, radians. Consumed by the camera. */
-const look = { yaw: 0, pitch: 0 };
-
 /**
- * Raw client pixels of the last pointer position the ship was steered from.
- * A resting mouse drifts by a pixel or two, and without a threshold that
- * drift is enough to take the ship back off the keyboard.
+ * Where the camera is asked to look, radians. Consumed by the camera, which
+ * does the smoothing. `yaw` and `pitch` are the pilot's head; the orbit pair
+ * is how far the outside camera has been carried round her, 0 being astern.
  */
-const claim = { x: 0, y: 0, valid: false };
+const look = { yaw: 0, pitch: 0, orbitYaw: 0, orbitPitch: 0 };
+
+/** The mouse while it is over the open sky, in client pixels. */
+const mouse = { x: 0, y: 0, over: false };
 
 /** Keys that count as a steering command, and so revoke the pointer's claim. */
 const STEER_KEYS = {
@@ -120,27 +119,43 @@ function updateLookTarget() {
 }
 
 /**
- * Has the pointer moved far enough since it last held steering to take it
- * back off the keyboard.
+ * Carry the outside camera round her by however far the mouse has moved.
+ *
+ * By movement and not by position, unlike the head: a head has an end to its
+ * turn and the edge of the window can be it, but the way round a ship does
+ * not. There is still no pointer lock, so a child can never get stuck in one.
  * @param {PointerEvent} e
- * @returns {boolean}
  */
-function movedEnoughToClaim(e) {
-  if (pointerAim) return true;           // it already holds the claim
-  if (!claim.valid) return true;         // first movement of the session
-  const dx = e.clientX - claim.x;
-  const dy = e.clientY - claim.y;
-  return (dx * dx + dy * dy) >= SHIP.pointerClaimPx * SHIP.pointerClaimPx;
+function moveOrbit(e) {
+  // On its way to a button, or on one. That is not looking about.
+  const over = !(e.target && e.target.closest && e.target.closest('button, .plate, #tut_card'));
+  if (over && mouse.over) turnOrbit((e.clientX - mouse.x) * CAMERA.orbit.perPixel, (mouse.y - e.clientY) * CAMERA.orbit.perPixel);
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  mouse.over = over;
+}
+
+/** @param {number} right degrees @param {number} up degrees */
+function turnOrbit(right, up) {
+  const top = CAMERA.orbit.pitchMax * DEG;
+  look.orbitYaw -= right * DEG;
+  look.orbitPitch = THREE.MathUtils.clamp(look.orbitPitch + up * DEG, -top, top);
 }
 
 /**
- * Record where the pointer was when it took or lost the steering claim.
- * @param {number} x @param {number} y
+ * Which edge of the window a mouse is held against, -1, 1 or 0 for neither.
+ * Beyond it is neither: dragged out with a button down and let go out there,
+ * nothing more is heard of it, and the camera would turn for ever.
  */
-function markClaim(x, y) {
-  claim.x = x;
-  claim.y = y;
-  claim.valid = true;
+function against(at, size, near) {
+  if (at < 0 || at > size) return 0;
+  return at <= near ? -1 : (at >= size - 1 - near ? 1 : 0);
+}
+
+/** Back astern of her, looking ahead, by the shorter way round. */
+function lookAhead() {
+  look.orbitYaw = Math.round(look.orbitYaw / (Math.PI * 2)) * Math.PI * 2;
+  look.orbitPitch = 0;
 }
 
 /** Wire every listener. Call once at boot. */
@@ -150,6 +165,7 @@ export function initInput() {
     keys[k] = true;
     if (e.key === ' ') e.preventDefault();
     if (k === 'c' || k === 'v') emit('view:toggle');
+    if (k === 'r') lookAhead();
 
     // Last input wins, and a keyboard is not touch. Without this a hybrid
     // player who taps the screen once and then plays entirely on the keys
@@ -168,17 +184,17 @@ export function initInput() {
   // A window that loses focus must not leave a key stuck down.
   window.addEventListener('blur', releaseAll);
 
+  // Nor may a mouse that has left the window go on turning the camera from
+  // the edge it left by, or jump it when it comes back in by another.
+  window.addEventListener('mouseout', e => { if (!e.relatedTarget) mouse.over = false; });
+
   window.addEventListener('pointerdown', e => {
     touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
     // A finger is the gun and the throttle. A mouse says which button.
     if (e.pointerType === 'mouse') syncMouseButtons(e);
     else pointerDown = true;
-    if (steersWithPointer(e.pointerType)) {
-      // A deliberate press always claims, whatever the jitter threshold says.
-      pointerAim = normPos(e);
-      markClaim(e.clientX, e.clientY);
-    }
+    if (e.pointerType === 'touch') pointerAim = normPos(e);
   });
 
   window.addEventListener('pointermove', e => {
@@ -186,12 +202,10 @@ export function initInput() {
     if (S.mode !== 'flight') return;
     syncMouseButtons(e);
 
-    if (steersWithPointer(e.pointerType)) {
-      // A mouse steers on hover, a finger only steers while it is down.
-      if (!pointerDown && e.pointerType !== 'mouse') return;
-      if (!movedEnoughToClaim(e)) return;
-      pointerAim = normPos(e);
-      markClaim(e.clientX, e.clientY);
+    if (e.pointerType === 'touch') {
+      if (pointerDown) pointerAim = normPos(e);
+    } else if (S.view !== 'cockpit') {
+      moveOrbit(e);
     } else {
       // Free look. The head follows the mouse across the whole window,
       // no button and no pointer lock, so a child can never get stuck.
@@ -230,15 +244,6 @@ export function initInput() {
   }, { passive: false });
 }
 
-/**
- * Does this pointer type steer the ship, rather than turn the head.
- * @param {string} type
- */
-function steersWithPointer(type) {
-  if (type === 'touch') return true;
-  return S.view !== 'cockpit';
-}
-
 /** Drop every held input. Used on focus loss and when a leg ends. */
 export function releaseAll() {
   Object.keys(keys).forEach(k => { keys[k] = false; });
@@ -248,10 +253,11 @@ export function releaseAll() {
   touchActive = false;
 }
 
-/** Clear the pointer's claim on steering, and recentre the head. */
+/** Clear the pointer's claim on steering, and look dead ahead again. */
 export function clearPointerAim() {
   pointerAim = null;
-  claim.valid = false;
+  look.orbitYaw = 0;
+  look.orbitPitch = 0;
   lookNorm.x = 0;
   lookNorm.y = 0;
   updateLookTarget();
@@ -314,14 +320,28 @@ export function readThrottle() {
 
 const _steer = { ax: 0, ay: 0 };
 
-/** @returns {{yaw:number, pitch:number}} target head angles this frame */
-export function readLook() {
-  // In chase view the head is always straight ahead.
-  if (S.view !== 'cockpit') return ZERO_LOOK;
+/**
+ * Where the camera should be looking this frame.
+ *
+ * A mouse resting on the edge of the window has nowhere further to go, so it
+ * goes on turning the camera from there for as long as it is held against it.
+ * @param {number} dt
+ * @returns {{yaw:number, pitch:number, orbitYaw:number, orbitPitch:number}} targets, radians
+ */
+export function readLook(dt) {
+  if (S.view === 'cockpit') {
+    // So she is seen from astern again the next time the pilot steps outside.
+    lookAhead();
+    mouse.over = false;
+    return look;
+  }
+  if (mouse.over && !touchActive) {
+    const O = CAMERA.orbit, step = O.edgeRate * dt;
+    const right = against(mouse.x, window.innerWidth, O.edgePx), up = -against(mouse.y, window.innerHeight, O.edgePx);
+    if (right || up) turnOrbit(right * step, up * step);
+  }
   return look;
 }
-
-const ZERO_LOOK = { yaw: 0, pitch: 0 };
 
 /**
  * Does the player want to fire this frame.

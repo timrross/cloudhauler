@@ -40,6 +40,7 @@ export function toggleView() { return 'cockpit'; }
 export function viewBlend() { return 1; }
 export function adaptFov(baseFov) { return baseFov; }
 export function resetLook() {}
+export function lookedAway() { return false; }
 /**
  * Where the pilot is looking, which headless means straight down the nose.
  *

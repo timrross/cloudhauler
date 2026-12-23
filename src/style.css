@@ -201,6 +201,12 @@ button{font-family:inherit;touch-action:manipulation}
  * above the middle, while the beam and the gun went through the middle, so
  * the cross sat above the end of the beam by a twenty fifth of the window.
  */
+#lookback{
+  position:absolute;left:50%;bottom:26px;transform:translateX(-50%);opacity:0;transition:opacity .25s;
+  display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.16em;color:var(--ink);text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.8);
+}
+#lookback.on{opacity:.9}
+body.touch #lookback{display:none}
 #reticle{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;opacity:.75}
 /* Hairlines. At two pixels with a wide glow the reticle was the heaviest thing on the glass. */
 #reticle div{position:absolute;background:var(--glass);box-shadow:0 0 3px rgba(127,209,166,.7)}

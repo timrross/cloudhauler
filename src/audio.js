@@ -1000,7 +1000,7 @@ function noiseLoop(hz, q, gain, rates, t, jitter) {
  * Steering, observed rather than asked for.
  *
  * This module does not import the flight simulation, so it watches the same
- * hands the simulation does. Keys give an exact axis. For a mouse or a finger
+ * hands the simulation does. Keys give an exact axis. For a finger
  * it uses how fast the pointer is moving rather than where it is, because a
  * ship parked against the edge of the box is not being steered hard, it is
  * just parked, and an engine that sat at full strain there would be wrong.
@@ -1088,14 +1088,12 @@ let ptrDown = false;
 
 /**
  * Is this pointer flying the ship, or just looking around. Mirrors the rule
- * the input module uses: a finger always steers, a mouse only steers outside
- * the cockpit, where it turns the pilot's head instead.
+ * the input module uses: a finger always steers and a mouse only ever looks.
  * @param {string} type
  * @returns {boolean}
  */
 function pointerSteers(type) {
-  if (type === 'touch') return ptrDown;
-  return S.view !== 'cockpit';
+  return type === 'touch' && ptrDown;
 }
 
 /**

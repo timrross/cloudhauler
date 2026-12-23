@@ -3,7 +3,7 @@
  *
  * Two flight views:
  *   cockpit  first person, eye inside the glass capsule, free look on the mouse
- *   chase    third person, trailing the hull
+ *   chase    third person, trailing the hull, and carried round her by the mouse
  *
  * Both are computed every frame into scratch rigs, then blended, so switching
  * mid flight is a smooth move rather than a cut.
@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { CAMERA } from '../data.js';
 import { camera, bounceLight } from './setup.js';
-import { shipPos, shipQuat, shipFwd, shipUp, shipRight } from '../flight/pose.js';
+import { shipPos, shipQuat } from '../flight/pose.js';
 import { ship, setExteriorVisible } from './ship.js';
 import { setCockpitVisible, setFittings, setCabinView } from './cockpit.js';
 import { S } from '../state.js';
@@ -27,7 +27,7 @@ const rigCockpit = new THREE.Camera();
 const rigChase = new THREE.Camera();
 const eyeLocal = new THREE.Vector3();
 const eyeWorld = new THREE.Vector3();
-const lookAt = new THREE.Vector3();
+const _orbit = new THREE.Vector3();
 /** The pilot's head, turned within the ship rather than within the world. */
 const _head = new THREE.Euler(0, 0, 0, 'YXZ');
 const _headQ = new THREE.Quaternion();
@@ -47,6 +47,11 @@ let reachTarget = reach;
 
 /** Current smoothed head angles, radians. */
 let yaw = 0, pitch = 0;
+
+/** How far round her, and over or under, the outside camera is. Smoothed, radians. */
+let orbitYaw = 0, orbitPitch = 0;
+/** The angle between that and dead astern, 0 to about pi. */
+let turned = 0;
 
 /**
  * How hard the cabin is still rattling from the last hit, decaying to zero.
@@ -146,7 +151,10 @@ export function toggleView() {
 export function viewBlend() { return blend; }
 
 /** Recentre the head and settle the cabin. Used when a leg starts. */
-export function resetLook() { yaw = 0; pitch = 0; kick = 0; }
+export function resetLook() { yaw = 0; pitch = 0; kick = 0; orbitYaw = 0; orbitPitch = 0; turned = 0; }
+
+/** Has the outside camera been carried round far enough that she is no longer being flown along the view. */
+export function lookedAway() { return blend < 0.5 && turned > CAMERA.orbit.awayDeg * DEG; }
 
 /**
  * The direction the pilot is looking, in world space. The harvest gun fires
@@ -180,7 +188,8 @@ export function eyePosition() {
  * @param {number} py  ship y
  * @param {number} vx  ship lateral velocity
  * @param {number} vy  ship vertical velocity
- * @param {{yaw:number, pitch:number}} look target head angles, radians
+ * @param {{yaw:number, pitch:number, orbitYaw:number, orbitPitch:number}} look
+ *   where the head and the outside camera are asked to look, radians
  * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1.
  *   Passed in by the simulation that owns it: importing it back from there
  *   would make a cycle of the two modules.
@@ -200,6 +209,9 @@ export function updateFlightCamera(dt, t, vx, vy, look, speedFrac) {
   const k = Math.min(1, dt * CAMERA.look.smoothing);
   yaw += (look.yaw - yaw) * k;
   pitch += (look.pitch - pitch) * k;
+  const ko = Math.min(1, dt * CAMERA.orbit.smoothing);
+  orbitYaw += (look.orbitYaw - orbitYaw) * ko;
+  orbitPitch += (look.orbitPitch - orbitPitch) * ko;
 
   /* ---------- cockpit rig ---------- */
   const ck = CAMERA.cockpit;
@@ -251,16 +263,36 @@ export function updateFlightCamera(dt, t, vx, vy, look, speedFrac) {
   const far = reach * reach * (3 - 2 * reach);
   const cl = CAMERA.close, ch = CAMERA.chase;
   const between = (a, b) => a + (b - a) * far;
-  // Astern of her and a little above, wherever she is and whichever way she
-  // is pointing, looking at the hull rather than at a fixed spot in the sky.
-  // Close in, it is also off her starboard quarter: see CAMERA.close.
-  rigChase.position.copy(shipPos)
-    .addScaledVector(shipFwd, -between(cl.distance, ch.distance))
-    .addScaledVector(shipUp, between(cl.height, ch.height))
-    .addScaledVector(shipRight, between(cl.side, 0));
-  lookAt.copy(shipPos).addScaledVector(shipFwd, -between(cl.aimZ, ch.aimZ));
-  rigChase.up.copy(shipUp);
-  rigChase.lookAt(lookAt);
+  /*
+   * Astern of her and a little above, wherever she is and whichever way she
+   * is pointing, looking on past her at the way ahead. Close in, it is also
+   * off her starboard quarter: see CAMERA.close.
+   *
+   * The mouse carries that round her. It is worked out as angles in her own
+   * frame, about a point in the middle of her: where the lens sits (`az` round
+   * from astern, `el` up from level, `r` out) and which way it faces. Not
+   * turned at all, both come out as the plain view from astern. Turned, the
+   * lens comes round off the way ahead and on to her, because by then she is
+   * what is being looked at.
+   */
+  const O = CAMERA.orbit;
+  const ox = between(cl.side, 0), oy = between(cl.height, ch.height) - O.pivotY, oz = between(cl.distance, ch.distance);
+  const r = Math.hypot(ox, oy, oz);
+  const el0 = Math.asin(oy / r);
+  const over = orbitPitch / (O.pitchMax * DEG);
+  const az = Math.atan2(ox, oz) + orbitYaw;
+  // Whatever height the view starts from is used up by the ends of the swing,
+  // so the top and the bottom are the same for both views and neither sticks.
+  const el = el0 * (1 - Math.abs(over)) - orbitPitch;
+  _orbit.set(Math.sin(az) * Math.cos(el) * r, O.pivotY + Math.sin(el) * r, Math.cos(az) * Math.cos(el) * r);
+  rigChase.position.copy(_orbit).applyQuaternion(shipQuat).add(shipPos);
+
+  const ax = -ox, ay = -O.pivotY - oy, az0 = between(cl.aimZ, ch.aimZ) - oz;
+  turned = Math.hypot(Math.atan2(Math.sin(orbitYaw), Math.cos(orbitYaw)), orbitPitch);
+  const onHer = THREE.MathUtils.smoothstep(turned, 0, O.centreBy * DEG);
+  const aheadYaw = Math.atan2(-ax, -az0) + orbitYaw, aheadPitch = Math.atan2(ay, Math.hypot(ax, az0)) + orbitPitch;
+  _head.set(aheadPitch + (-el - aheadPitch) * onHer, aheadYaw + (az - aheadYaw) * onHer, 0, 'YXZ');
+  rigChase.quaternion.copy(shipQuat).multiply(_headQ.setFromEuler(_head));
 
   /* ---------- blend ---------- */
   camera.position.lerpVectors(rigChase.position, rigCockpit.position, blend);
@@ -316,8 +348,8 @@ function applyVisibility() {
    * everything and from astern would hang in the air in front of the hull.
    */
   setCockpitVisible(true);
-  // What is inside it is not worth drawing from right astern.
-  setFittings(blend > 0 || reach < 1);
+  // What is inside it is not worth drawing from right astern, a long way off.
+  setFittings(blend > 0 || reach < 1 || turned > 0.2);
   setCabinView(blend > 0.02);
   bounceLight(blend);
 }

@@ -150,8 +150,8 @@ const LESSONS = [
   {
     id: 'look',
     where: 'flight',
-    text: 'Move the mouse to look around. The gun fires where you look.',
-    gate: () => S.view === 'cockpit' && !isTouch(),
+    text: () => S.view === 'cockpit' ? 'Move the mouse to look around. The gun fires where you look.' : 'Move the mouse to look all round her.',
+    gate: () => !isTouch(),
     doneOnInput: 'look',
     reward: 'Eyes everywhere.'
   },
@@ -163,7 +163,7 @@ const LESSONS = [
     keys: ['C'],
     anchor: 'viewbtn',
     doneOn: ['view:toggle'],
-    reward: 'Press it again any time.'
+    reward: () => isTouch() ? 'Press it again any time.' : 'The mouse looks all round her. R looks ahead again.'
   },
 
   /* ---------- barge ins, armed by the world ---------- */
