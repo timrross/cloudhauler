@@ -22,7 +22,7 @@ export function matte(col, emis) {
 }
 
 // ship.js
-export let shipGroup = null, ship = new THREE.Group(), muzzle = new THREE.Object3D();
+export let shipGroup = null, ship = new THREE.Group();
 export const props = [], exteriorOnly = [];
 export function buildShip() {}
 export function spinProps() {}

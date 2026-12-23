@@ -35,17 +35,17 @@ import { stealableGood } from '../economy.js';
 import { emit } from '../bus.js';
 import {
   rocks, foes, bolts, slugs, shards,
-  spawnRock, spawnSlug, spawnBolt, spawnShards, despawn,
+  spawnRock, spawnSlug, drawSlug, spawnBolt, spawnShards, despawn,
   setRockDanger, pulseRockDanger, setGrabberLatched, pulseBargeWeak, setFoeAiming,
   killBargePod, takeBargeCargo
 } from '../scene/entities.js';
 import { burst, stepFx } from '../scene/fx.js';
-import { flyShip, setHelm } from '../scene/ship.js';
+import { ship, flyShip, setHelm } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, eyePosition, resetLook } from '../scene/camera.js';
 import { updateCockpit } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
 import { readSteering, readFire, readBeam, readBeamHeld, readLook, readThrottle } from './input.js';
-import { shipPos, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip, levelShip } from './pose.js';
+import { shipPos, shipQuat, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip, levelShip } from './pose.js';
 import { updateNav } from './nav.js';
 
 /**
@@ -400,6 +400,7 @@ function steer(dt, t) {
 
 const _aim = new THREE.Vector3();
 const _sightFrom = new THREE.Vector3();
+const _mouth = new THREE.Vector3();
 
 /**
  * Where the tools are pointing, for the reticle.
@@ -410,6 +411,21 @@ const _sightFrom = new THREE.Vector3();
  * the end of the beam are one point by construction and cannot drift apart.
  */
 export const sight = { at: new THREE.Vector3() };
+
+/**
+ * A place on her hull, in the world, leaning and bobbing as she does.
+ *
+ * The hull banks inside the frame she is flown by, so a place worked out from
+ * that frame alone came away from the ship in every turn: the beam ran from a
+ * point beside its own tube.
+ * @param {{ahead:number, below:number}} p
+ * @param {THREE.Vector3} out
+ */
+function onHull(p, out) {
+  return out.set(0, -p.below, -p.ahead)
+    .applyQuaternion(ship.quaternion).add(ship.position)
+    .applyQuaternion(shipQuat).add(shipPos);
+}
 
 /**
  * Take aim for the frame: `_aim` is the way the tools point and `_sightFrom`
@@ -473,9 +489,7 @@ function mineBeam(dt, t) {
    * always under the deck and behind the console, out of sight, and what she
    * sees is a beam coming up from the ship past the bottom of the glass.
    */
-  beam.from.copy(shipPos)
-    .addScaledVector(shipFwd, BEAM.emitter.ahead)
-    .addScaledVector(shipUp, -BEAM.emitter.below);
+  onHull(BEAM.emitter, beam.from);
 
   if (!beam.on) { beam.on = true; emit('beam:start', {}); }
 
@@ -562,11 +576,14 @@ function fire(dt) {
   // where you shoot. In chase view it fires straight down the hull. `_aim`
   // was taken for the frame by takeAim.
 
-  // Clear of her own nose, in world coordinates like everything else.
-  _v.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
-  spawnSlug(_v.x, _v.y, _v.z, _aim);
-  burst('muzzle', _v, { colour: GUN.laser.colour, dir: _aim, vel: _way.copy(shipFwd).multiplyScalar(speed / FX.keepsWay) });
-  emit('gun:fire', { x: _v.x, y: _v.y, z: _v.z, level: S.gunLevel, jammed: leg.gunDown > 0 });
+  // It HITS along the line of sight, starting clear of her own nose, and is
+  // DRAWN from the mouth of the barrel. The same bargain as the beam's.
+  _v.copy(_sightFrom);
+  if (S.view === 'cockpit') _v.addScaledVector(_aim, GUN.muzzleStandoff);
+  onHull(GUN.muzzle, _mouth);
+  spawnSlug(_v.x, _v.y, _v.z, _aim, _mouth);
+  burst('muzzle', _mouth, { colour: GUN.laser.colour, dir: _aim, vel: _way.copy(shipFwd).multiplyScalar(speed / FX.keepsWay) });
+  emit('gun:fire', { x: _mouth.x, y: _mouth.y, z: _mouth.z, level: S.gunLevel, jammed: leg.gunDown > 0 });
 }
 
 /* ============================================================
@@ -1250,9 +1267,11 @@ function updateSlugs(dt) {
     const o = slugs[i];
     const u = o.userData;
 
-    u.prev.copy(o.position);
-    o.position.addScaledVector(u.dir, step);
+    const from = u.travelled;
+    u.prev.copy(u.at);
+    u.at.addScaledVector(u.dir, step);
     u.travelled += step;
+    drawSlug(o, from);
 
     // Range limited rather than plane limited, because a slug fired sideways
     // out of the cockpit would otherwise live forever.
@@ -1269,7 +1288,7 @@ function updateSlugs(dt) {
     for (let j = rocks.length - 1; j >= 0; j--) {
       const r = rocks[j];
       const rad = r.scale.x * GUN.slugRockGrip + GUN.slugRockPad;
-      if (segDistSq(u.prev, o.position, r.position) < rad * rad && segT < hitRockT) {
+      if (segDistSq(u.prev, u.at, r.position) < rad * rad && segT < hitRockT) {
         hitRockT = segT;
         hitRock = j;
       }
@@ -1290,20 +1309,20 @@ function updateSlugs(dt) {
         const weak = GUN.slugWeakRadius * GUN.slugWeakRadius;
         for (let k = 0; k < fu.pods.length; k++) {
           if (fu.pods[k].hp <= 0) continue;
-          if (segDistSq(u.prev, o.position, fu.pods[k].pos) < weak && segT < hitFoeT) {
+          if (segDistSq(u.prev, u.at, fu.pods[k].pos) < weak && segT < hitFoeT) {
             hitFoeT = segT; hitFoe = j; hitPod = k;
           }
         }
         for (let k = 0; k < fu.armour.length; k++) {
           const a = fu.armour[k];
-          if (segDistSq(u.prev, o.position, a.pos) < a.r * a.r && segT < hitFoeT) {
+          if (segDistSq(u.prev, u.at, a.pos) < a.r * a.r && segT < hitFoeT) {
             hitFoeT = segT; hitFoe = j; hitPod = -1;
           }
         }
         continue;
       }
 
-      if (segDistSq(u.prev, o.position, f.position) < GUN.slugFoeRadius * GUN.slugFoeRadius) {
+      if (segDistSq(u.prev, u.at, f.position) < GUN.slugFoeRadius * GUN.slugFoeRadius) {
         if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitPod = -1; }
       }
     }
@@ -1315,7 +1334,7 @@ function updateSlugs(dt) {
     }
 
     if (hitFoe >= 0) {
-      hitHostile(hitFoe, hitPod, o.position);
+      hitHostile(hitFoe, hitPod, u.at);
       despawn(o); slugs.splice(i, 1);
     }
   }

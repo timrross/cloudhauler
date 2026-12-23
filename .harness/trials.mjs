@@ -602,6 +602,30 @@ const ok = (name, cond, extra) => {
   KEYS[' '] = true; fly(180); KEYS[' '] = false;
   ok('a chunk the gun is not pointed at is not touched', E.rocks.includes(rock) && rock.userData.hp === D.ROCKS.gunHits);
 
+  // Both tools are SEEN to come out of the gun under her chin, and both hit
+  // along the line of sight. The gun was once drawn from the cabin glass.
+  for (const view of ['chase', 'cockpit']) {
+    setup(); st.view = view;
+    KEYS[' '] = true; KEYS.f = true;
+    let shot = null;
+    for (let i = 0; i < 40 && !shot; i++) { fly(1); shot = E.slugs[E.slugs.length - 1] || null; }
+    KEYS[' '] = false;
+    const local = v => v.clone().sub(POSE.shipPos).applyQuaternion(POSE.shipQuat.clone().invert());
+    const end = way => local(shot.position.clone().add(
+      shot.position.clone().set(0, way * D.GUN.laser.length / 2 * shot.scale.y, 0).applyQuaternion(shot.quaternion)));
+    const G = D.GUN.muzzle, tail = shot && end(-1), at = shot && local(shot.userData.at);
+    ok(`${view}: a shot is first seen with its tail in the mouth of the barrel`,
+      !!shot && Math.hypot(tail.x, tail.y + G.below, tail.z + G.ahead) < 0.02, shot && tail.toArray().map(n => n.toFixed(2)).join(' '));
+    ok(`${view}: and it hits along the line of sight`, !!shot && Math.hypot(at.x, at.y) < 1e-6);
+    const b = local(U.beam.from), M = D.BEAM.emitter;
+    ok(`${view}: the beam leaves the mouth of its tube`, U.beam.on && Math.hypot(b.x, b.y + M.below, b.z + M.ahead) < 1e-6);
+    fly(12);
+    const off = shot.position.clone().sub(shot.userData.at);
+    ok(`${view}: and by then the shot is on the line of sight`, off.length() < 1e-3, off.length().toFixed(4));
+    KEYS.f = false;
+  }
+  st.view = 'chase';
+
   // The beam on a chunk.
   setup();
   rock = E.spawnRock(0, 0, -30, 'ferrite');

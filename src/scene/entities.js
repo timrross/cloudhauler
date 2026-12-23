@@ -977,24 +977,61 @@ function takeProjectile(pool, geo, mat, glowGeo, glowMat) {
  * own previous position, because collision is swept along the segment it
  * covered this frame rather than sampled at a point.
  *
+ * WHERE IT IS AND WHERE IT IS DRAWN ARE TWO THINGS, as with the mining beam.
+ * `at` runs down the line of sight and is what hits, so the cross tells the
+ * truth. The mesh leaves the mouth of the barrel and closes on that line.
+ *
  * @param {number} x @param {number} y @param {number} z
  * @param {THREE.Vector3} [dir] unit direction, defaults to straight ahead
+ * @param {THREE.Vector3} [mouth] where it is seen to leave from, defaults to where it starts
  */
-export function spawnSlug(x, y, z, dir) {
+export function spawnSlug(x, y, z, dir, mouth) {
   const m = takeProjectile(slugPool, slugGeo, slugMat, slugGlowGeo, slugGlowMat);
   const u = m.userData;
 
-  m.position.set(x, y, z);
   u.prev.set(x, y, z);
   u.dir.copy(dir || FORWARD).normalize();
   u.travelled = 0;
-
-  // The barrel geometry runs along y, so point its +y axis down the shot.
-  m.quaternion.setFromUnitVectors(UP, u.dir);
+  if (!u.at) { u.at = new THREE.Vector3(); u.mouth = new THREE.Vector3(); u.join = new THREE.Vector3(); }
+  u.at.set(x, y, z);
+  u.mouth.copy(mouth || u.at);
+  u.join.copy(u.at).addScaledVector(u.dir, GUN.joinSight);
+  drawSlug(m, 0);
 
   world.add(m);
   slugs.push(m);
   return m;
+}
+
+const _tip = new THREE.Vector3(), _tail = new THREE.Vector3();
+
+/** A point on the way a slug is seen to go, `far` along: straight to the line of sight, then along it. */
+function slugPath(u, far, out) {
+  return far < GUN.joinSight
+    ? out.lerpVectors(u.mouth, u.join, Math.max(0, far) / GUN.joinSight)
+    : out.copy(u.join).addScaledVector(u.dir, far - GUN.joinSight);
+}
+
+/**
+ * Put a slug where it is seen to be.
+ *
+ * It covers three units in a frame, so placed by its middle it was first seen
+ * already clear of the gun. It is a streak from where it was to where it is,
+ * so the first time it is drawn its tail is still in the barrel, and it is
+ * never any of it behind the barrel.
+ * @param {THREE.Object3D} m
+ * @param {number} from how far it had gone when it was last drawn
+ */
+export function drawSlug(m, from) {
+  const u = m.userData, half = GUN.laser.length / 2;
+  slugPath(u, u.travelled + half, _tip);
+  slugPath(u, from > 0 ? u.travelled - half : 0, _tail);
+  m.position.addVectors(_tip, _tail).multiplyScalar(0.5);
+  _tip.sub(_tail);
+  const length = _tip.length();
+  // The barrel geometry runs along y, so point its +y axis down the shot.
+  m.quaternion.setFromUnitVectors(UP, _tip.divideScalar(length));
+  m.scale.set(1, length / GUN.laser.length, 1);
 }
 
 /**

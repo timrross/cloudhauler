@@ -39,8 +39,6 @@ const flaps = [];
 /** Parts hidden while the camera is inside the cabin. @type {THREE.Object3D[]} */
 export const exteriorOnly = [];
 
-/** Muzzle anchor, so effects can find the gun barrel tip. @type {THREE.Object3D} */
-export let muzzle = null;
 
 /**
  * Skin materials that scorch as the hull goes down, paired with the colour they
@@ -146,10 +144,6 @@ export function buildShip() {
   for (const k of ['canvas', 'paint', 'brass', 'bronze', 'iron', 'glow', 'lens']) {
     add(new THREE.Mesh(modelPiece('airship', 'trim.' + k), M[k]), true);
   }
-
-  muzzle = new THREE.Object3D();
-  muzzle.position.set(0, -0.35, -2.9);
-  ship.add(muzzle);
 
   const TH = SHIP.thruster, N = SHIP.nacelle, PR = SHIP.prop;
   const throatGeo = new THREE.CircleGeometry(TH.nozzleRadius * 0.7, 16);

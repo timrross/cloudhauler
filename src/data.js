@@ -608,14 +608,22 @@ export const GUN = {
   slugSpeed: 190,
   /** how far a slug flies before it fizzles out, units */
   slugRange: 320,
-  /** muzzle offset from the ship centre */
-  muzzle: { x: 0, y: -0.35, z: -2.6 },
   /**
-   * How far along the aim a slug starts, so it is never spawned inside the
-   * ship's own geometry, and the extra nudge it gets down the barrel axis.
+   * The mouth of the barrel, in her own frame: ahead of and below her centre.
+   * Worked out from the mounting, the way models/airship.py builds it.
    */
+  muzzle: {
+    ahead: SHIP.gun.barrelLength - 0.15 - SHIP.gun.z,
+    below: -SHIP.gun.y - SHIP.gun.barrelY
+  },
+  /** how far along the line of sight a slug starts, so it cannot hit what is inside her */
   muzzleStandoff: 2.4,
-  muzzleStandoffZ: 0.6,
+  /**
+   * How far a slug has flown by the time it is on the line of sight. It is
+   * drawn from the mouth of the barrel, a unit below that line, and closes on
+   * it over this distance.
+   */
+  joinSight: 30,
   /**
    * A slug against a chunk of ore.
    *
