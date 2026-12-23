@@ -11,7 +11,7 @@
  */
 
 import * as THREE from 'three';
-import { SHIP, COCKPIT } from '../data.js';
+import { SHIP, COCKPIT, BEAM } from '../data.js';
 import { scene, matte } from './setup.js';
 import { shipPos, shipQuat } from '../flight/pose.js';
 import { S } from '../state.js';
@@ -79,6 +79,101 @@ on('boot', applyHullWear);
 /** The burner flames, driven by `setThrust`. @type {THREE.Mesh[]} */
 const flames = [];
 
+/** The blur a turning propeller leaves, one a side. @type {THREE.Mesh[]} */
+const discs = [];
+
+/**
+ * How big round the gas bag is, a given share of the way from nose to tail.
+ *
+ * It was a ball stretched to two and a half times its length, which is the
+ * same at both ends: an egg, or a lozenge. An airship is not. She is blunt
+ * and full forward, fullest well ahead of her middle, and then draws out to
+ * a long fine tail, because that is the shape that goes through air. So the
+ * nose is a quarter of an ellipse out to `fullest`, and from there aft she
+ * falls away along a curve that `tail` sharpens.
+ *
+ * @param {number} u 0 at the nose, 1 at the tail
+ * @returns {number} radius, before she is squashed
+ */
+function envelopeRadius(u) {
+  const V = SHIP.envelope;
+  if (u <= V.fullest) {
+    const s = 1 - u / V.fullest;
+    return V.radius * Math.sqrt(Math.max(0, 1 - s * s));
+  }
+  const s = (u - V.fullest) / (1 - V.fullest);
+  return V.radius * Math.pow(Math.max(0, 1 - s * s), V.tail);
+}
+
+/**
+ * A length of the gas bag, skinned smooth.
+ *
+ * CLOTH OVER RIBS. The bag is cut into `gores`, the long panels a real one
+ * is sewn from. Along each seam the skin is held down to the frame and
+ * between seams it swells a little under the gas, and the seam itself is
+ * shaded darker. That swell is real geometry, so the light catches each
+ * panel separately and the bag reads as fabric drawn tight, where one smooth
+ * surface read as a polished pebble and a faceted one as a cut stone.
+ *
+ * The same function makes the brass caps on her nose and tail, as short
+ * lengths of the same shape stood a little proud of it and without seams.
+ *
+ * @param {number[]} us where to cut her, as shares of her length, in order
+ * @param {number} proud how far outside the true shape to stand
+ * @param {boolean} sewn whether to cut the gores into it
+ * @returns {THREE.BufferGeometry}
+ */
+function envelopeGeometry(us, proud, sewn) {
+  const V = SHIP.envelope;
+  const around = SHIP.envelopeSegments[0];
+  const perGore = around / V.gores;
+  const pos = [], col = [], idx = [];
+  for (let i = 0; i < us.length; i++) {
+    const r0 = envelopeRadius(us[i]);
+    for (let j = 0; j < around; j++) {
+      const a = j / around * Math.PI * 2;
+      const across = (j % perGore) / perGore;         // 0 on a seam, to 1 at the next
+      const swell = sewn ? Math.sin(across * Math.PI) : 1;
+      const r = r0 * (1 + (sewn ? V.pillow * swell : 0)) + (r0 > 0 ? proud : 0);
+      pos.push(Math.cos(a) * r, Math.sin(a) * r * V.squash, (us[i] - 0.5) * V.length);
+      const shade = sewn && across === 0 ? V.seam : 1;
+      col.push(shade, shade, shade);
+    }
+  }
+  for (let i = 0; i < us.length - 1; i++) {
+    for (let j = 0; j < around; j++) {
+      const a = i * around + j, b = i * around + (j + 1) % around;
+      const c = a + around, d = b + around;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * A flat plate cut to an outline, standing fore and aft: a fin.
+ *
+ * The outline is given as [how far aft, how far out] pairs. It comes back
+ * lying along the ship with its thickness across her, so turning it about her
+ * long axis stands it up, lays it flat, or hangs it underneath.
+ *
+ * @param {number[][]} outline
+ * @param {number} thick
+ * @returns {THREE.BufferGeometry}
+ */
+function plateGeometry(outline, thick) {
+  const shape = new THREE.Shape(outline.map(([aft, out]) => new THREE.Vector2(aft, out)));
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false });
+  geo.translate(0, 0, -thick / 2);
+  geo.rotateY(-Math.PI / 2);
+  return geo;
+}
+
 /**
  * The gondola's hull, as a shape and not a box.
  *
@@ -110,17 +205,33 @@ function hullGeometry() {
     ].map(([x, y]) => new THREE.Vector3(x, y, z));
   });
 
-  const pos = [];
-  const tri = (a, b, c) => pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  /*
+   * PAINTED BY THE FACE. One steel grey all over, and a dark one, she was a
+   * silhouette from every side but the sunlit one. A hull is three colours:
+   * the deck she is walked on, the topsides, and the bottom, which on
+   * anything that floats is red lead. The eight faces of the section go
+   * round from the deck, so which colour a face takes is which face it is.
+   */
+  const P = SHIP.paint;
+  const paint = [P.deck, P.side, P.side, P.belly, P.belly, P.belly, P.side, P.side]
+    .map(hex => new THREE.Color(hex));
+  const pos = [], col = [];
+  let ink = paint[1];
+  const tri = (a, b, c) => {
+    pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    for (let k = 0; k < 3; k++) col.push(ink.r, ink.g, ink.b);
+  };
   for (let r = 0; r < rings.length - 1; r++) {
     const A = rings[r], B = rings[r + 1];
     for (let i = 0; i < A.length; i++) {
       const j = (i + 1) % A.length;
+      ink = paint[i];
       // Wound so the outside faces out, with the bow at the lower z.
       tri(A[i], B[i], A[j]);
       tri(A[j], B[i], B[j]);
     }
   }
+  ink = paint[1];
   // Closed at both ends, as a fan from the middle of each slice.
   const cap = (ring, flip) => {
     const mid = new THREE.Vector3();
@@ -136,6 +247,7 @@ function hullGeometry() {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
   geo.computeVertexNormals();
   return geo;
 }
@@ -196,6 +308,35 @@ function dressHull(brassMat, steelMat) {
     }
   }
 
+  // Frames. A rib standing a little proud of the plating between each pair
+  // of portholes, shoulder to chine, so the side is plates on a frame and
+  // not one sheet. And a landing skid each side under the bilge, on short
+  // legs, because she has to be put down on something.
+  const ribMat = scorchable(matte(SHIP.paint.rib), SHIP.paint.rib);
+  const K = H.skid;
+  for (let s = -1; s <= 1; s += 2) {
+    for (const z of H.ribs) {
+      const l = at(z), h = l[2] - l[3];
+      const top = l[2] - h * H.shoulder, foot = l[3] + h * H.chine;
+      const rib = add(new THREE.Mesh(new THREE.BoxGeometry(0.035, top - foot, 0.055), ribMat));
+      rib.position.set(s * (l[1] + 0.006), (top + foot) / 2, z);
+    }
+
+    const y = at(K.from)[3] - K.drop;
+    const runner = add(new THREE.Mesh(new THREE.CylinderGeometry(K.radius, K.radius, K.to - K.from, 8), brassMat));
+    runner.rotation.x = Math.PI / 2;
+    runner.position.set(s * K.x, y, (K.from + K.to) / 2);
+    // Turned up at the toe, like a sledge.
+    const toe = add(new THREE.Mesh(new THREE.CylinderGeometry(K.radius, K.radius, 0.2, 8), brassMat));
+    toe.rotation.x = Math.PI / 2 + 0.7;
+    toe.position.set(s * K.x, y + 0.06, K.from - 0.07);
+    for (const z of K.legs) {
+      const keel = at(z)[3];
+      const leg = add(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, keel - y + 0.08, 6), steelMat));
+      leg.position.set(s * K.x, (keel + 0.08 + y) / 2, z);
+    }
+  }
+
   // A hatch on the deck and a stack behind it.
   const deck = at(0.75);
   const hatch = add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.62), steelMat));
@@ -220,29 +361,70 @@ export function buildShip() {
 
   // Shared skin materials. One brass, one canvas, one steel, all of which take
   // soot as the hull goes down.
-  const canvasMat = scorchable(matte(0x8c6a3a), 0x8c6a3a);
+  const V = SHIP.envelope;
+  // Cloth, so not shiny, and SMOOTH: it is the one thing aboard that is not
+  // made of flat plate. The seams are in its vertex colours.
+  const canvasMat = scorchable(new THREE.MeshStandardMaterial({
+    color: V.colour, roughness: 0.88, metalness: 0.04, vertexColors: true
+  }), V.colour);
   const brassMat = scorchable(matte(0xc9a227), 0xc9a227);
-  const steelMat = scorchable(matte(0x39434a), 0x39434a);
+  const steelMat = scorchable(matte(SHIP.paint.steel), SHIP.paint.steel);
+  // The wings are painted with the topsides, so they are part of her and
+  // not two dark planks.
+  const wingMat = scorchable(matte(SHIP.paint.side), SHIP.paint.side);
+  // Painted through its vertex colours, so the material itself is white and
+  // only carries the soot.
+  const hullMat = scorchable(new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.72, metalness: 0.3, flatShading: true, vertexColors: true
+  }), 0xffffff);
+  const capMat = scorchable(new THREE.MeshStandardMaterial({
+    color: 0xc9a227, roughness: 0.6, metalness: 0.45, vertexColors: true
+  }), 0xc9a227);
 
-  // Gas envelope. Cut fine: at sixteen by twelve every panel of it was a
-  // visible flat, and the bag read as a faceted gem rather than as cloth
-  // drawn tight over gas.
-  const env = new THREE.Mesh(
-    new THREE.SphereGeometry(1.5, SHIP.envelopeSegments[0], SHIP.envelopeSegments[1]), canvasMat);
-  env.scale.set(1, 0.78, 2.5);
+  /*
+   * THE GAS BAG. See `envelopeRadius` for her shape and `envelopeGeometry`
+   * for how she is skinned.
+   *
+   * Cut along her length by angle and not by distance, so the slices crowd
+   * together where she curves hardest, at the nose and into the tail, and
+   * spread out along her flanks where there is nothing for them to describe.
+   */
+  const along = SHIP.envelopeSegments[1];
+  const fore = Math.max(4, Math.round(along * 0.4)), aft = Math.max(4, along - fore);
+  const us = [];
+  for (let i = 0; i <= fore; i++) us.push(V.fullest * (1 - Math.cos(i / fore * Math.PI / 2)));
+  for (let i = 1; i <= aft; i++) us.push(V.fullest + (1 - V.fullest) * Math.sin(i / aft * Math.PI / 2));
+  const env = new THREE.Mesh(envelopeGeometry(us, 0, true), canvasMat);
   env.position.y = SHIP.envelopeY;
   ship.add(env);
   // Deliberately NOT exterior only. The gas bag is what the cab is slung
   // under, so from the cockpit it is the ceiling of the world: look up past
   // the deckhead and there it is.
 
-  // Brass banding.
-  const bandGeo = new THREE.TorusGeometry(1.42, 0.07, 8, SHIP.envelopeSegments[0]);
-  for (let b = -1; b <= 1; b++) {
-    const band = new THREE.Mesh(bandGeo, brassMat);
-    band.rotation.y = Math.PI / 2;
-    band.position.set(0, SHIP.envelopeY, b * 1.5);
-    band.scale.set(0.8, 0.8, 1);
+  // A brass cap on her nose with a mooring spike in it, and one on her tail.
+  const span = (from, to, n) => Array.from({ length: n + 1 }, (_, i) => from + (to - from) * i / n);
+  // Squared, so the slices fall evenly down the round of the nose.
+  const noseCap = new THREE.Mesh(
+    envelopeGeometry(span(0, 1, 7).map(t => V.noseCap * t * t), 0.02, false), capMat);
+  const tailCap = new THREE.Mesh(envelopeGeometry(span(V.tailCap, 1, 5), 0.02, false), capMat);
+  const spike = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.05, 0.5, 8), brassMat);
+  spike.rotation.x = -Math.PI / 2;
+  spike.position.set(0, SHIP.envelopeY, -V.length / 2 - 0.2);
+  for (const part of [noseCap, tailCap]) part.position.y = SHIP.envelopeY;
+  for (const part of [noseCap, tailCap, spike]) { ship.add(part); exteriorOnly.push(part); }
+
+  /*
+   * Girth bands. Each is a hoop ROUND her, sized to her at the place it
+   * sits. They were three rings of one size stood on edge along her length,
+   * which is why all that could be seen of them was an arc of brass poking
+   * out of the top and bottom of the bag.
+   */
+  for (const u of V.bands) {
+    const r = envelopeRadius(u) * (1 + V.pillow) + 0.004;
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(r, V.bandTube, 6, SHIP.envelopeSegments[0]), brassMat);
+    band.scale.y = V.squash;
+    band.position.set(0, SHIP.envelopeY, (u - 0.5) * V.length);
     ship.add(band);
     exteriorOnly.push(band);
   }
@@ -255,20 +437,54 @@ export function buildShip() {
    * behind it, with the wings and pods on its shoulders. Hidden in first
    * person, where it would be a wall behind the pilot's head.
    */
-  const gon = new THREE.Mesh(hullGeometry(), steelMat);
+  const gon = new THREE.Mesh(hullGeometry(), hullMat);
   ship.add(gon);
   exteriorOnly.push(gon);
   dressHull(brassMat, steelMat);
 
-  // Harvest gun on the nose. Hidden in first person, where it sits directly
-  // down the pilot's eyeline and reads as a disc blocking the middle of the
-  // screen rather than as a gun.
-  // Slung UNDER the cabin's chin. It was at the pilot's own height, which put
-  // it straight through the middle of the pod once the pod was drawn from
-  // outside. Under the chin is also where the mining beam leaves from.
-  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.18, 1.5, 10), brassMat);
-  gun.rotation.x = Math.PI / 2;
-  gun.position.set(0, -1.14, -1.75);
+  /*
+   * THE GUN AND THE BEAM, slung under the cabin's chin.
+   *
+   * It was one brass cylinder a third as thick as the pod, which from astern
+   * was a log she was carrying. It is a mounting now: a pylon down from the
+   * pod's belly to a breech block, a slim barrel out of the top of the block
+   * for the gun, and under it a shorter, fatter tube with a lit lens in its
+   * mouth, which is the mining beam and exactly where the beam is drawn
+   * from (BEAM.emitter). Two tools, and it can be seen which is which.
+   *
+   * Hidden in first person, where it sits under the deck anyway.
+   */
+  const G = SHIP.gun;
+  const gun = new THREE.Group();
+  gun.position.set(0, G.y, G.z);
+  const lay = (mesh, x, y, z, alongShip) => {
+    if (alongShip) mesh.rotation.x = Math.PI / 2;
+    mesh.position.set(x, y, z);
+    gun.add(mesh);
+    return mesh;
+  };
+  lay(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.46), steelMat), 0, 0.14, 0.42);
+  lay(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.6), steelMat), 0, -0.03, 0.42);
+  lay(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.05, 0.64), brassMat), 0, -0.03, 0.42);
+  // The gun: a barrel, a sleeve where it leaves the block, a brake on the end.
+  lay(new THREE.Mesh(new THREE.CylinderGeometry(G.barrel, G.barrel, G.barrelLength, 10), brassMat),
+    0, G.barrelY, 0.15 - G.barrelLength / 2, true);
+  lay(new THREE.Mesh(new THREE.CylinderGeometry(G.barrel * 1.7, G.barrel * 1.7, 0.3, 10), steelMat),
+    0, G.barrelY, 0.0, true);
+  lay(new THREE.Mesh(new THREE.CylinderGeometry(G.barrel * 1.6, G.barrel * 1.6, 0.14, 10), steelMat),
+    0, G.barrelY, 0.15 - G.barrelLength + 0.07, true);
+  // The beam: a tube, two brass rings round it, and the lens.
+  const mouth = -(BEAM.emitter.ahead + G.z);
+  const lensY = -(BEAM.emitter.below + G.y);
+  const tubeLength = 0.15 - mouth;
+  lay(new THREE.Mesh(new THREE.CylinderGeometry(G.emitter, G.emitter * 0.9, tubeLength, 12), steelMat),
+    0, lensY, 0.15 - tubeLength / 2, true);
+  for (const back of [0.05, 0.3]) {
+    lay(new THREE.Mesh(new THREE.TorusGeometry(G.emitter * 1.02, 0.018, 6, 14), brassMat), 0, lensY, mouth + back);
+  }
+  const lens = lay(new THREE.Mesh(new THREE.CircleGeometry(G.emitter * 0.82, 14),
+    new THREE.MeshBasicMaterial({ color: BEAM.colour, fog: false })), 0, lensY, mouth - 0.004);
+  lens.rotation.y = Math.PI;
   ship.add(gun);
   exteriorOnly.push(gun);
 
@@ -291,17 +507,31 @@ export function buildShip() {
   muzzle.position.set(0, -0.35, -2.9);
   ship.add(muzzle);
 
-  // Tail fins.
-  const finMat = scorchable(matte(0xc4342b), 0xc4342b);
-  const finV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.9), finMat);
-  finV.position.set(0, SHIP.envelopeY + 0.15, 3.2);
-  ship.add(finV);
-  exteriorOnly.push(finV);
-
-  const finH = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 0.9), finMat);
-  finH.position.set(0, SHIP.envelopeY, 3.2);
-  ship.add(finH);
-  exteriorOnly.push(finH);
+  /*
+   * TAIL FINS. Four of them, in a cross on her tail: up, down and out to
+   * either side. Each is a plate cut to a fin's outline, raked back along
+   * its leading edge and square at the trailing one, with its root buried in
+   * the bag. They were two planks pushed through the back of her.
+   */
+  const F = SHIP.fin;
+  const finMat = scorchable(matte(F.colour), F.colour);
+  const finGeo = plateGeometry([
+    [0, F.rootIn], [F.sweep, F.span], [F.sweep + F.tipChord, F.span], [F.rootChord, F.rootIn]
+  ], F.thick);
+  // The hinge of the rudder, as a strip of brass down each fin.
+  const hingeGeo = plateGeometry([
+    [F.hinge, F.rootIn + 0.2], [F.hinge, F.span - 0.02],
+    [F.hinge + 0.04, F.span - 0.02], [F.hinge + 0.04, F.rootIn + 0.2]
+  ], F.thick + 0.02);
+  for (let k = 0; k < 4; k++) {
+    for (const [geo, mat] of [[finGeo, finMat], [hingeGeo, brassMat]]) {
+      const fin = new THREE.Mesh(geo, mat);
+      fin.position.set(0, SHIP.envelopeY, F.rootZ);
+      fin.rotation.z = k * Math.PI / 2;
+      ship.add(fin);
+      exteriorOnly.push(fin);
+    }
+  }
 
   /*
    * STUB WINGS, ENGINE PODS, AND A THRUSTER BEHIND EACH.
@@ -316,10 +546,30 @@ export function buildShip() {
    * each wing is a burner: a brass nozzle with a flame that is a flicker at
    * a stand and a long hot tail at full ahead. From the chase seat the
    * throttle can be read off the back of the ship. See `setThrust`.
+   *
+   * The wing is cut to a wing's outline, raked back and narrower at the tip.
+   * The pod is one streamlined body from the propeller's boss back to the
+   * nozzle, so the propeller, the engine and the burner are plainly one
+   * machine. And the propeller is a propeller: three blades with a twist in
+   * them on a pointed boss, and a faint disc where they blur at speed.
    */
   const TH = SHIP.thruster;
-  const wingGeo = new THREE.BoxGeometry(TH.wingSpan, 0.09, TH.wingChord);
-  const tipGeo = new THREE.BoxGeometry(0.1, 0.34, TH.wingChord * 0.9);
+  const N = SHIP.nacelle;
+  const PR = SHIP.prop;
+
+  // Laid out flat as [how far out, how far aft], then turned to lie level.
+  const wingShape = new THREE.Shape([
+    [0, -TH.wingChord / 2], [TH.wingSpan, -TH.wingChord / 2 + TH.wingSweep],
+    [TH.wingSpan, -TH.wingChord / 2 + TH.wingSweep + TH.wingTipChord], [0, TH.wingChord / 2]
+  ].map(([out, aftward]) => new THREE.Vector2(out, aftward)));
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: TH.wingThick, bevelEnabled: false });
+  wingGeo.rotateX(Math.PI / 2);
+  const tipMid = -TH.wingChord / 2 + TH.wingSweep + TH.wingTipChord / 2;
+  const tipGeo = plateGeometry([
+    [-TH.wingTipChord * 0.5, -0.1], [TH.wingTipChord * 0.5, -0.1],
+    [TH.wingTipChord * 0.62, 0.32], [TH.wingTipChord * 0.1, 0.32]
+  ], 0.06);
+
   const nozzleGeo = new THREE.CylinderGeometry(TH.nozzleRadius * 0.72, TH.nozzleRadius, TH.nozzleLength, 12, 1, true);
   const throatGeo = new THREE.CircleGeometry(TH.nozzleRadius * 0.7, 12);
   // Unit cones, stood on end with the point upward, so a scale is a length.
@@ -333,20 +583,43 @@ export function buildShip() {
   const nozzleMat = scorchable(matte(0xc9a227), 0xc9a227);
   nozzleMat.side = THREE.DoubleSide;
 
-  // Engine pods with spinning props.
-  const podGeo = new THREE.CylinderGeometry(0.26, 0.3, 1.1, 10);
-  const podMat = scorchable(matte(0x22282c), 0x22282c);
-  const bladeMat = matte(0xb0b6ba);
+  // The pod: a body of revolution, drawn as [how far aft, how big round].
+  const podGeo = new THREE.LatheGeometry(N.profile.map(([z, r]) => new THREE.Vector2(r, z)), 14);
+  const podMat = scorchable(matte(N.colour), N.colour);
+  podMat.side = THREE.DoubleSide;
+  const cowlGeo = new THREE.TorusGeometry(N.profile[1][1] + 0.012, 0.022, 6, 16);
+
+  // One blade: a plate that narrows to its tip, set at an angle to the disc
+  // it sweeps so it would bite the air.
+  const bladeLength = PR.radius - PR.hub * 0.5;
+  const bladeGeo = new THREE.BoxGeometry(PR.chord, bladeLength, PR.thick, 1, 4, 1);
+  bladeGeo.translate(0, bladeLength / 2, 0);
+  const bp = bladeGeo.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    const out = bp.getY(i) / bladeLength;
+    // Fullest a third of the way out, like a paddle, and fine at the tip.
+    const wide = out < 0.33 ? 0.7 + 0.3 * (out / 0.33) : 1 - (1 - PR.tip) * ((out - 0.33) / 0.67);
+    bp.setX(i, bp.getX(i) * wide);
+  }
+  bladeGeo.rotateY(PR.pitch);
+  bladeGeo.translate(0, PR.hub * 0.5, 0);
+  bladeGeo.computeVertexNormals();
+  const bladeMat = matte(PR.colour);
+  const spinnerGeo = new THREE.ConeGeometry(PR.hub, PR.spinner, 12);
+  const discGeo = new THREE.CircleGeometry(PR.radius, 28);
+  const bossZ = N.profile[0][0];
+
   for (let s = -1; s <= 1; s += 2) {
     // The wing, from the gondola's shoulder out past the pod, and a fin on
     // its tip in the tail's own red so the two read as one set of surfaces.
-    const wing = new THREE.Mesh(wingGeo, steelMat);
-    wing.position.set(s * (0.6 + TH.wingSpan / 2), -0.2, TH.wingZ);
+    const wing = new THREE.Mesh(wingGeo, wingMat);
+    wing.position.set(s * 0.6, N.y + TH.wingThick / 2, TH.wingZ);
+    wing.scale.x = s;
     ship.add(wing);
     exteriorOnly.push(wing);
 
     const tip = new THREE.Mesh(tipGeo, finMat);
-    tip.position.set(s * (0.6 + TH.wingSpan), -0.2, TH.wingZ);
+    tip.position.set(s * (0.6 + TH.wingSpan), N.y, TH.wingZ + tipMid);
     ship.add(tip);
     exteriorOnly.push(tip);
 
@@ -354,12 +627,12 @@ export function buildShip() {
     const aft = TH.wingZ + TH.wingChord / 2;
     const nozzle = new THREE.Mesh(nozzleGeo, nozzleMat);
     nozzle.rotation.x = Math.PI / 2;
-    nozzle.position.set(s * 1.3, -0.2, aft + TH.nozzleLength / 2 - 0.08);
+    nozzle.position.set(s * N.x, N.y, aft + TH.nozzleLength / 2 - 0.08);
     ship.add(nozzle);
     exteriorOnly.push(nozzle);
 
     const throat = new THREE.Mesh(throatGeo, throatMat);
-    throat.position.set(s * 1.3, -0.2, aft + TH.nozzleLength * 0.55);
+    throat.position.set(s * N.x, N.y, aft + TH.nozzleLength * 0.55);
     ship.add(throat);
     exteriorOnly.push(throat);
 
@@ -368,7 +641,7 @@ export function buildShip() {
     for (const [colour, wide] of [[TH.sheathColour, 1], [TH.coreColour, 0.5]]) {
       const flame = new THREE.Mesh(flameGeo, light(colour));
       flame.rotation.x = Math.PI / 2;
-      flame.position.set(s * 1.3, -0.2, aft + TH.nozzleLength - 0.1);
+      flame.position.set(s * N.x, N.y, aft + TH.nozzleLength - 0.1);
       flame.userData.wide = wide * TH.nozzleRadius * 0.8;
       flame.userData.phase = s * 1.7 + wide * 2.3;
       flame.renderOrder = 4;
@@ -379,21 +652,38 @@ export function buildShip() {
 
     const pod = new THREE.Mesh(podGeo, podMat);
     pod.rotation.x = Math.PI / 2;
-    pod.position.set(s * 1.3, -0.2, 0.9);
+    pod.position.set(s * N.x, N.y, 0);
     ship.add(pod);
     exteriorOnly.push(pod);
 
-    const bladeA = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.09, 0.12), bladeMat);
-    bladeA.position.set(s * 1.3, -0.2, 0.3);
-    ship.add(bladeA);
-    props.push(bladeA);
-    exteriorOnly.push(bladeA);
+    const cowl = new THREE.Mesh(cowlGeo, brassMat);
+    cowl.position.set(s * N.x, N.y, N.profile[1][0]);
+    ship.add(cowl);
+    exteriorOnly.push(cowl);
 
-    const bladeB = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.7, 0.09), bladeMat);
-    bladeB.position.set(s * 1.3, -0.2, 0.3);
-    ship.add(bladeB);
-    props.push(bladeB);
-    exteriorOnly.push(bladeB);
+    // The propeller. One group, so one thing turns.
+    const prop = new THREE.Group();
+    prop.position.set(s * N.x, N.y, bossZ - 0.03);
+    for (let k = 0; k < PR.blades; k++) {
+      const blade = new THREE.Mesh(bladeGeo, bladeMat);
+      blade.rotation.z = k / PR.blades * Math.PI * 2;
+      prop.add(blade);
+    }
+    const spinner = new THREE.Mesh(spinnerGeo, brassMat);
+    spinner.rotation.x = -Math.PI / 2;
+    spinner.position.z = -PR.spinner / 2 + 0.04;
+    prop.add(spinner);
+    ship.add(prop);
+    props.push(prop);
+    exteriorOnly.push(prop);
+
+    const disc = new THREE.Mesh(discGeo, new THREE.MeshBasicMaterial({
+      color: PR.colour, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide
+    }));
+    disc.position.copy(prop.position);
+    ship.add(disc);
+    discs.push(disc);
+    exteriorOnly.push(disc);
   }
 
   shipGroup.add(ship);
@@ -408,8 +698,15 @@ export function buildShip() {
  * @param {number} [rate]
  */
 export function spinProps(dt, rate) {
-  const r = (rate === undefined ? 24 : rate) * dt;
+  const turn = rate === undefined ? 24 : rate;
+  const r = turn * dt;
   for (let i = 0; i < props.length; i++) props[i].rotation.z += r;
+  // Turning fast, the blades are a blur: a faint disc that comes up with the
+  // revs. It is what the eye sees of a propeller at speed, and it hides the
+  // way three blades drawn sixty times a second seem to stand still or run
+  // backwards.
+  const blur = Math.max(0, Math.min(1, (turn - SHIP.propIdle) / (SHIP.propFull - SHIP.propIdle))) * SHIP.prop.blur;
+  for (let i = 0; i < discs.length; i++) discs[i].material.opacity = blur;
 }
 
 /** Watched, not sampled once, so changing the setting takes effect at once. */

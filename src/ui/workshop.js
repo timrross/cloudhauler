@@ -28,7 +28,7 @@
  * row elements themselves are built once and kept, which is also what lets a
  * row flash: a flash on a node that is about to be thrown away is not seen.
  *
- * The rows are plain data from `workshop-rows.js`, which the cockpit's signs
+ * The rows are plain data from `workshop-rows.js`, which the cockpit's benches
  * and the trials read as well. Nothing in here decides what is allowed.
  */
 

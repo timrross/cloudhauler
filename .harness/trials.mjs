@@ -401,7 +401,7 @@ const ok = (name, cond, extra) => {
   ok('put dead ahead, the same one does', aimedAhead);
   L.endLeg(false);
 
-  // Two bolts arriving together, as a hauler's salvo does.
+  // Two bolts arriving together, as a barge's salvo does.
   st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
   U.resetFlight(); L.startLeg();
   L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
@@ -633,6 +633,34 @@ const ok = (name, cond, extra) => {
   KEYS.f = true; fly(120);
   ok('it has a reach, and a chunk beyond it is safe', ore() === 0 && E.rocks.includes(rock));
 
+  /*
+   * The cross is drawn on `sight.at`, so these are the promise that the cross
+   * and the end of the beam are one point. It was a mark fixed on the screen
+   * once, above the middle, with the beam ending in the middle under it.
+   */
+  for (const view of ['chase', 'cockpit']) {
+    setup(); st.view = view;
+    rock = E.spawnRock(0, 0, -30, 'ferrite');
+    KEYS.f = true; fly(6);
+    ok(`${view}: on a chunk, the sight point is the end of the beam, on the chunk`,
+      U.beam.hit && U.sight.at.distanceTo(U.beam.to) === 0 &&
+      U.sight.at.distanceTo(rock.position) < rock.userData.size * 2 + D.BEAM.pad,
+      `${U.sight.at.distanceTo(rock.position).toFixed(2)} from its middle`);
+
+    setup(); st.view = view;
+    KEYS.f = true; fly(6);
+    ok(`${view}: on nothing, it is the end of the beam, out at the end of its reach`,
+      U.beam.on && !U.beam.hit && U.sight.at.distanceTo(U.beam.to) === 0 &&
+      Math.abs(U.sight.at.distanceTo(POSE.shipPos) - D.BEAM.range) <= D.GUN.muzzleStandoff + 1e-6);
+
+    KEYS.f = false; fly(6);
+    const ahead = U.sight.at.clone().sub(POSE.shipPos).normalize().dot(POSE.shipFwd);
+    ok(`${view}: with the beam off it is still out there, dead ahead, for the gun`,
+      !U.beam.on && ahead > 0.9999 &&
+      Math.abs(U.sight.at.distanceTo(POSE.shipPos) - D.BEAM.range) <= D.GUN.muzzleStandoff + 1e-6);
+  }
+  st.view = 'chase';
+
   // Work done is kept.
   setup();
   rock = E.spawnRock(0, 0, -30, 'ferrite');
@@ -828,7 +856,7 @@ const ok = (name, cond, extra) => {
 import { ECON, WORK, resetState } from './sim.bundle.mjs';
 {
   /*
-   * The panel, the cockpit's signs and the training all draw from these rows,
+   * The panel, the cockpit's benches and the training all draw from these rows,
    * so what is asserted here is what the player is shown. The rows are plain
    * data with no screen behind them, which is the only reason this can be
    * checked at all without a browser.
@@ -955,6 +983,235 @@ import { ECON, WORK, resetState } from './sim.bundle.mjs';
 
   resetState();
   ECON.resetFlightWork();
+}
+
+/* ---- THE BARGE: a place, a prize, and something that can be left alone ---- */
+{
+  const st = S;
+  const B = D.FOES.barge;
+  const events = [];
+  const offs = ['foe:hit', 'barge:pod', 'foe:die', 'foe:escape', 'wave:clear', 'ship:damage', 'foe:aim', 'bolt:fire']
+    .map(n => BUS.on(n, p => events.push([n, p])));
+  const seen = n => events.filter(e => e[0] === n).map(e => e[1]);
+  let ended = false, clock = 0;
+  setEnd(() => { ended = true; });
+  const fly = n => { for (let i = 0; i < n && !ended; i++) U.stepFlight(1 / 60, (clock += 1 / 60)); };
+
+  /** Cast off and send the barge wave. With `alone`, its escort is sent home. */
+  const setup = alone => {
+    hands(); events.length = 0; ended = false;
+    st.mode = 'flight'; st.view = 'chase';
+    st.hullMax = 40; st.hull = 40; st.hold = 24; st.gunLevel = 1; st.runs = B.fromRun;
+    for (const k of D.ORE_KEYS) st.ore[k] = 0;
+    for (const k of D.GOOD_KEYS) st.goods[k] = 0;
+    st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+    U.resetFlight();
+    L.startLeg();
+    L.leg.wave = L.leg.maxWaves - 1;
+    const dice = Math.random; Math.random = () => 0.3;
+    L.startWave();
+    Math.random = dice;
+    const b = L.leg.boss;
+    if (alone && b) {
+      for (let i = E.foes.length - 1; i >= 0; i--) {
+        if (E.foes[i] !== b) { E.despawn(E.foes[i]); E.foes.splice(i, 1); }
+      }
+      L.leg.alive = 1; L.leg.total = 1;
+      // And its gun kept quiet, unless the trial is about the gun.
+      b.userData.cool = 1e9;
+    }
+    return b;
+  };
+  /** Put the barge somewhere, in a way the next frame will not undo. */
+  const place = (b, x, y, z) => { b.position.set(x, y, z); b.userData.baseY = y; b.userData.phase = 0; clock = 0; };
+  /** One slug, started `from` an engine or a plate by this much and flying straight back at it. */
+  const shoot = (at, dx, dy, dz) => {
+    const dir = new THREE.Vector3(-dx, -dy, -dz).normalize();
+    E.spawnSlug(at.x + dx, at.y + dy, at.z + dz, dir);
+    fly(10);
+    for (let i = E.slugs.length - 1; i >= 0; i--) { E.despawn(E.slugs[i]); E.slugs.splice(i, 1); }
+  };
+
+  let b = setup(false);
+  ok('the last visit of a leg can be a barge', !!b && b.userData.kind === 'barge');
+  const escorts = E.foes.filter(f => f !== b);
+  ok('with its escort, cast off from the barge itself',
+    escorts.length === B.escorts && escorts.every(f => f.userData.kind === 'stinger' &&
+      f.position.distanceTo(b.position) <= B.escortSpread * 2) && L.leg.total === 1 + B.escorts,
+    escorts.map(f => f.position.distanceTo(b.position).toFixed(1)).join(' '));
+  ok('it comes out of the murk above her line, on the level, already under way',
+    Math.abs(b.position.y - POSE.shipPos.y - B.spawnUp) < 1e-6 && Math.abs(b.userData.dir.y) < 1e-9 &&
+    Math.abs(b.userData.dir.length() - 1) < 1e-6,
+    `${b.position.distanceTo(POSE.shipPos).toFixed(0)} off`);
+  ok('the heap in its hopper is its cargo, chunk for chunk',
+    b.userData.heap.length === b.userData.cargo &&
+    b.userData.cargo === B.cargoPerPod * (B.pods.length - 1) + B.cargoAtEnd &&
+    b.userData.heap.every(m => m.visible));
+
+  // It is a place: it goes where it is going, whatever she does.
+  b = setup(true);
+  const was = b.position.clone();
+  KEYS.d = true; KEYS.arrowup = true; fly(120); hands();
+  const went = b.position.clone().sub(was); went.y = 0;
+  const run = went.length();
+  ok('it holds a course of its own while she turns and runs',
+    Math.abs(run - B.speed * 2) < 0.2 && went.normalize().dot(b.userData.dir) > 0.9999,
+    `${run.toFixed(2)} units in two seconds`);
+  const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(b.quaternion);
+  ok('nose first', nose.dot(b.userData.dir) > 0.999, nose.dot(b.userData.dir).toFixed(3));
+
+  // The plating, and the engines.
+  b = setup(true); fly(1);
+  const u = b.userData;
+  const full = u.hp;
+  shoot(u.armour[1].pos, 0, 14, 0);
+  ok('a slug on the plating clangs and does nothing',
+    seen('foe:hit').length === 1 && seen('foe:hit')[0].blocked === true && u.hp === full);
+
+  events.length = 0;
+  shoot(u.pods[0].pos, 0, -12, 0);
+  ok('a slug on an engine counts',
+    seen('foe:hit').length === 1 && seen('foe:hit')[0].blocked === false && u.hp === full - 1 &&
+    u.pods[0].hp === B.podHits - 1);
+
+  // The far engine is not to be had through the hull. Engine 1 is the
+  // starboard one, so a shot at it from sixteen units off to port has the
+  // whole barge in the way.
+  /** Sixteen units off her port side, on the level, as she lies now. */
+  const toPort = () => {
+    const v = new THREE.Vector3(-1, 0, 0).applyQuaternion(b.quaternion);
+    v.y = 0;
+    return v.normalize().multiplyScalar(16);
+  };
+  events.length = 0;
+  let off = toPort();
+  shoot(u.pods[1].pos.clone().add(new THREE.Vector3(0, 2.2, 0)), off.x, 0, off.z);
+  ok('a shot at the far engine through the hopper clangs',
+    seen('foe:hit').length === 1 && seen('foe:hit')[0].blocked === true && u.pods[1].hp === B.podHits,
+    JSON.stringify(seen('foe:hit').map(h => h.blocked)));
+
+  // Shoot the near engine out.
+  events.length = 0;
+  const rocksBefore = E.rocks.length;
+  for (let i = 0; i < B.podHits - 1; i++) shoot(u.pods[0].pos, 0, -12, 0);
+  ok('an engine that has had enough goes out, and says how many are left',
+    seen('barge:pod').length === 1 && seen('barge:pod')[0].left === B.pods.length - 1 &&
+    u.podsLeft === B.pods.length - 1 && seen('foe:die').length === 0);
+  ok('and some of the cargo goes over the side, off the heap',
+    E.rocks.length === rocksBefore + B.cargoPerPod &&
+    u.heap.filter(m => m.visible).length === u.cargo &&
+    u.cargo === u.heap.length - B.cargoPerPod);
+  const at = b.position.clone();
+  fly(60);
+  const made = b.position.clone().sub(at); made.y = 0;
+  ok('it is slower for the loss, and heels toward it',
+    made.length() < B.speed * 0.9 && made.length() > B.speed * B.crippled && Math.abs(u.list) > 0.01,
+    `${made.length().toFixed(2)} units a second, list ${u.list.toFixed(3)}`);
+
+  events.length = 0;
+  shoot(u.pods[0].pos, 0, -12, 0);
+  ok('an engine that is out is a hole, not a target', seen('foe:hit').length === 0 && u.hp === full - B.podHits);
+
+  // With the near one gone, the far one can be reached along the underside.
+  events.length = 0;
+  off = toPort();
+  shoot(u.pods[1].pos, off.x, 0, off.z);
+  ok('and with it out, a shot along the underside reaches the far engine',
+    seen('foe:hit').length === 1 && seen('foe:hit')[0].blocked === false && u.pods[1].hp === B.podHits - 1,
+    JSON.stringify(seen('foe:hit').map(h => h.blocked)));
+
+  // All of them. The other quarter engine from below, like the first, and
+  // the main drive from astern of it, back along the barge's own course.
+  events.length = 0;
+  while (u.pods[1].hp > 0) shoot(u.pods[1].pos, 0, -12, 0);
+  while (u.pods[2].hp > 0) {
+    const astern = b.userData.dir.clone().multiplyScalar(-14);
+    shoot(u.pods[2].pos, astern.x, 0, astern.z);
+  }
+  ok('the last engine is the end of it, once',
+    seen('foe:die').length === 1 && seen('foe:die')[0].kind === 'barge' && u.wreck === true && L.leg.boss === null);
+  ok('and everything left in the hopper comes out',
+    u.cargo === 0 && E.rocks.length === rocksBefore + u.heap.length && u.heap.every(m => !m.visible),
+    `${E.rocks.length - rocksBefore} chunks`);
+  ok('with nothing else up, that clears the sky', seen('wave:clear').length === 1 && !L.leg.active);
+  const high = b.position.y;
+  fly(120);
+  ok('the wreck goes down into the cloud', b.position.y < high - 5 && E.foes.includes(b), `${(high - b.position.y).toFixed(1)} down`);
+  fly(900);
+  ok('and is cleared away once it is gone', !E.foes.includes(b) && !b.parent);
+  events.length = 0;
+  shoot(at, 0, -12, 0);
+  ok('nothing can hit a wreck', seen('foe:hit').length === 0);
+
+  // Left alone.
+  b = setup(true);
+  place(b, 0, B.spawnUp, -(B.giveUpRange + 20));
+  fly(2);
+  ok('left far enough behind, it has got away, and the sky clears',
+    seen('foe:escape').length === 1 && seen('foe:escape')[0].kind === 'barge' &&
+    L.leg.boss === null && !L.leg.active && seen('wave:clear').length === 1);
+
+  // Solid.
+  b = setup(true);
+  place(b, 0, 1.5, 0);
+  fly(2);
+  ok('flying into it costs her plates',
+    seen('ship:damage').length === 1 && seen('ship:damage')[0].source === 'ram' &&
+    seen('ship:damage')[0].amount === B.ramDamage, JSON.stringify(seen('ship:damage').map(d => d.source + ':' + d.amount)));
+  fly(20);
+  ok('one blow at a time, however long she stays in it', seen('ship:damage').length === 1);
+
+  // Its gun.
+  b = setup(true);
+  place(b, 0, B.spawnUp, -90); b.userData.cool = 0;
+  fly(2);
+  ok('inside its reach and in front of her, the gun lights before it fires',
+    seen('foe:aim').length === 1 && seen('bolt:fire').length === 0 && b.userData.aiming > 0);
+  fly(Math.ceil(B.aimSeconds * 60) + 2);
+  ok('and then the salvo goes, from the gun under its bow',
+    seen('bolt:fire').length === 1 && E.bolts.length === B.salvo &&
+    seen('bolt:fire')[0].pos.distanceTo(b.userData.muzzle.position) < 1,
+    `${E.bolts.length} bolts`);
+
+  b = setup(true);
+  place(b, 0, B.spawnUp, -(B.gunRange + 30)); b.userData.cool = 0;
+  fly(90);
+  ok('beyond its reach it leaves her alone', seen('foe:aim').length === 0);
+
+  b = setup(true);
+  place(b, 0, B.spawnUp, -(B.fireFromRange - 20)); b.userData.cool = 0;
+  fly(90);
+  ok('and tucked in close under it, its gun cannot bear', seen('foe:aim').length === 0);
+
+  b = setup(true);
+  place(b, 0, B.spawnUp, 90); b.userData.cool = 0;
+  fly(90);
+  ok('nor does it shoot at a ship that cannot see it coming', seen('foe:aim').length === 0);
+
+  offs.forEach(f => f());
+  hands();
+  L.endLeg(false);
+}
+
+/* ---- DRIFTERS FLY NOSE FIRST ---- */
+{
+  const st = S; hands();
+  setEnd(() => {});
+  st.mode = 'flight'; st.hullMax = 40; st.hull = 40; st.runs = 0;
+  U.resetFlight(); L.startLeg();
+  const out = [];
+  for (const kind of ['stinger', 'grabber']) {
+    const f = E.spawnFoe(kind);
+    L.leg.alive++; L.leg.total++; L.leg.active = true;
+    U.stepFlight(1 / 60, 1 / 60);
+    f.updateMatrixWorld();
+    // The eye is on the nose of both of them.
+    const eye = f.userData.eye.getWorldPosition(new THREE.Vector3()).sub(f.position).normalize();
+    out.push(eye.dot(f.userData.dir));
+  }
+  ok('a stinger and a grabber both lead with the eye, not the engines',
+    out.every(d => d > 0.99), out.map(d => d.toFixed(2)).join(' '));
+  L.endLeg(false);
 }
 
 console.log(fails === 0 ? '\nALL TRIALS PASS' : `\n${fails} TRIAL(S) FAILED`);

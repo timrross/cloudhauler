@@ -36,10 +36,11 @@ import { emit } from '../bus.js';
 import {
   rocks, foes, bolts, slugs, puffs, shards,
   spawnRock, spawnSlug, spawnBolt, spawnShards, puff, despawn,
-  setRockDanger, pulseRockDanger, setGrabberLatched, pulseHaulerWeak, setFoeAiming
+  setRockDanger, pulseRockDanger, setGrabberLatched, pulseBargeWeak, setFoeAiming,
+  killBargePod, takeBargeCargo
 } from '../scene/entities.js';
 import { flyShip } from '../scene/ship.js';
-import { updateFlightCamera, lookDirection, resetLook } from '../scene/camera.js';
+import { updateFlightCamera, lookDirection, eyePosition, resetLook } from '../scene/camera.js';
 import { updateCockpit } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
 import { readSteering, readFire, readBeam, readBeamHeld, readLook, readThrottle } from './input.js';
@@ -140,6 +141,7 @@ export function stepFlight(dt, t) {
   // flat HUD and the brass in the cabin read the same figures.
   updateNav(leg.dest, speed);
 
+  takeAim();
   fire(dt);
   mineBeam(dt, t);
   streamOre(dt);
@@ -395,7 +397,42 @@ function steer(dt, t) {
 }
 
 const _aim = new THREE.Vector3();
-const _beamAt = new THREE.Vector3();
+const _sightFrom = new THREE.Vector3();
+
+/**
+ * Where the tools are pointing, for the reticle.
+ *
+ * `at` is a place in the world: the far end of the beam while it is on, and
+ * otherwise the end of its reach along the line of sight. The reticle is
+ * drawn on that place and nowhere else (scene/reticle.js), so the cross and
+ * the end of the beam are one point by construction and cannot drift apart.
+ */
+export const sight = { at: new THREE.Vector3() };
+
+/**
+ * Take aim for the frame: `_aim` is the way the tools point and `_sightFrom`
+ * is where that line starts.
+ *
+ * FROM THE CABIN THE LINE STARTS AT THE PILOT'S EYE. It used to start at the
+ * middle of the ship and run parallel to where she was looking, which is a
+ * different line: beside the one she sees down, by however far her head is
+ * from the middle of the hull. Starting at the eye, the line of sight and the
+ * line the beam cuts along are the same line, so whatever is under the cross
+ * is what is cut, at any range.
+ *
+ * From outside there is no eye to sight along and the tools point straight
+ * down the hull, as they always have.
+ */
+function takeAim() {
+  if (S.view === 'cockpit' && CAMERA.look.fireAlongLook) {
+    _aim.copy(lookDirection());
+    _sightFrom.copy(eyePosition());
+  } else {
+    _aim.copy(shipFwd);
+    _sightFrom.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
+  }
+  sight.at.copy(_sightFrom).addScaledVector(_aim, BEAM.range);
+}
 
 /** Shut the beam off, and say so once. */
 function beamOff() {
@@ -421,14 +458,9 @@ function beamOff() {
 function mineBeam(dt, t) {
   if (!readBeam()) { beamOff(); return; }
 
-  // Aimed exactly as the gun is: where she looks from the cabin, straight
-  // down the hull from outside it.
-  if (S.view === 'cockpit' && CAMERA.look.fireAlongLook) _aim.copy(lookDirection());
-  else _aim.copy(shipFwd);
-
   /*
-   * The line it CUTS along starts just clear of her nose and runs the way
-   * she is looking. It is DRAWN from the emitter, which is a place on the
+   * The line it CUTS along is the line of sight (see takeAim): from her eye
+   * the way she is looking. It is DRAWN from the emitter, which is a place on the
    * ship: under the cabin's chin, where the gun is slung, ahead of and below
    * the dashboard.
    *
@@ -439,7 +471,6 @@ function mineBeam(dt, t) {
    * always under the deck and behind the console, out of sight, and what she
    * sees is a beam coming up from the ship past the bottom of the glass.
    */
-  _beamAt.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
   beam.from.copy(shipPos)
     .addScaledVector(shipFwd, BEAM.emitter.ahead)
     .addScaledVector(shipUp, -BEAM.emitter.below);
@@ -450,7 +481,7 @@ function mineBeam(dt, t) {
   let best = -1, bestAlong = BEAM.range;
   for (let j = rocks.length - 1; j >= 0; j--) {
     const r = rocks[j];
-    _v.copy(r.position).sub(_beamAt);
+    _v.copy(r.position).sub(_sightFrom);
     const along = _v.dot(_aim);
     if (along <= 0 || along >= bestAlong) continue;
     const off2 = _v.lengthSq() - along * along;
@@ -459,7 +490,9 @@ function mineBeam(dt, t) {
   }
 
   // Straight out to whatever it reached: the chunk, or the end of its range.
-  beam.to.copy(_beamAt).addScaledVector(_aim, bestAlong);
+  beam.to.copy(_sightFrom).addScaledVector(_aim, bestAlong);
+  // And that is where the reticle goes, so the cross sits on the end of it.
+  sight.at.copy(beam.to);
 
   if (best < 0) {
     beam.hit = false; beam.full = false; beam.progress = 0;
@@ -523,12 +556,8 @@ function fire(dt) {
   fireCool = rate;
 
   // In the cockpit the gun follows the pilot's eye, so where you look is
-  // where you shoot. In chase view it fires straight down the hull.
-  if (S.view === 'cockpit' && CAMERA.look.fireAlongLook) {
-    _aim.copy(lookDirection());
-  } else {
-    _aim.copy(shipFwd);
-  }
+  // where you shoot. In chase view it fires straight down the hull. `_aim`
+  // was taken for the frame by takeAim.
 
   // Clear of her own nose, in world coordinates like everything else.
   _v.copy(shipPos).addScaledVector(_aim, GUN.muzzleStandoff);
@@ -692,6 +721,21 @@ function updateFoes(dt, t) {
     const u = o.userData;
     const cfg = FOES[u.kind];
 
+    if (u.wreck) {
+      // A barge with no engines left. Down into the cloud, slowly at first,
+      // rolling over as it goes, and still carrying the way it had on.
+      const B = FOES.barge;
+      u.sink += B.sinkGravity * dt;
+      o.position.addScaledVector(u.dir, B.speed * B.crippled * dt);
+      o.position.y -= u.sink * dt;
+      o.rotateZ(B.wreckRoll * dt);
+      o.rotateX(-B.wreckPitch * dt);
+      if (u.baseY - o.position.y > B.wreckDrop || o.position.distanceTo(shipPos) > FOES.cullRadius) {
+        despawn(o); foes.splice(i, 1);
+      }
+      continue;
+    }
+
     if (u.fleeing) {
       // Away from her, whichever way that is, and up. Dropped once it is out
       // of the world she can see rather than once it is behind her, because
@@ -714,8 +758,8 @@ function updateFoes(dt, t) {
       continue;
     }
 
-    if (u.kind === 'hauler') {
-      if (updateHauler(o, dt, t)) return true;
+    if (u.kind === 'barge') {
+      if (updateBarge(o, dt, t)) return true;
       continue;
     }
 
@@ -801,8 +845,18 @@ function updateFoes(dt, t) {
     o.position.addScaledVector(shipUp, Math.sin(t * FOES.bobRate + u.phase) * FOES.bobAmp * dt);
     o.rotation.z += dt * cfg.spin;
 
-    // Point it the way it is going, so a drifter has a nose.
-    _v.copy(o.position).add(u.dir);
+    /*
+     * Point it the way it is going, so a drifter has a nose.
+     *
+     * THE MARK IS ASTERN OF IT, NOT AHEAD. `lookAt` turns an object's plus z
+     * toward the mark, and every hostile is built nose to minus z. Looking at
+     * a point ahead therefore flew them all tail first: engine bells and
+     * flames leading, and the eye that lights before a shot, which is the
+     * one warning a bolt gives, on the end facing away from her. The same
+     * for a grabber, whose claws are the whole of how it is told apart and
+     * were trailing behind it.
+     */
+    _v.copy(o.position).sub(u.dir);
     o.lookAt(_v);
 
     if (u.kind === 'stinger') stingerGun(o, u, dt);
@@ -968,74 +1022,189 @@ function updateLatched(o, dt) {
 }
 
 /**
- * The hauler. It holds station ahead of the ship and shells it, and the only
- * thing that hurts it is the drive pod glowing on its flank.
+ * The barge. See FOES.barge for what it is for.
  *
- * It never rams and it never chases, so it cannot corner anybody. If it is
- * still up when the dock comes into reach it breaks off, which means a player
- * who cannot beat it still finishes the run and still gets paid.
+ * It holds a course of its own across the sky, slower with every engine it
+ * loses and heeling toward the side that lost one. It shoots at a ship that
+ * is inside its gun's reach and can see the shot coming, and it is solid:
+ * flying into it costs her plates. It never chases, so it cannot corner
+ * anybody, and a pilot who leaves it far enough astern has seen the last of
+ * it.
  *
  * @param {THREE.Group} o
  * @param {number} dt @param {number} t
  * @returns {boolean} true if the leg ended
  */
-function updateHauler(o, dt, t) {
+function updateBarge(o, dt, t) {
   const u = o.userData;
-  const H = FOES.hauler;
+  const B = FOES.barge;
 
-  // It is guaranteed its window. leg.breakOff is set when the wave launches,
-  // and the leg cannot end before it, so a hauler can no longer be announced
-  // and then snatched away before the player has seen it.
-  if (leg.t >= leg.breakOff) {
+  _rel.copy(shipPos).sub(o.position);
+  const range = _rel.length();
+
+  // Left behind. Going after it was always her choice, and so is not.
+  if (range > B.giveUpRange) {
     u.fleeing = true;
+    u.aiming = 0;
+    setFoeAiming(o, false);
     leg.boss = null;
     leg.bossReady = false;
     leg.alive--;
-    emit('foe:escape', { kind: 'hauler' });
+    emit('foe:escape', { kind: 'barge' });
     if (leg.alive <= 0) waveCleared();
     return false;
   }
 
-  // It parks itself off her bow and wallows there, wherever she goes.
-  _v.copy(shipPos).addScaledVector(shipFwd, -H.holdZ)
-    .addScaledVector(shipRight, Math.sin(t * H.driftRate * Math.PI * 2 + u.phase) * H.driftX)
-    .addScaledVector(shipUp, Math.sin(t * H.driftRate * H.driftRateY * Math.PI * 2 + u.phase) * H.driftY);
-  o.position.lerp(_v, Math.min(1, H.approachRate * dt));
-  o.lookAt(shipPos);
-  // A hauler is a gun platform: it holds station and keeps its broadside on
-  // her, so its heading IS the bearing to her. It still fires along that
-  // heading like everything else, it simply never has to hunt for it.
-  u.dir.copy(shipPos).sub(o.position).normalize();
+  // On its way, at whatever its engines still give it, with a slow heave.
+  const pace = B.speed * (B.crippled + (1 - B.crippled) * u.podsLeft / u.pods.length);
+  o.position.addScaledVector(u.dir, pace * dt);
+  o.position.y = u.baseY + Math.sin(t * B.heaveRate + u.phase) * B.heave;
 
-  const range = o.position.distanceTo(shipPos);
-  // The wave bar only calls it out once it is close enough to see. The fog is
-  // opaque well before it arrives, so announcing it any earlier points the
-  // player at a wall of cloud.
-  if (!leg.bossReady && range < -H.onStationZ) leg.bossReady = true;
+  // Nose down its course. `lookAt` points an object's BACK at the mark, so
+  // the mark is astern of it.
+  _v.copy(o.position).sub(u.dir);
+  o.lookAt(_v);
+  // And over toward whichever quarter has lost its engine.
+  let heel = 0;
+  for (let k = 0; k < u.pods.length; k++) if (u.pods[k].hp <= 0) heel -= u.pods[k].side;
+  u.list += (heel * B.list - u.list) * Math.min(1, B.listRate * dt);
+  o.rotateZ(u.list);
 
-  // Cached once a frame so every slug can test against it without walking the
-  // scene graph again.
-  u.weak.getWorldPosition(u.weakPos);
-  pulseHaulerWeak(t, u.hp / u.hpMax);
+  // Where its engines, its plating and its gun are in the world this frame,
+  // worked out once so every slug can be tested against them without
+  // walking the scene graph again.
+  o.updateMatrixWorld();
+  for (let k = 0; k < u.pods.length; k++) u.pods[k].pos.copy(u.pods[k].at).applyMatrix4(o.matrixWorld);
+  for (let k = 0; k < u.armour.length; k++) u.armour[k].pos.copy(u.armour[k].at).applyMatrix4(o.matrixWorld);
+  u.muzzle.position.copy(u.gunAt).applyMatrix4(o.matrixWorld);
 
-  // A salvo is announced, like every other shot in the game. The warning is
-  // the sound and the HUD's own mark; the pod is already pulsing.
+  // The bar at the top only names it once it is close enough to see. Any
+  // earlier and it is pointing the player at a wall of cloud.
+  if (!leg.bossReady && range < B.sightRange) leg.bossReady = true;
+  pulseBargeWeak(t, u.hp / u.hpMax);
+
+  // It is a great deal of iron, and she can fly into it.
+  if (leg.hitGrace <= 0) {
+    const reach = SHIP.hitRadius;
+    for (let k = 0; k < u.armour.length; k++) {
+      const a = u.armour[k];
+      if (a.pos.distanceToSquared(shipPos) >= (a.r + reach) * (a.r + reach)) continue;
+      leg.hitGrace = SHIP.hitGrace;
+      _hitPos.copy(a.pos);
+      puff(shipPos, B.clangColour, FX.puffRam);
+      if (damage(B.ramDamage, 'ram', _hitPos)) return true;
+      break;
+    }
+  }
+
+  // A salvo is announced, like every other shot in the game: the eye of the
+  // gun lights, the mark round the barge turns, and there is the sound.
   if (u.aiming > 0) {
     u.aiming -= dt;
-    if (u.aiming <= 0) {
-      u.aiming = 0;
-      for (let s = 0; s < H.salvo; s++) spawnBolt(o, u.dir, H.salvoSpread);
-      emit('bolt:fire', { kind: 'hauler', pos: o.position.clone() });
-      u.cool = H.fireCoolMin + Math.random() * (H.fireCoolMax - H.fireCoolMin);
-    }
+    if (u.aiming > 0) return false;
+    u.aiming = 0;
+    setFoeAiming(o, false);
+    // Aimed as it goes, not as the eye lit, so moving is what saves her.
+    _v.copy(shipPos).sub(u.muzzle.position).normalize();
+    for (let s = 0; s < B.salvo; s++) spawnBolt(u.muzzle, _v, B.salvoSpread);
+    emit('bolt:fire', { kind: 'barge', pos: u.muzzle.position.clone() });
+    u.cool = B.fireCoolMin + Math.random() * (B.fireCoolMax - B.fireCoolMin);
     return false;
   }
+
   u.cool -= dt;
-  if (u.cool <= 0) {
-    u.aiming = H.aimSeconds;
-    emit('foe:aim', { kind: 'hauler', pos: o.position.clone(), seconds: H.aimSeconds });
-  }
+  if (u.cool > 0) return false;
+  // Only at something inside its reach, far enough off for the shot to be
+  // dodged, and where she can see it coming. `_rel` runs from the barge to
+  // her, so its reverse is where the barge lies from her.
+  if (range > B.gunRange || range < B.fireFromRange) return false;
+  if (-_rel.dot(shipFwd) < B.seenFrom * range) return false;
+
+  u.aiming = B.aimSeconds;
+  setFoeAiming(o, true);
+  emit('foe:aim', { kind: 'barge', pos: o.position.clone(), seconds: B.aimSeconds });
   return false;
+}
+
+/**
+ * Some of a barge's cargo goes over the side: the next chunks off the heap,
+ * left hanging in the sky below and astern of it for whoever wants them.
+ * @param {THREE.Group} f the barge
+ * @param {number} n how many chunks
+ */
+function spillCargo(f, n) {
+  const B = FOES.barge;
+  const u = f.userData;
+  for (let k = 0; k < n; k++) {
+    const ore = takeBargeCargo(f);
+    if (!ore) return;
+    spawnRock(
+      f.position.x - u.dir.x * B.dropAstern + (Math.random() - 0.5) * B.dropSpread,
+      f.position.y - B.dropBelow + (Math.random() - 0.5) * B.dropSpread * 0.5,
+      f.position.z - u.dir.z * B.dropAstern + (Math.random() - 0.5) * B.dropSpread,
+      ore
+    );
+  }
+}
+
+/**
+ * A slug has reached a barge.
+ *
+ * On the plating it clangs and that is all. On an engine it counts, and the
+ * engine that has had enough goes out: the barge slows, heels, and gives up
+ * some of what it is carrying. The last engine is the end of it.
+ *
+ * @param {number} j index into foes
+ * @param {number} k which engine, or -1 for the plating
+ * @param {THREE.Vector3} at where the slug was
+ */
+function hitBarge(j, k, at) {
+  const f = foes[j];
+  const u = f.userData;
+  const B = FOES.barge;
+
+  if (k < 0) {
+    // Armour. No damage, but it has to make a noise or it reads as a bug.
+    puff(at, B.clangColour, FX.puffFoeHit);
+    emit('foe:hit', { kind: 'barge', pos: at.clone(), hp: u.hp, blocked: true });
+    return;
+  }
+
+  const pod = u.pods[k];
+  pod.hp--;
+  u.hp--;
+  puff(at, 0xbdf5d8, FX.puffFoeHit);
+  emit('foe:hit', { kind: 'barge', pos: at.clone(), hp: u.hp, blocked: false });
+  if (pod.hp > 0) return;
+
+  u.podsLeft--;
+  killBargePod(f, k);
+  puff(pod.pos, 0xff8a5c, B.podBurst);
+
+  if (u.podsLeft > 0) {
+    spillCargo(f, B.cargoPerPod);
+    emit('barge:pod', { pos: pod.pos.clone(), left: u.podsLeft });
+    return;
+  }
+
+  // The last of them. Everything still in the hopper comes out, and the
+  // barge itself goes down into the cloud. See the wreck in `updateFoes`.
+  puff(f.position, 0xff8a5c, B.dieBurst);
+  spillCargo(f, u.cargo);
+  emit('foe:die', { kind: 'barge', pos: f.position.clone() });
+  S.stats.hostilesDowned++;
+  leg.downed++;
+
+  u.aiming = 0;
+  setFoeAiming(f, false);
+  u.fleeing = true;
+  u.wreck = true;
+  u.sink = 0;
+  u.baseY = f.position.y;
+  leg.boss = null;
+  leg.bossReady = false;
+  leg.alive--;
+  if (leg.alive <= 0) waveCleared();
 }
 
 /**
@@ -1078,25 +1247,36 @@ function updateSlugs(dt) {
       }
     }
 
-    let hitFoe = -1, hitFoeT = 2, hitWeak = false;
+    // `hitPod` is which of a barge's engines the slug found, or -1.
+    let hitFoe = -1, hitFoeT = 2, hitPod = -1;
     for (let j = foes.length - 1; j >= 0; j--) {
       const f = foes[j];
       const fu = f.userData;
       if (fu.fleeing) continue;
 
-      if (fu.kind === 'hauler') {
-        // The pod is the only thing worth hitting. Anywhere else the slug
-        // clangs off the plating and dies, which is how the lesson lands.
-        if (segDistSq(u.prev, o.position, fu.weakPos) < GUN.slugWeakRadius * GUN.slugWeakRadius) {
-          if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitWeak = true; }
-        } else if (segDistSq(u.prev, o.position, f.position) < fu.r * fu.r) {
-          if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitWeak = false; }
+      if (fu.kind === 'barge') {
+        // The engines are the only thing worth hitting. Anywhere else the
+        // slug clangs off the plating and dies, which is how the lesson
+        // lands. Whichever it reached first, so the far engine cannot be
+        // shot through the hull, and an engine that is already out is a hole.
+        const weak = GUN.slugWeakRadius * GUN.slugWeakRadius;
+        for (let k = 0; k < fu.pods.length; k++) {
+          if (fu.pods[k].hp <= 0) continue;
+          if (segDistSq(u.prev, o.position, fu.pods[k].pos) < weak && segT < hitFoeT) {
+            hitFoeT = segT; hitFoe = j; hitPod = k;
+          }
+        }
+        for (let k = 0; k < fu.armour.length; k++) {
+          const a = fu.armour[k];
+          if (segDistSq(u.prev, o.position, a.pos) < a.r * a.r && segT < hitFoeT) {
+            hitFoeT = segT; hitFoe = j; hitPod = -1;
+          }
         }
         continue;
       }
 
       if (segDistSq(u.prev, o.position, f.position) < GUN.slugFoeRadius * GUN.slugFoeRadius) {
-        if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitWeak = false; }
+        if (segT < hitFoeT) { hitFoeT = segT; hitFoe = j; hitPod = -1; }
       }
     }
 
@@ -1107,7 +1287,7 @@ function updateSlugs(dt) {
     }
 
     if (hitFoe >= 0) {
-      hitHostile(hitFoe, hitWeak, o.position);
+      hitHostile(hitFoe, hitPod, o.position);
       despawn(o); slugs.splice(i, 1);
     }
   }
@@ -1116,19 +1296,14 @@ function updateSlugs(dt) {
 /**
  * Land a slug on a hostile.
  * @param {number} j index into foes
- * @param {boolean} weak did it find a hauler's drive pod
+ * @param {number} pod which engine it found, if this is a barge, or -1
  * @param {THREE.Vector3} at where the slug was
  */
-function hitHostile(j, weak, at) {
+function hitHostile(j, pod, at) {
   const f = foes[j];
   const u = f.userData;
 
-  if (u.kind === 'hauler' && !weak) {
-    // Armour. No damage, but it has to make a noise or it reads as a bug.
-    puff(at, FOES.hauler.clangColour, FX.puffFoeHit);
-    emit('foe:hit', { kind: 'hauler', pos: at.clone(), hp: u.hp, blocked: true });
-    return;
-  }
+  if (u.kind === 'barge') { hitBarge(j, pod, at); return; }
 
   u.hp--;
   puff(at, 0xbdf5d8, FX.puffFoeHit);
@@ -1137,7 +1312,7 @@ function hitHostile(j, weak, at) {
   if (u.hp > 0) return;
 
   const pos = f.position.clone();
-  puff(f.position, 0xff8a5c, u.kind === 'hauler' ? FOES.hauler.dieBurst : FX.puffFoeDie);
+  puff(f.position, 0xff8a5c, FX.puffFoeDie);
 
   // Shot off the hull with nothing to show for it. This is the save, and it
   // deserves its own event so it can be celebrated properly.
@@ -1146,20 +1321,6 @@ function hitHostile(j, weak, at) {
   emit('foe:die', { kind: u.kind, pos });
   S.stats.hostilesDowned++;
   leg.downed++;
-
-  if (u.kind === 'hauler') {
-    // The hold splits open. Free ore, right where the player is already
-    // pointing, which is the reward for winning the fight.
-    const H = FOES.hauler;
-    for (let k = 0; k < H.dropRocks; k++) {
-      spawnRock(
-        f.position.x + (Math.random() - 0.5) * H.dropSpreadX,
-        f.position.y + (Math.random() - 0.5) * H.dropSpreadY,
-        f.position.z + (Math.random() - 0.5) * H.dropSpreadZ
-      );
-    }
-    leg.boss = null;
-  }
 
   despawn(f); foes.splice(j, 1);
   leg.alive--;

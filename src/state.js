@@ -41,7 +41,7 @@ import { ORE_KEYS, GOOD_KEYS, START } from './data.js';
  * @property {Job|null} mission
  * @property {number} runs
  * @property {Stats} stats
- * @property {'cockpit'|'chase'} view  camera mode, a player preference, persisted
+ * @property {'cockpit'|'close'|'chase'} view  camera mode, a player preference, persisted
  * @property {boolean} muted           audio preference, persisted
  * @property {boolean} tutorialDone    the loop has been taught, do not teach it again
  */

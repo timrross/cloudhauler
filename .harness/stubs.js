@@ -30,7 +30,7 @@ export function flyShip() {}
 export function setExteriorVisible() {}
 
 // camera.js
-import { shipFwd } from '../src/flight/pose.js';
+import { shipFwd, shipPos } from '../src/flight/pose.js';
 export function setView() {}
 export function toggleView() { return 'cockpit'; }
 export function viewBlend() { return 1; }
@@ -46,6 +46,8 @@ export function resetLook() {}
  * cannot mine.
  */
 export function lookDirection() { return shipFwd; }
+/** Headless she has no head, so the eye is the ship. */
+export function eyePosition() { return shipPos; }
 export function updateFlightCamera() {}
 export function updateIdleCamera() {}
 

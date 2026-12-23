@@ -34,7 +34,7 @@ const per = (k) => (p(k) / N).toFixed(2);
 console.log(`legs ${N}  aborts ${crashes}  leaked-children-legs ${kidsBad}  mean leg ${(totSecs / N).toFixed(1)}s`);
 console.log(`GRABBER  spawned ${g} (${(g / N).toFixed(2)}/leg)  latched ${p('ev:grabber:latch')} (${per('ev:grabber:latch')}/leg)  latch rate ${g ? (100 * p('ev:grabber:latch') / g).toFixed(1) : 0}%`);
 console.log(`         stole ${p('ev:grabber:steal')}  shookOff ${p('ev:grabber:shakeoff')}`);
-console.log(`HAULER   spawned ${p('spawn:hauler')}  killed ${p('die:hauler')}  fled ${p('escape:hauler')}  legsWithBoss ${legsWithBoss}  mean window ${bossWindows.length ? (bossWindows.reduce((a, b) => a + b, 0) / bossWindows.length).toFixed(1) : 'n/a'}s`);
+console.log(`BARGE   spawned ${p('spawn:barge')}  killed ${p('die:barge')}  fled ${p('escape:barge')}  legsWithBoss ${legsWithBoss}  mean window ${bossWindows.length ? (bossWindows.reduce((a, b) => a + b, 0) / bossWindows.length).toFixed(1) : 'n/a'}s`);
 console.log(`ROCKS    bites ${p('rock:bite')} (${per('rock:bite')}/leg)  clangs ${p('rock:clang')}  rock:near ${p('ev:rock:near')}`);
 console.log(`DAMAGE   rock ${p('dmg:rock')}  bolt ${p('dmg:bolt')}  ram ${p('dmg:ram')}  grab ${p('dmg:grab')}  total/leg ${((p('dmg:rock') + p('dmg:bolt') + p('dmg:ram') + p('dmg:grab')) / N).toFixed(1)}`);
 console.log(`SYSTEMS  ${p('ev:ship:system')} transitions  holdfull ${p('ev:hold:full')}`);

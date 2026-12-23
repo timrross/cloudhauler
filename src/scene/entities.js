@@ -330,7 +330,7 @@ const boltGlowMat = energyGlow(FOES.bolt.colour);
 /* ---------- hostiles ---------- */
 
 /*
- * THE TWO HOSTILES A CHILD HAS TO TELL APART IN A GLANCE
+ * THE HOSTILES A CHILD HAS TO TELL APART IN A GLANCE
  *
  * They are read at speed, small, in fog, against a busy amber sky, and the
  * player has to know instantly which one is coming and what it wants. So they
@@ -343,6 +343,11 @@ const boltGlowMat = energyGlow(FOES.bolt.colour);
  * are twenty pixels across. Everything is shared geometry and shared
  * materials, so a wave of nine costs nine draw calls' worth of transforms and
  * nothing else.
+ *
+ * And, now and then, the thing both of them work for:
+ *
+ *   barge    long and low under two gas bags, with a heap of ore on show
+ *            and three lit engines. It carries. See FOES.barge.
  */
 
 const stingerGeo = {
@@ -377,13 +382,147 @@ const grabberGeo = {
   hopper: new THREE.CylinderGeometry(0.62, 0.86, 0.7, 9)
 };
 
-const haulerGeo = {
-  hull: new THREE.BoxGeometry(9.0, 2.6, 5.4),
-  envelope: new THREE.SphereGeometry(3.1, 14, 10),
-  fin: new THREE.BoxGeometry(0.4, 3.0, 2.0),
-  pod: new THREE.SphereGeometry(1.15, 12, 10),
-  cage: new THREE.TorusGeometry(1.35, 0.13, 6, 16)
+/*
+ * THE BARGE, AS A SHAPE
+ *
+ * It was a box with a ball on it, which from any distance was a slice of
+ * toast. A boss is looked at for longer than anything else in the sky, from
+ * every side, by somebody deciding whether to go after it, so it has to say
+ * what it is from all of them:
+ *
+ *   two long gas bags, side by side      it is an airship, and a big one
+ *   an open hopper slung beneath them    it carries
+ *   ore heaped above the hopper's rim    and THAT is what it carries
+ *   a toothed rim over an iron prow      whose it is
+ *   three lit engines out on their own   and where to shoot it
+ *
+ * Built nose to minus z like the other two. The numbers that the flying and
+ * the shooting depend on (where the engines and the gun are) come from
+ * FOES.barge; the rest are how it looks and live here beside the other
+ * hostiles' shapes.
+ */
+
+/** How long a gas bag is and how fat, and how far along it is fattest. */
+const BAG = { length: 16.5, radius: 2.1, fullest: 0.36, squash: 0.92, x: 2.35, y: 3.7 };
+/** The hopper: its rim, its floor, how deep, and where its middle is along her. */
+const HOPPER = { topW: 4.8, topL: 8.8, botW: 2.8, botL: 7.0, depth: 2.65, top: 0.35, z: -0.8 };
+
+/** A bag's radius, 0 to 1 of its fattest, at `u` of the way from nose to tail. */
+function bagRadius(u) {
+  const f = BAG.fullest;
+  if (u < f) {
+    // A blunt round nose.
+    const k = (f - u) / f;
+    return Math.sqrt(Math.max(0, 1 - k * k));
+  }
+  // And a long run aft to a point.
+  const k = (u - f) / (1 - f);
+  return Math.pow(Math.max(0, Math.cos(k * Math.PI / 2)), 0.85);
+}
+
+/** One gas bag, nose to minus z. */
+function bagGeometry() {
+  const pts = [];
+  const n = 16;
+  for (let i = 0; i <= n; i++) {
+    const u = i / n;
+    pts.push(new THREE.Vector2(Math.max(0.001, bagRadius(u) * BAG.radius), (u - 0.5) * BAG.length));
+  }
+  const g = new THREE.LatheGeometry(pts, 14);
+  // The lathe turns about y. Lay it down so its low end is the nose.
+  g.rotateX(Math.PI / 2);
+  return g;
+}
+
+/** A hoop round a bag at `u` of the way along it. */
+function bagBand(u) {
+  return new THREE.TorusGeometry(bagRadius(u) * BAG.radius + 0.03, 0.08, 5, 18);
+}
+
+/**
+ * The hopper: four sloping walls and a floor, wide at the rim and narrow at
+ * the bottom, like a mine cart. Open on top, where the cargo is.
+ */
+function hopperGeometry() {
+  const H = HOPPER;
+  const t = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const sx = i === 0 || i === 3 ? -1 : 1, sz = i < 2 ? -1 : 1;
+    t.push(new THREE.Vector3(sx * H.topW / 2, 0, sz * H.topL / 2));
+    b.push(new THREE.Vector3(sx * H.botW / 2, -H.depth, sz * H.botL / 2));
+  }
+  const pos = [];
+  const mid = new THREE.Vector3(0, -H.depth / 2, 0);
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), c = new THREE.Vector3();
+  // Two triangles a face, wound so the face looks outward whichever way the
+  // corners happened to be handed over.
+  const face = (p, q, r, w) => {
+    e1.copy(q).sub(p); e2.copy(r).sub(p); e1.cross(e2);
+    c.copy(p).add(q).add(r).add(w).multiplyScalar(0.25).sub(mid);
+    const order = e1.dot(c) >= 0 ? [p, q, r, p, r, w] : [p, r, q, p, w, r];
+    for (const v of order) pos.push(v.x, v.y, v.z);
+  };
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    face(t[i], t[j], b[j], b[i]);
+  }
+  face(b[0], b[1], b[2], b[3]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A raked tail fin standing in the plane she flies in, root along z. */
+function bargeFinGeometry() {
+  const sh = new THREE.Shape();
+  sh.moveTo(0, 0); sh.lineTo(2.5, 0); sh.lineTo(2.8, 1.75); sh.lineTo(1.6, 1.75); sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: 0.14, bevelEnabled: false });
+  g.translate(0, 0, -0.07);
+  // The outline was drawn across and up. Turn it so across is astern.
+  g.rotateY(-Math.PI / 2);
+  return g;
+}
+
+const bargeGeo = {
+  bag: bagGeometry(),
+  bands: [0.2, 0.47, 0.74].map(u => ({ u, geo: bagBand(u) })),
+  fin: bargeFinGeometry(),
+  hopper: hopperGeometry(),
+  /** what the cargo is heaped on, just under the rim */
+  bed: new THREE.BoxGeometry(HOPPER.topW - 0.3, 0.25, HOPPER.topL - 0.3),
+  rimSide: new THREE.BoxGeometry(0.3, 0.3, HOPPER.topL + 0.3),
+  rimEnd: new THREE.BoxGeometry(HOPPER.topW + 0.3, 0.3, 0.3),
+  rib: new THREE.BoxGeometry(0.16, HOPPER.depth + 0.2, 0.26),
+  /** the posts the bags stand on */
+  post: new THREE.BoxGeometry(0.16, 1.9, 0.16),
+  tooth: new THREE.ConeGeometry(0.22, 0.95, 5),
+  keel: new THREE.BoxGeometry(0.8, 0.6, 17),
+  /** four sided, and turned so a flat of it is uppermost */
+  prow: new THREE.ConeGeometry(1.75, 3.2, 4).rotateY(Math.PI / 4),
+  house: new THREE.BoxGeometry(2.6, 2.0, 2.6),
+  window: new THREE.BoxGeometry(0.08, 0.36, 1.9),
+  funnel: new THREE.CylinderGeometry(0.24, 0.32, 1.5, 8),
+  boom: new THREE.BoxGeometry(0.45, 0.45, 2.4),
+  bracket: new THREE.BoxGeometry(0.5, 1.3, 0.5),
+  strut: new THREE.BoxGeometry(3.4, 0.28, 0.5),
+  /** an engine: the lit core, the cage round it, its nozzle and its flame */
+  pod: new THREE.SphereGeometry(1.15, 14, 10),
+  cage: new THREE.TorusGeometry(1.35, 0.11, 6, 18),
+  nozzle: new THREE.CylinderGeometry(0.5, 0.82, 0.9, 9),
+  flame: new THREE.ConeGeometry(0.5, 2.2, 8),
+  /** the gun: its mounting, its two barrels and the eye that lights */
+  mount: new THREE.CylinderGeometry(0.55, 0.7, 0.7, 9),
+  barrel: new THREE.CylinderGeometry(0.1, 0.1, 1.4, 6),
+  eye: new THREE.SphereGeometry(0.42, 10, 8)
 };
+
+/** A matte material lifted a little out of its own shadow. */
+function lifted(col, by) {
+  const m = matte(col, col);
+  m.emissiveIntensity = by;
+  return m;
+}
 
 const foeMats = {
   stingerHull: matte(FOES.stinger.colour, FOES.stinger.colour),
@@ -424,29 +563,43 @@ const foeMats = {
     emissiveIntensity: 1.6,
     roughness: 0.35
   }),
-  haulerHull: matte(FOES.hauler.colour),
-  haulerEnvelope: matte(0x3c2b46),
-  haulerFin: matte(0x241830),
-  /** the only part of a hauler that can be hurt */
-  haulerWeak: new THREE.MeshStandardMaterial({
-    color: FOES.hauler.weakColour,
-    emissive: FOES.hauler.weakColour,
-    emissiveIntensity: 1.5,
+  /*
+   * The barge is far bigger than the others and is seen side on, so half of
+   * it is always in its own shade, and in this sky shade is close to black.
+   * Each of its paints carries a little light of its own, enough to keep its
+   * shape and not enough to look lit.
+   */
+  bargeHull: lifted(FOES.barge.colour, 0.28),
+  bargeBag: lifted(FOES.barge.bagColour, 0.3),
+  bargeIron: lifted(FOES.barge.ironColour, 0.25),
+  bargeTrim: lifted(FOES.barge.trimColour, 0.45),
+  bargeWindow: new THREE.MeshBasicMaterial({ color: 0x9ff2e4, fog: true }),
+  /** the only part of a barge that can be hurt */
+  bargeWeak: new THREE.MeshStandardMaterial({
+    color: FOES.barge.weakColour,
+    emissive: FOES.barge.weakColour,
+    emissiveIntensity: 0.9,
     roughness: 0.3
   }),
-  haulerCage: matte(0xc9a227)
+  /** and what one looks like once it has been shot out */
+  bargeDead: matte(0x15101c),
+  bargeFlame: new THREE.MeshBasicMaterial({
+    color: 0xff9ad0, transparent: true, opacity: 0.6, depthWrite: false
+  })
 };
 
 /**
- * Pulse the hauler's drive pod so the one place worth shooting is the one
- * thing on it that moves.
+ * Pulse the barge's engines so the places worth shooting are the things on
+ * it that move. One material between the three, so they beat together.
  * @param {number} t elapsed seconds
- * @param {number} frac weak point health left, 0 to 1
+ * @param {number} frac how much of the engines is left, 0 to 1
  */
-export function pulseHaulerWeak(t, frac) {
+export function pulseBargeWeak(t, frac) {
   // The closer it is to going, the harder it flickers.
   const rate = 4 + (1 - frac) * 10;
-  foeMats.haulerWeak.emissiveIntensity = 1.0 + 1.4 * (0.5 + 0.5 * Math.sin(t * rate));
+  // Kept low enough to stay the colour it is. Any brighter and it burns out
+  // to white, and white is the cloud.
+  foeMats.bargeWeak.emissiveIntensity = 0.55 + 0.75 * (0.5 + 0.5 * Math.sin(t * rate));
 }
 
 /* ============================================================
@@ -582,27 +735,55 @@ export function setRockDanger(rock, on) {
    HOSTILES
    ============================================================ */
 
+/** Scratch for laying a barge's course. */
+const _level = new THREE.Vector3();
+const _abeam = new THREE.Vector3();
+
 /**
  * Spawn a hostile.
- * @param {'stinger'|'grabber'|'hauler'} type
+ * @param {'stinger'|'grabber'|'barge'} type
+ * @param {THREE.Vector3} [from] cast off from here, not from out of the murk
  * @returns {THREE.Group}
  */
-export function spawnFoe(type) {
+export function spawnFoe(type, from) {
   const g = new THREE.Group();
   const cfg = FOES[type];
+  /** the course a barge holds. Only a barge has one that is not "at her". */
+  let course = null;
 
   if (type === 'grabber') buildGrabber(g);
-  else if (type === 'hauler') buildHauler(g);
+  else if (type === 'barge') buildBarge(g);
   else buildStinger(g);
 
-  if (type === 'hauler') {
-    // A hauler arrives dead ahead and close, so it emerges from the fog
-    // rather than crossing four seconds of opaque cloud unseen.
-    g.position.copy(about(
-      -FOES.hauler.spawnZ,
-      (Math.random() - 0.5) * FOES.hauler.spreadX,
-      (Math.random() - 0.5) * FOES.hauler.spreadY
-    ));
+  if (type === 'barge') {
+    /*
+     * Off one bow, above her line, and already going somewhere.
+     *
+     * Laid out ON THE LEVEL, from where her nose points over the ground and
+     * not from where it points. A barge is a ship with a horizon of its own,
+     * and one spawned in the frame of a pilot who happened to be diving would
+     * come out of the cloud standing on its tail.
+     */
+    const B = FOES.barge;
+    _level.set(shipFwd.x, 0, shipFwd.z);
+    if (_level.lengthSq() < 1e-6) _level.set(0, 0, -1);
+    _level.normalize();
+    _abeam.set(-_level.z, 0, _level.x);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    g.position.copy(shipPos)
+      .addScaledVector(_level, B.spawnAhead)
+      .addScaledVector(_abeam, side * B.spawnAside);
+    g.position.y += B.spawnUp;
+    // Along her road and across her bow, so she comes up on its quarter.
+    course = new THREE.Vector3().copy(_level).multiplyScalar(B.courseAlong)
+      .addScaledVector(_abeam, -side * B.courseAcross).normalize();
+  } else if (from) {
+    // An escort, casting off from the barge it came with.
+    const spread = FOES.barge.escortSpread;
+    g.position.copy(from);
+    g.position.x += (Math.random() - 0.5) * 2 * spread;
+    g.position.y += (Math.random() - 0.5) * spread;
+    g.position.z += (Math.random() - 0.5) * 2 * spread;
   } else if (type === 'grabber') {
     // Grabbers enter from the flank, out past the edge of the steering box.
     // Down the middle they fly straight into the player's own line of fire,
@@ -628,10 +809,11 @@ export function spawnFoe(type) {
 
   Object.assign(g.userData, {
     kind: type,
-    hp: type === 'hauler' ? FOES.hauler.weakHits : cfg.hp,
-    hpMax: type === 'hauler' ? FOES.hauler.weakHits : cfg.hp,
+    // A barge's is the slugs its engines will take between them.
+    hp: type === 'barge' ? FOES.barge.pods.length * FOES.barge.podHits : cfg.hp,
+    hpMax: type === 'barge' ? FOES.barge.pods.length * FOES.barge.podHits : cfg.hp,
     /** its own body radius. Every collision adds SHIP.hitRadius to this. */
-    r: cfg.hitRadius,
+    r: cfg.hitRadius || 0,
     cool: FOES.stinger.firstCoolMin + Math.random() * (FOES.stinger.firstCoolMax - FOES.stinger.firstCoolMin),
     /**
      * Seconds of held aim left before a stinger's shot, or 0 when it is not
@@ -652,7 +834,7 @@ export function spawnFoe(type) {
      * to be. It steers this toward her at its own limited rate, so a drifter
      * has momentum and can be thrown wide by a hard turn.
      */
-    dir: born,
+    dir: course || born,
     phase: Math.random() * 6.28,
     fleeing: false,
     /**
@@ -663,8 +845,7 @@ export function spawnFoe(type) {
     latched: 0,
     /** angle around the nose it clings at, chosen on contact */
     latchAngle: 0,
-    /** where it entered the lane, so a station keeping hauler can drift about it */
-    baseX: g.position.x,
+    /** the height a barge came in at, which it heaves about */
     baseY: g.position.y
   });
 
@@ -775,41 +956,181 @@ function buildGrabber(g) {
 }
 
 /**
- * The hauler: a freight hulk under a bruised envelope, with one drive pod
- * hanging exposed on its flank.
+ * The barge. See the note on its shape beside `bargeGeo`, and FOES.barge for
+ * what it is for.
  * @param {THREE.Group} g
  */
-function buildHauler(g) {
-  const hull = new THREE.Mesh(haulerGeo.hull, foeMats.haulerHull);
-  g.add(hull);
+function buildBarge(g) {
+  const B = FOES.barge;
+  const M = foeMats;
+  const H = HOPPER;
+  const put = (geo, mat, x, y, z) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    g.add(m);
+    return m;
+  };
 
-  const env = new THREE.Mesh(haulerGeo.envelope, foeMats.haulerEnvelope);
-  env.scale.set(1.7, 0.85, 1.0);
-  env.position.y = 2.6;
-  g.add(env);
+  /* ---------- the bags, and what holds them up off the hopper ---------- */
+  for (let s = -1; s <= 1; s += 2) {
+    const bag = put(bargeGeo.bag, M.bargeBag, s * BAG.x, BAG.y, 0);
+    bag.scale.y = BAG.squash;
+    for (const band of bargeGeo.bands) {
+      const hoop = put(band.geo, M.bargeIron, s * BAG.x, BAG.y, (band.u - 0.5) * BAG.length);
+      hoop.scale.y = BAG.squash;
+    }
+    // A fin on top of each tail and one out to the side of it.
+    const aft = 0.79;
+    const girth = bagRadius(aft) * BAG.radius;
+    const finZ = (aft - 0.5) * BAG.length - 0.4;
+    put(bargeGeo.fin, M.bargeHull, s * BAG.x, BAG.y + girth * BAG.squash - 0.15, finZ);
+    const side = put(bargeGeo.fin, M.bargeHull, s * (BAG.x + girth - 0.15), BAG.y, finZ);
+    side.rotation.z = -s * Math.PI / 2;
 
-  for (let i = 0; i < 2; i++) {
-    const fin = new THREE.Mesh(haulerGeo.fin, foeMats.haulerFin);
-    fin.position.set(i ? 4.2 : -4.2, 0.4, 2.2);
-    g.add(fin);
+    for (const z of [-3.8, -1.0, 1.8, 3.1]) put(bargeGeo.post, M.bargeIron, s * (H.topW / 2), H.top + 0.95, H.z + z - 0.3);
   }
 
-  // The drive pod. Big, lit, and hung out where a slug can reach it.
-  const w = FOES.hauler.weakOffset;
-  const pod = new THREE.Mesh(haulerGeo.pod, foeMats.haulerWeak);
-  pod.position.set(w.x, w.y, w.z);
-  g.add(pod);
+  /* ---------- the hopper ---------- */
+  put(bargeGeo.hopper, M.bargeHull, 0, H.top, H.z);
+  put(bargeGeo.bed, M.bargeIron, 0, H.top - 0.2, H.z);
+  for (let s = -1; s <= 1; s += 2) {
+    put(bargeGeo.rimSide, M.bargeTrim, s * H.topW / 2, H.top, H.z);
+    put(bargeGeo.rimEnd, M.bargeTrim, 0, H.top, H.z + s * H.topL / 2);
+    // Frames down the sloping walls, leaning with them.
+    const lean = Math.atan2((H.topW - H.botW) / 2, H.depth);
+    for (const z of [-3.0, 0, 3.0]) {
+      const rib = put(bargeGeo.rib, M.bargeIron, s * ((H.topW + H.botW) / 4 + 0.07), H.top - H.depth / 2, H.z + z);
+      rib.rotation.z = -s * lean;
+    }
+  }
+  // Teeth along the front of the rim, over the prow. Whose barge it is.
+  for (let i = 0; i < 5; i++) {
+    const tooth = put(bargeGeo.tooth, M.bargeTrim, (i - 2) * 0.95, H.top - 0.1, H.z - H.topL / 2 - 0.5);
+    tooth.rotation.x = -Math.PI / 2 - 0.35;
+  }
 
-  const cage = new THREE.Mesh(haulerGeo.cage, foeMats.haulerCage);
-  cage.position.set(w.x, w.y, w.z);
-  cage.rotation.y = Math.PI / 2;
-  g.add(cage);
+  /*
+   * THE CARGO, ON SHOW. Real chunks, in the real stone, heaped above the
+   * rim where they can be seen from any side: this is what she is being
+   * offered. There is one for every chunk the barge will give up, and each
+   * goes out of the heap as it goes over the side.
+   */
+  const heap = [], heapOre = [];
+  const count = B.cargoPerPod * (B.pods.length - 1) + B.cargoAtEnd;
+  for (let i = 0; i < count; i++) {
+    const ore = ORE_KEYS[(Math.random() * ORE_KEYS.length) | 0];
+    const grown = rockGeos[ore];
+    const row = i % 2 ? 1 : -1;
+    const along = ((i >> 1) + 0.5) / Math.ceil(count / 2) - 0.5;
+    const size = 0.95 + Math.random() * 0.3;
+    const chunk = put(grown[(Math.random() * grown.length) | 0], rockMats[ore],
+      row * (0.95 + Math.random() * 0.25), H.top + 0.55 + Math.random() * 0.2, H.z + along * (H.topL - 1.6));
+    chunk.scale.setScalar(size);
+    chunk.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+    heap.push(chunk);
+    heapOre.push(ore);
+  }
+
+  /* ---------- keel, prow, wheelhouse ---------- */
+  put(bargeGeo.keel, M.bargeIron, 0, H.top - H.depth - 0.3, 0.3);
+  const prow = put(bargeGeo.prow, M.bargeIron, 0, H.top - H.depth / 2, H.z - H.topL / 2 - 1.4);
+  // Laid over to point ahead, and wider than it is deep.
+  prow.rotation.x = -Math.PI / 2;
+  prow.scale.set(1.3, 1, 0.8);
+
+  put(bargeGeo.house, M.bargeHull, 0, -0.9, 5.4);
+  for (let s = -1; s <= 1; s += 2) put(bargeGeo.window, M.bargeWindow, s * 1.31, -0.45, 5.3);
+  const funnel = put(bargeGeo.funnel, M.bargeIron, 0.7, 0.6, 6.1);
+  funnel.rotation.x = 0.3;
+
+  /* ---------- the engines ---------- */
+  const pods = [];
+  for (let i = 0; i < B.pods.length; i++) {
+    const at = B.pods[i];
+    const core = put(bargeGeo.pod, M.bargeWeak, at.x, at.y, at.z);
+    // Two hoops crossed, so there is a cage round it from every side.
+    const ring = put(bargeGeo.cage, M.bargeTrim, at.x, at.y, at.z);
+    const ring2 = put(bargeGeo.cage, M.bargeTrim, at.x, at.y, at.z);
+    ring2.rotation.y = Math.PI / 2;
+    const nozzle = put(bargeGeo.nozzle, M.bargeIron, at.x, at.y, at.z + 1.25);
+    nozzle.rotation.x = -Math.PI / 2;
+    const flame = put(bargeGeo.flame, M.bargeFlame, at.x, at.y, at.z + 2.7);
+    flame.rotation.x = Math.PI / 2;
+
+    if (at.x !== 0) {
+      // Out on a strut from the keel, and down.
+      const s = Math.sign(at.x);
+      const strut = put(bargeGeo.strut, M.bargeIron, s * 2.1, (at.y + H.top - H.depth - 0.3) / 2, at.z);
+      strut.rotation.z = -s * Math.atan2(H.top - H.depth - 0.3 - at.y, Math.abs(at.x) - 0.9);
+    } else {
+      // The main drive, on a boom off the back of the wheelhouse.
+      put(bargeGeo.boom, M.bargeIron, 0, at.y, at.z - 1.9);
+      put(bargeGeo.bracket, M.bargeIron, 0, at.y - 1.2, at.z - 1.0);
+    }
+
+    pods.push({
+      core, flame,
+      /** slugs it will still take */
+      hp: B.podHits,
+      /** which side it is on, for the list she takes when it goes */
+      side: Math.sign(at.x),
+      /** where it is in her frame, and in the world this frame */
+      at: new THREE.Vector3(at.x, at.y, at.z),
+      pos: new THREE.Vector3()
+    });
+  }
+
+  /* ---------- the gun ---------- */
+  const T = B.turret;
+  const mount = put(bargeGeo.mount, M.bargeIron, T.x, T.y + 0.4, T.z);
+  mount.rotation.y = 0.3;
+  for (let s = -1; s <= 1; s += 2) {
+    const barrel = put(bargeGeo.barrel, M.bargeIron, T.x + s * 0.3, T.y, T.z - 0.7);
+    barrel.rotation.x = Math.PI / 2;
+  }
+  const eye = put(bargeGeo.eye, M.stingerEye, T.x, T.y - 0.15, T.z - 0.35);
+
+  const armour = [];
+  for (const a of B.armour) {
+    armour.push({ r: a.r, at: new THREE.Vector3(a.x, a.y, a.z), pos: new THREE.Vector3() });
+  }
 
   g.userData = {
-    weak: pod,
-    /** world position of the pod, refreshed once per frame, never allocated */
-    weakPos: new THREE.Vector3()
+    pods, armour, heap, heapOre, eye,
+    podsLeft: pods.length,
+    /** chunks still aboard. The heap shows exactly this many. */
+    cargo: count,
+    /** how far she has heeled over, radians, and is heeling toward */
+    list: 0,
+    /** where the gun is in the world this frame, in the shape `spawnBolt` takes */
+    muzzle: { position: new THREE.Vector3() },
+    gunAt: new THREE.Vector3(T.x, T.y, T.z)
   };
+}
+
+/**
+ * An engine has been shot out: put its light out and leave the dead lump in
+ * its cage, so the barge wears what has been done to it.
+ * @param {THREE.Group} g @param {number} i which engine
+ */
+export function killBargePod(g, i) {
+  const pod = g.userData.pods[i];
+  pod.core.material = foeMats.bargeDead;
+  pod.core.scale.setScalar(0.82);
+  pod.flame.visible = false;
+}
+
+/**
+ * Take one chunk off the heap, and say what it was.
+ * @param {THREE.Group} g
+ * @returns {string|null} the ore, or null if the hopper is empty
+ */
+export function takeBargeCargo(g) {
+  const u = g.userData;
+  if (u.cargo <= 0) return null;
+  u.cargo--;
+  u.heap[u.cargo].visible = false;
+  return u.heapOre[u.cargo];
 }
 
 /**
@@ -837,11 +1158,15 @@ export function setGrabberLatched(g, on) {
  * and it must never borrow the stinger's "about to shoot you" colour. A wave
  * is walked as one list and nobody should have to remember which is which.
  *
+ * The barge's gun has the same eye and lights the same way, because it means
+ * the same thing.
+ *
  * @param {THREE.Group} g
  * @param {boolean} on
  */
 export function setFoeAiming(g, on) {
-  if (g.userData.kind !== 'stinger') return;
+  const kind = g.userData.kind;
+  if (kind !== 'stinger' && kind !== 'barge') return;
   const eye = g.userData.eye;
   if (!eye) return;
   eye.material = on ? foeMats.stingerAiming : foeMats.stingerEye;
@@ -967,7 +1292,7 @@ export function spawnBolt(from, dir, spread) {
    ============================================================ */
 
 /** Every burst geometry is built at this capacity, so any burst fits. */
-const PUFF_CAP = Math.max(FX.puffFoeDie, FX.puffRockMine, FOES.hauler.dieBurst);
+const PUFF_CAP = Math.max(FX.puffFoeDie, FX.puffRockMine, FOES.barge.dieBurst);
 
 /** @type {THREE.Points[]} */ const puffPool = [];
 

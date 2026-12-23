@@ -41,9 +41,8 @@ import { oreTotal } from '../state.js';
  * @property {number} holdFullCool seconds before HOLD FULL is worth saying again
  * @property {boolean} holdWasFull was the hold full last time a chunk was shot
  * @property {boolean} rockWarned has the chunk hazard been called out this leg
- * @property {import('three').Group|null} boss the hauler, while one is up
- * @property {boolean} bossReady is the hauler close enough to see and name
- * @property {number} breakOff  the clock at which a hauler disengages
+ * @property {import('three').Group|null} boss the barge, while one is up
+ * @property {boolean} bossReady is the barge close enough to see and name
  */
 
 /** @type {Leg|null} */
@@ -99,8 +98,7 @@ export function startLeg() {
     holdWasFull: false,
     rockWarned: false,
     boss: null,
-    bossReady: false,
-    breakOff: Infinity
+    bossReady: false
   };
   clearWorld();
   S.stats.legsFlown++;
@@ -108,29 +106,28 @@ export function startLeg() {
 }
 
 /**
- * Is this the wave where a hauler comes out of the cloud.
+ * Is this the wave where a barge comes out of the cloud.
  *
  * Gated on deliveries flown, not on hull or gun level, so a child's first
  * couple of runs are the game they were taught and the boss is something they
  * grow into rather than a wall on run one.
  *
- * Also gated on there being time to actually fight it. A hauler holds station
- * instead of closing, so unlike every other hostile it does not resolve itself
- * by flying past, and launching one with four seconds left only announced a
- * boss and then took it away again. If the clock is too short it is simply not
- * a boss wave, and the player gets an ordinary hard wave instead.
+ * Also gated on there being room to go after it. A barge is a thing to hunt
+ * and it takes a while, and one that turned up on the dock's doorstep would
+ * be announced and then moored past. With too little of the run left it is
+ * simply not a barge wave, and the player gets an ordinary one instead.
  *
  * @param {number} wave
  * @returns {boolean}
  */
 function bossWave(wave) {
   if (wave < leg.maxWaves) return false;
-  if (S.runs < FOES.hauler.fromRun) return false;
-  // And only now and then. See FOES.hauler.chance.
-  if (Math.random() >= FOES.hauler.chance) return false;
+  if (S.runs < FOES.barge.fromRun) return false;
+  // And only now and then. See FOES.barge.chance.
+  if (Math.random() >= FOES.barge.chance) return false;
   // Enough ground left that the fight is not happening on the dock's doorstep.
   // Measured in distance, because a hovering pilot has all the time they like.
-  return leg.toGo >= FOES.hauler.minWindow * LEG.forwardSpeed;
+  return leg.toGo >= FOES.barge.minRunway;
 }
 
 /** Send in the next wave. */
@@ -138,17 +135,16 @@ export function startWave() {
   leg.wave++;
 
   if (bossWave(leg.wave)) {
-    // The window is fixed the moment it launches, so nothing later can shorten
-    // it, and the leg end test in update.js honours the same clock.
-    leg.breakOff = leg.t + FOES.hauler.minWindow;
-    leg.boss = spawnFoe('hauler');
+    leg.boss = spawnFoe('barge');
     leg.bossReady = false;
-    emit('foe:spawn', { kind: 'hauler' });
-    for (let i = 0; i < FOES.hauler.escorts; i++) {
-      spawnFoe('stinger');
+    emit('foe:spawn', { kind: 'barge' });
+    // Its escort casts off from the barge itself, so the drifters of this
+    // wave come from somewhere a pilot can see.
+    for (let i = 0; i < FOES.barge.escorts; i++) {
+      spawnFoe('stinger', leg.boss.position);
       emit('foe:spawn', { kind: 'stinger' });
     }
-    leg.total = 1 + FOES.hauler.escorts;
+    leg.total = 1 + FOES.barge.escorts;
   } else {
     const n = LEG.waveSizeBase + leg.wave;
     // Grabbers get commoner as the leg runs on, so the last waves are the

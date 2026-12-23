@@ -20,6 +20,7 @@ import { buildStation, updateStation } from './scene/station.js';
 import { buildWaypoint, updateWaypoint, hideWaypoint } from './scene/waypoint.js';
 import { buildThreats, updateThreats, hideThreats } from './scene/threats.js';
 import { buildBeam, updateBeam, hideBeam } from './scene/beam.js';
+import { buildReticle, updateReticle, resetReticle } from './scene/reticle.js';
 import { buildPost, renderPost } from './scene/post.js';
 import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
@@ -51,6 +52,7 @@ function boot() {
   buildWaypoint();
   buildThreats();
   buildBeam();
+  buildReticle();
   buildPost();
   initInput();
   setView(S.view);
@@ -120,6 +122,7 @@ function castOff() {
   if (!S.mission) { toast('TAKE A JOB FIRST', 'bad'); return; }
   resetFlight();
   resetHUD();
+  resetReticle();
   resetFlightWork();
   startLeg();
   S.mode = 'flight';
@@ -186,6 +189,8 @@ function tick() {
   if (S.mode === 'flight') updateThreats(t); else hideThreats();
   // The mining beam, drawn from what the flight step says it is doing.
   if (S.mode === 'flight') updateBeam(t); else hideBeam();
+  // The cross, on the place the flight step says the tools are pointing at.
+  if (S.mode === 'flight') updateReticle();
 
   /*
    * THE SKY GOES LAST, after she has moved and the camera has followed.
@@ -221,15 +226,21 @@ function wireBus() {
 
   on('view:toggle', () => {
     const v = toggleView();
-    toast(v === 'cockpit' ? 'COCKPIT VIEW' : 'CHASE VIEW');
+    toast(v === 'cockpit' ? 'COCKPIT VIEW' : v === 'close' ? 'CLOSE VIEW' : 'FAR VIEW');
     saveGame();
   });
 
   /* Player facing feedback. Gameplay emits facts, the UI decides the words. */
 
-  on('wave:start', p => toast(p.boss ? 'HAULER INBOUND' : 'WAVE ' + p.wave + ' INBOUND', 'bad'));
+  on('wave:start', p => toast(p.boss ? 'ORE BARGE AHEAD' : 'WAVE ' + p.wave + ' INBOUND', 'bad'));
 
-  on('wave:clear', p => toast(p.last ? 'SKIES CLEAR, RUN IT IN' : 'WAVE CLEAR', 'good'));
+  // Bringing a barge down usually clears the sky in the same frame, and the
+  // news about the cargo is the news worth having, so it is not talked over.
+  let bargeDown = false;
+  on('wave:clear', p => {
+    if (bargeDown) { bargeDown = false; return; }
+    toast(p.last ? 'SKIES CLEAR, RUN IT IN' : 'WAVE CLEAR', 'good');
+  });
 
   on('rock:mine', p => toast('+' + p.amount + ' ' + ORE[p.ore].name.toUpperCase(), 'good'));
 
@@ -252,7 +263,15 @@ function wireBus() {
 
   on('grabber:shakeoff', () => toast('SHOOK IT OFF', 'good'));
 
-  on('foe:die', p => { if (p.kind === 'hauler') toast('HAULER DOWN, GRAB THE CARGO', 'good'); });
+  on('barge:pod', p => toast('ENGINE OUT, ' + p.left + ' TO GO', 'good'));
+
+  on('foe:die', p => {
+    if (p.kind !== 'barge') return;
+    bargeDown = true;
+    toast('BARGE DOWN, MINE THE CARGO', 'good');
+  });
+
+  on('foe:escape', p => { if (p.kind === 'barge') toast('THE BARGE GOT AWAY'); });
 
   on('grabber:steal', p => {
     if (p.kind === 'ore') toast('DRIFTER TOOK ' + p.amount + ' ' + ORE[p.ore].name.toUpperCase(), 'bad');

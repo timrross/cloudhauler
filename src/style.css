@@ -193,7 +193,15 @@ button{font-family:inherit;touch-action:manipulation}
 .orerow .n{color:#fff}
 .dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:middle}
 
-#reticle{position:absolute;left:50%;top:46%;width:54px;height:54px;margin:-27px 0 0 -27px;opacity:.75}
+/*
+ * Left and top are written by scene/reticle.js, which puts the cross on the
+ * place in the world the tools are pointing at. What is here is only where it
+ * rests before the first frame of a leg: the dead centre, which is where the
+ * pilot's line of sight comes out. It used to be fixed at 46 percent, a little
+ * above the middle, while the beam and the gun went through the middle, so
+ * the cross sat above the end of the beam by a twenty fifth of the window.
+ */
+#reticle{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;opacity:.75}
 /* Hairlines. At two pixels with a wide glow the reticle was the heaviest thing on the glass. */
 #reticle div{position:absolute;background:var(--glass);box-shadow:0 0 3px rgba(127,209,166,.7)}
 #reticle .h1{left:0;top:26.5px;width:16px;height:1px}
@@ -518,14 +526,14 @@ body.touch .touchmap .keylab{line-height:1.7;font-size:12px}
  *
  * The centre column is occupied top to bottom and there is no safe band in it:
  * wave bar at the top, the cockpit's projected destination readout under that,
- * the reticle at 46 percent, then the console, its brass gauge faces and the
+ * the reticle in the middle, then the console, its brass gauge faces and the
  * yoke, all of which are real geometry in the cabin and the centrepiece of the
  * game. The left gutter is empty sky at every aspect, and the wider the window
  * the more of it there is.
  *
  * The box it has to stay inside, measured in the running build at 1568 wide:
  *   above     the audio mute button, top left, y 12 to 44
- *   right of  the workbench arrow sign, which starts around x 375
+ *   left of   the console and the workbench, from around x 375
  *   clear of  the HUD gauges bottom left, y 12 to 114 from the bottom
  */
 #tut_card{

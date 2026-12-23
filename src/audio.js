@@ -1325,9 +1325,9 @@ function sBolt(kind, pos) {
   // rolled a little off pitch and level, as the gun is.
   const detune = jitterCents(C.jitterCents);
   const vary = jitterLevel(C.jitterGain);
-  if (kind === 'hauler') {
-    // A hauler fires shells, not darts. Lower, fatter, and slower to leave.
-    const H = SFX.hauler;
+  if (kind === 'barge') {
+    // A barge fires shells, not darts. Lower, fatter, and slower to leave.
+    const H = SFX.barge;
     if (!gate('shell', C.cooldown)) return;
     if (!budget(PRI_LOW, H.shellDur, 1)) return;
     tone({
@@ -1349,7 +1349,7 @@ function sBolt(kind, pos) {
 
 /**
  * Hostile hit but still flying.
- * A hauler has armour, and a shot that bounces off it must sound like nothing
+ * A barge has armour, and a shot that bounces off it must sound like nothing
  * happened, otherwise a child keeps shooting the wrong part of the boss.
  * @param {Object} p
  */
@@ -1357,8 +1357,8 @@ function sFoeHit(p) {
   const pos = p && p.pos;
   const pan = panOf(pos);
 
-  if (p && p.kind === 'hauler') {
-    const H = SFX.hauler;
+  if (p && p.kind === 'barge') {
+    const H = SFX.barge;
     if (p.blocked) {
       if (!gate('block', SFX.foeHit.cooldown)) return;
       if (!budget(PRI_LOW, H.blockDur, 2)) return;
@@ -1391,7 +1391,7 @@ function sFoeHit(p) {
 
 /** Hostile destroyed. The screech and the bang. */
 function sFoeDie(kind, pos) {
-  if (kind === 'hauler') { sHaulerDie(pos); return; }
+  if (kind === 'barge') { sBargeDie(pos); return; }
   const C = SFX.foeDie;
   if (!gate('foedie', C.cooldown)) return;
   // Four sources now: the thump has an overtone a small speaker can play.
@@ -1429,7 +1429,7 @@ let warned = false;
 
 /** Hostile arriving. A cluster climbs in pitch so a wave reads as a swarm. */
 /**
- * A hostile holding its aim: a stinger before its bolt, a hauler before its
+ * A hostile holding its aim: a stinger before its bolt, a barge before its
  * salvo.
  *
  * Pitched UP across the whole wind up so it resolves at the shot, and panned
@@ -1454,8 +1454,8 @@ function sFoeAim(p) {
   if (!gate('foeaim', C.cooldown)) return;
   const dur = p && typeof p.seconds === 'number' && isFinite(p.seconds) ? p.seconds : C.dur;
   if (!budget(PRI_LOW, dur, 1)) return;
-  // A hauler is lower than a drifter in everything, its warning included.
-  const scale = p && p.kind === 'hauler' ? C.haulerScale : 1;
+  // A barge is lower than a drifter in everything, its warning included.
+  const scale = p && p.kind === 'barge' ? C.bargeScale : 1;
   tone({
     type: 'sawtooth', hz: C.hz * scale, to: C.rise * scale, glide: dur,
     dur, gain: C.gain, attack: C.attack, swell: C.swellFrom,
@@ -1465,7 +1465,7 @@ function sFoeAim(p) {
 }
 
 function sFoeSpawn(kind) {
-  if (kind === 'hauler') { sHaulerSpawn(); return; }
+  if (kind === 'barge') { sBargeSpawn(); return; }
   const C = SFX.foeSpawn;
   if (since('foespawn') > C.streakResetAfter) spawnStreak = 0;
   if (!gate('foespawn', C.cooldown)) return;
@@ -1483,13 +1483,13 @@ function sFoeSpawn(kind) {
 function sFoeEscape(kind) {
   const C = SFX.foeEscape;
   if (!gate('foeescape', C.cooldown)) return;
-  if (kind === 'hauler') {
+  if (kind === 'barge') {
     // Something that big leaving has to sound like something leaving.
-    if (!budget(PRI_HIGH, C.haulerDur, 2)) return;
-    noise({ filter: 'lowpass', fhz: C.haulerHz, fto: C.haulerDrop, dur: C.haulerDur, gain: C.haulerGain });
+    if (!budget(PRI_HIGH, C.bargeDur, 2)) return;
+    noise({ filter: 'lowpass', fhz: C.bargeHz, fto: C.bargeDrop, dur: C.bargeDur, gain: C.bargeGain });
     tone({
-      type: 'sine', hz: C.haulerToneHz, to: C.haulerToneDrop,
-      dur: C.haulerToneDur, gain: C.haulerToneGain
+      type: 'sine', hz: C.bargeToneHz, to: C.bargeToneDrop,
+      dur: C.bargeToneDur, gain: C.bargeToneGain
     });
     return;
   }
@@ -2196,12 +2196,12 @@ function sShakeoff(pos) {
   });
 }
 
-/* ---------- the hauler ---------- */
+/* ---------- the barge ---------- */
 
-/** The hauler coming out of the cloud. A foghorn, an octave below anything else. */
-function sHaulerSpawn() {
-  const C = SFX.hauler;
-  if (!gate('haulerspawn', C.spawnCooldown)) return;
+/** The barge coming out of the cloud. A foghorn, an octave below anything else. */
+function sBargeSpawn() {
+  const C = SFX.barge;
+  if (!gate('bargespawn', C.spawnCooldown)) return;
   budget(PRI_ALWAYS, C.spawnDur, 3);
   // All three voices hold together. A foghorn is the longest held note in
   // the game, and on the decaying envelope it was a thud with a pitch.
@@ -2223,10 +2223,10 @@ function sHaulerSpawn() {
   duck(C.duck, C.spawnDur);
 }
 
-/** The hauler going down. Long, low, and worth the trouble it took. */
-function sHaulerDie(pos) {
-  const C = SFX.hauler;
-  if (!gate('haulerdie', C.dieCooldown)) return;
+/** The barge going down. Long, low, and worth the trouble it took. */
+function sBargeDie(pos) {
+  const C = SFX.barge;
+  if (!gate('bargedie', C.dieCooldown)) return;
   budget(PRI_ALWAYS, C.dieDur, 3);
   const pan = panOf(pos);
   noise({ filter: 'lowpass', fhz: C.dieHz, fto: C.dieDrop, dur: C.dieDur, gain: C.dieGain, pan });
@@ -2760,6 +2760,9 @@ function wireBus() {
   on('foe:hit', p => sFoeHit(p));
   on('foe:die', p => sFoeDie(p && p.kind, p && p.pos));
   on('foe:escape', p => sFoeEscape(p && p.kind));
+  // An engine shot out of a barge goes up like a drifter does. The barge's
+  // own long groan is kept for when the last of them goes.
+  on('barge:pod', p => sFoeDie('stinger', p && p.pos));
   on('bolt:fire', p => sBolt(p && p.kind, p && p.pos));
 
   on('grabber:latch', p => sLatch(p && p.pos, p && p.seconds));

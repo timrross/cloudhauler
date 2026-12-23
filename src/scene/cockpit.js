@@ -76,8 +76,6 @@ const compass = { tape: null, tex: null, pip: null, readCtx: null, readTex: null
 const work = {
   /** @type {Array<{id:string, holder:THREE.Group, padMat:THREE.Material, ringMat:THREE.Material, baseY:number, flash:number}>} */
   slots: [],
-  craftSign: null,
-  repairSign: null,
   hopperMat: null,
   wheel: null,
   wheelSpin: 0,
@@ -1034,8 +1032,7 @@ function updateCompass(flying) {
    ============================================================ */
 
 /**
- * The two benches either side of the pilot, and the two signs on the coaming
- * that point at them.
+ * The two benches either side of the pilot.
  *
  * SET DRESSING, and on purpose. The work used to be done here, with the chair
  * swung round and a lit board over each bench, and it moved to the workshop
@@ -1048,14 +1045,13 @@ function buildBenches(brass, dark) {
   buildRepairRig(buildBench(BN.repairYaw * DEG, brass), brass, dark);
 
   /*
-   * They used to read WORKBENCH and REPAIR BAY, with an arrow each, because
-   * they pointed at a seat she could turn to. There is nothing to turn to
-   * now: the work is done from the workshop panel, on E. So they say what
-   * they light up FOR, and carry the key that does it. Left lights when there
-   * is cargo to build, right when the hull wants patching and can be.
+   * NO SIGNS. There were two stencilled plates on the coaming, one pointing
+   * at each bench, from when a bench was a seat she turned to. Relabelled
+   * BUILD CARGO and PATCH HULL they were a pair of labels stuck on the
+   * windscreen sill, saying what the workshop chip on the HUD already says,
+   * and they looked like labels and not like part of a ship. The benches
+   * light up on their own when there is work for them, which is enough.
    */
-  work.craftSign = addSign(BN.signYaw * DEG, 'BUILD CARGO', -1);
-  work.repairSign = addSign(-BN.signYaw * DEG, 'PATCH HULL', 1);
 }
 
 /**
@@ -1172,95 +1168,6 @@ function buildRepairRig(bench, brass, dark) {
     wheel.add(spoke);
   }
   work.wheel = wheel;
-}
-
-/**
- * Room for the words on a bench sign: the plate inside its border, less the
- * key cap on the inboard end and the outboard end the dials stand in front of.
- */
-const SIGN_TEXT_W = 138;
-
-/**
- * Set a font at the largest size that fits the width, stepping down rather than
- * letting a substituted face run off the plate.
- * @param {CanvasRenderingContext2D} g
- * @param {string} text
- * @param {number} size starting pixel size
- * @param {string} family
- * @param {number} maxW
- */
-function fitFont(g, text, size, family, maxW) {
-  let s = size;
-  g.font = '600 ' + s + 'px ' + family;
-  while (s > 14 && g.measureText(text).width > maxW) {
-    s -= 2;
-    g.font = '600 ' + s + 'px ' + family;
-  }
-}
-
-/**
- * A small stencil sign on the console coaming with an arrow, pointing at a
- * bench off to one side.
- * @param {number} yaw radians
- * @param {string} text
- * @param {number} dir -1 arrow points left, 1 points right
- * @returns {THREE.Material} the sign material, for pulsing
- */
-function addSign(yaw, text, dir) {
-  const v = new THREE.Vector3();
-  const { ctx, tex } = canvasTexture(256, 86);
-
-  const paint = () => {
-    const g = ctx;
-    g.clearRect(0, 0, 256, 86);
-    g.fillStyle = '#12171a';
-    g.fillRect(0, 0, 256, 86);
-    g.strokeStyle = '#c9a227';
-    g.lineWidth = 4;
-    g.strokeRect(4, 4, 248, 78);
-
-    g.fillStyle = '#e8c27a';
-    /*
-     * Sized to FIT, not written down and hoped for.
-     *
-     * The plate is 256 wide with a border at 252 and an arrow taking 28 of
-     * it, which leaves 182 for the word. "WORKBENCH" set at a fixed 30 comes
-     * to about 190, so the longest label in the game ran straight out through
-     * its own frame and off the edge of the sign. Anything that has to sit
-     * inside a box has to be measured against the box.
-     */
-    fitFont(g, text, 30, STENCIL, SIGN_TEXT_W);
-    g.textBaseline = 'middle';
-    g.textAlign = dir < 0 ? 'left' : 'right';
-    g.fillText(text, dir < 0 ? 62 : 194, 45);
-
-    // The key that opens the workshop, as a key cap. On the INBOARD end of
-    // each sign: the outboard end sits behind the big dials, which is where
-    // the arrow used to be and why half of it was always hidden.
-    const kx = dir < 0 ? 206 : 16;
-    g.fillStyle = '#c9a227';
-    g.fillRect(kx, 24, 34, 38);
-    g.fillStyle = '#12171a';
-    g.font = '600 28px ' + STENCIL;
-    g.textAlign = 'center';
-    g.fillText('E', kx + 17, 45);
-
-    g.textAlign = 'left';
-    g.textBaseline = 'alphabetic';
-  };
-  paint();
-  repaints.push(() => { paint(); tex.needsUpdate = true; });
-
-  const mat = new THREE.MeshStandardMaterial({
-    map: tex, emissive: 0xffffff, emissiveMap: tex,
-    emissiveIntensity: BN.signIdle, roughness: 0.7, metalness: 0.1
-  });
-
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(BN.signWidth, BN.signHeight), mat);
-  sign.position.copy(arc(v, yaw, BN.signRadius, BN.signY));
-  faceEye(sign);
-  cockpit.add(sign);
-  return mat;
 }
 
 /* ============================================================
@@ -1954,17 +1861,7 @@ export function updateCockpit(t, leg, vx, speedFrac) {
 function updateBenches(dt, t, leg) {
   const flying = !!leg && S.mode === 'flight';
   const ws = workshopState();
-  const canCraft = flying && ws.craftReady;
   const canPatch = flying && ws.ready[PATCH_ROW] === true;
-
-  // The signs pulse when there is work on their side of the cabin, which is
-  // the cabin's own way of saying what the chip on the HUD says. Held steady
-  // for a player who asked for less movement: lit is the information, the
-  // pulse is only there to catch the eye.
-  const pulse = reduceMotion ? 0.5 : 0.5 + 0.5 * Math.sin(t * MO.signPulseRate);
-  const lit = BN.signPulseMin + pulse * BN.signPulseSwing;
-  work.craftSign.emissiveIntensity = canCraft ? lit : BN.signIdle;
-  work.repairSign.emissiveIntensity = canPatch ? lit : BN.signIdle;
 
   // The moulds: every recipe that can be built stands lit and raised, and the
   // one that has just been struck flares.

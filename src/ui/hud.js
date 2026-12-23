@@ -6,7 +6,7 @@
  * stay cheap: it only touches nodes whose value actually changed.
  */
 
-import { LEG, ORE_KEYS, FOES, COCKPIT, NAV } from '../data.js';
+import { LEG, ORE_KEYS, COCKPIT, NAV } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { nav } from '../flight/nav.js';
 import { $ } from './screens.js';
@@ -259,14 +259,15 @@ export function syncHUD(leg, speedFrac) {
   /* ---------- wave bar ---------- */
   let lab, val, fill, calm;
   if (leg.boss && leg.bossReady) {
-    // A hauler takes the bar over once it is close enough to see. Naming it
+    // A barge takes the bar over once it is close enough to see. Naming it
     // while it is still a shape in the fog just points at cloud, so until then
-    // the wave line below runs and the escort count stays visible.
+    // the wave line below runs and the escort count stays visible. The bar is
+    // the slugs its engines will still take, and the count is the engines.
     calm = false;
     const u = leg.boss.userData;
-    lab = 'HAULER, HIT THE GLOW';
-    val = u.hp + ' / ' + FOES.hauler.weakHits;
-    fill = (u.hp / FOES.hauler.weakHits) * 100;
+    lab = 'BARGE, SHOOT THE ENGINES';
+    val = u.podsLeft + ' LEFT';
+    fill = (u.hp / u.hpMax) * 100;
   } else if (leg.active) {
     calm = false;
     lab = 'WAVE ' + leg.wave + ', HOSTILES';

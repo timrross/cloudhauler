@@ -342,6 +342,122 @@ export const SHIP = {
   /** how finely the gas bag is cut: slices round it, and bands from nose to tail */
   envelopeSegments: [48, 30],
   /**
+   * THE GAS BAG'S SHAPE. See `envelopeRadius` and `envelopeGeometry` in
+   * scene/ship.js.
+   *
+   * `length` nose to tail and `radius` at her fullest, which is `fullest` of
+   * the way aft: well forward of the middle, as on anything built to go
+   * through air. `squash` is her height as a share of her beam. `tail` is how
+   * fine she draws out aft, higher for a longer, sharper tail.
+   *
+   * She is sewn from `gores` long panels, which must divide the slices round
+   * her in `envelopeSegments`. Each swells by `pillow` of her radius between
+   * its seams, and a seam is shaded to `seam` of the cloth's colour.
+   *
+   * `bands` are where the brass hoops go round her, as shares of her length,
+   * and `bandTube` how thick they are. `noseCap` and `tailCap` are how far
+   * the brass caps reach, from the nose and to the tail.
+   */
+  envelope: {
+    length: 7.5,
+    radius: 1.5,
+    squash: 0.78,
+    fullest: 0.38,
+    tail: 0.72,
+    gores: 12,
+    pillow: 0.022,
+    seam: 0.6,
+    bands: [0.17, 0.4, 0.65],
+    bandTube: 0.035,
+    noseCap: 0.04,
+    tailCap: 0.965,
+    colour: 0x9a7440
+  },
+  /**
+   * THE TAIL FINS, four in a cross. See `buildShip`.
+   *
+   * Each starts `rootZ` astern of her middle and `rootIn` out from her
+   * centreline, which is inside the bag, and is `rootChord` long there. Its
+   * leading edge rakes back by `sweep` on the way out to `span`, where it is
+   * `tipChord` long. `hinge` is how far back the rudder's hinge line is.
+   */
+  fin: {
+    rootZ: 2.05,
+    rootIn: 0.1,
+    rootChord: 1.5,
+    tipChord: 0.6,
+    sweep: 0.8,
+    span: 1.22,
+    hinge: 0.98,
+    thick: 0.07,
+    colour: 0xc4342b
+  },
+  /**
+   * The gondola's paint: the deck, the topsides, the red lead on her bottom
+   * and the frames that stand proud of her plating. The cabin pod's outer
+   * skin takes the same topsides and bottom, so the two are one vessel.
+   */
+  paint: {
+    deck: 0x5a5148,
+    /*
+     * CREAM, not steel. Everything on her that faces away from the sun is
+     * lit only by what comes up off the deep, which is dim and red, and a
+     * steel grey hull in that light is a black one: her whole side was a
+     * silhouette from three quarters of the places she is looked at from.
+     * A pale hull still has a colour in shadow.
+     */
+    side: 0xd9cdb0,
+    belly: 0xa8472f,
+    rib: 0xb9ad92,
+    /** bare metal: the hatch, the skid legs, the gun's breech and the beam's tube */
+    steel: 0x5a656c
+  },
+  /**
+   * THE ENGINE PODS. `x` out from her centreline and `y` below it. `profile`
+   * is the pod's outline from the propeller's boss back to the burner, as
+   * [how far aft, how big round]: it must end at the size of the front of
+   * the nozzle (thruster.nozzleRadius * 0.72) where the nozzle begins.
+   */
+  nacelle: {
+    x: 1.3,
+    y: -0.2,
+    profile: [[0.27, 0.1], [0.36, 0.2], [0.6, 0.275], [0.95, 0.29], [1.3, 0.25], [1.52, 0.18]],
+    colour: 0x79838a
+  },
+  /**
+   * THE PROPELLERS. `blades` of them, reaching `radius` from the middle,
+   * `chord` across at their widest and `tip` of that at the end, set at
+   * `pitch` radians to the disc they sweep. `hub` is the size of the boss
+   * and `spinner` how long its point is. `blur` is how strongly the disc of
+   * a propeller at full revs shows.
+   */
+  prop: {
+    blades: 3,
+    radius: 0.62,
+    chord: 0.2,
+    tip: 0.45,
+    pitch: 0.5,
+    thick: 0.03,
+    hub: 0.1,
+    spinner: 0.3,
+    blur: 0.13,
+    colour: 0xaab2b8
+  },
+  /**
+   * THE GUN MOUNTING under the cabin's chin: where it hangs, the size of the
+   * gun's barrel and how long it is, how far above the mounting's middle the
+   * barrel sits, and the size of the beam's tube. Where the tube's lit mouth
+   * is comes from BEAM.emitter, so the beam is drawn out of it.
+   */
+  gun: {
+    y: -1.13,
+    z: -1.75,
+    barrel: 0.042,
+    barrelLength: 1.3,
+    barrelY: 0.07,
+    emitter: 0.085
+  },
+  /**
    * THE GONDOLA'S HULL. See `hullGeometry` and `dressHull` in scene/ship.js.
    *
    * `stations` are slices across her from bow to stern, each
@@ -372,7 +488,14 @@ export const SHIP = {
     strake: [-0.4, 0.7, 1.3, 1.75],
     ports: [0.1, 0.55, 1.0],
     portRadius: 0.09,
-    portGlow: 0xffb65a
+    portGlow: 0xffb65a,
+    /** where a frame stands proud of the plating, between the portholes */
+    ribs: [-0.14, 0.32, 0.78, 1.22],
+    /**
+     * The landing skids: `x` out from the keel, running from `from` to `to`,
+     * hung `drop` under the keel on a leg at each of `legs`.
+     */
+    skid: { x: 0.3, from: -0.05, to: 1.4, drop: 0.2, radius: 0.03, legs: [0.2, 1.1] }
   },
   /**
    * THE WINGS AND THE BURNERS on them. See `buildShip` in scene/ship.js.
@@ -387,6 +510,10 @@ export const SHIP = {
   thruster: {
     wingSpan: 1.25,
     wingChord: 1.15,
+    /** how far the leading edge rakes back by the tip, the chord there, and how thick */
+    wingSweep: 0.32,
+    wingTipChord: 0.7,
+    wingThick: 0.08,
     wingZ: 1.0,
     nozzleRadius: 0.24,
     nozzleLength: 0.5,
@@ -407,10 +534,10 @@ export const SHIP = {
   /**
    * The ship's own collision radius.
    *
-   * Measured off the model rather than guessed: the envelope is a sphere of
-   * radius 1.5 scaled (1, 0.78, 2.5) and the prop blades reach x = 2.15, so
-   * 1.6 sits just outside the hull and just inside the props. Every hazard
-   * radius in the game is this plus the hazard's own size.
+   * Measured off the model rather than guessed: the gas bag is 1.5 at her
+   * fullest and the propeller tips reach x = 1.92, so 1.6 sits just outside
+   * the hull and just inside the props. Every hazard radius in the game is
+   * this plus the hazard's own size.
    */
   hitRadius: 1.6,
 
@@ -469,7 +596,7 @@ export const SHIP = {
   /**
    * Seconds after a bolt or a ram lands during which another cannot.
    *
-   * Chunks have always had this. Bolts and rams did not, so a hauler's two
+   * Chunks have always had this. Bolts and rams did not, so a barge's two
    * bolt salvo was two plates every time and a stinger could ram her in the
    * same instant its last shot arrived. One blow, a moment to get the ship
    * moving, then the next. Anything that would have hit inside it is spent
@@ -524,7 +651,7 @@ export const GUN = {
   slugRockPad: 0.35,
   /** slug hit radius against a hostile */
   slugFoeRadius: 2.1,
-  /** slug hit radius against a hauler's exposed weak point */
+  /** slug hit radius against a barge's exposed weak point */
   slugWeakRadius: 1.9,
   /** cooldown multiplier while the gun is jammed */
   jamFactor: 1.9
@@ -580,7 +707,7 @@ export const BEAM = {
    * there, which from the pilot's seat is below the deck and behind the
    * console, so the beginning of the beam is never in view.
    */
-  emitter: { ahead: 2.5, below: 1.14 },
+  emitter: { ahead: 2.36, below: 1.24 },
   coreWidth: 0.07,
   glowWidth: 0.34,
   /** how wide the near end of the beam is, as a share of the far end */
@@ -1039,94 +1166,193 @@ export const FOES = {
   },
 
   /**
-   * The hauler. A slow armoured freight hulk that turns up as the last wave
-   * once the player has a couple of runs behind them. It never rams and it
-   * cannot end a run on its own: it holds station, lobs bolts, and breaks off
-   * when the ship reaches the dock.
+   * THE BARGE. Where the ore goes.
    *
-   * The only thing that hurts it is the exposed drive pod glowing on its
-   * flank. Shots anywhere else clang off, which is the whole lesson.
+   * The drifters' ore barge: a long open hopper heaped with ore, slung under
+   * two gas bags, with an engine on each quarter and one at the stern. It is
+   * the one thing in the sky that is worth more shot at than avoided, and in
+   * a game about ore that is what a boss is for.
+   *
+   * WHAT IT REPLACED, and why. The boss used to be a box under a ball that
+   * parked itself fifty units off her nose and stayed there whichever way she
+   * turned, so it was not a thing in the sky at all, it was a thing on the
+   * windscreen. It lobbed two bolts every three seconds and then left after
+   * twelve whether anybody had shot at it or not. Nothing was lost by
+   * ignoring it and not much was won by beating it, and it had the same name
+   * as the ship the player flies.
+   *
+   * So, four rules:
+   *
+   *   IT IS A PLACE. It comes out of the murk off one bow and holds a course
+   *   of its own across her route. She can fly round it, under it and away
+   *   from it. Leave it far enough behind and it is gone.
+   *
+   *   IT IS A PRIZE. The cargo is on show in the hopper, and every chunk in
+   *   that heap is a chunk that comes out. Shoot out an engine and some of it
+   *   goes over the side. Shoot out all three and she breaks up and the rest
+   *   follows: about a hold's worth, in a sky where ore is scarce.
+   *
+   *   IT IS WHERE THE ESCORT COMES FROM. The stingers of its wave cast off
+   *   from the barge itself, not from nowhere.
+   *
+   *   IT ONLY FIGHTS WHAT COMES FOR IT. The gun under its bow has a reach,
+   *   and a pilot who would rather keep mining can stay outside it.
+   *
+   * Everything here is in the barge's own frame: x to starboard, y up, and z
+   * ASTERN, because like every hostile its nose is at minus z.
    */
-  hauler: {
-    /** hits on the weak point before the pod blows */
-    weakHits: 6,
+  barge: {
+    /**
+     * The engines, which are the only part of it that can be hurt, and how
+     * many slugs each takes. One low on each quarter, hung beneath the line
+     * of the hull so the far one can be seen (and hit) under it, and the main
+     * drive on a boom at the stern.
+     */
+    pods: [
+      { x: -4.6, y: -3.9, z: 2.6 },
+      { x: 4.6, y: -3.9, z: 2.6 },
+      { x: 0, y: -0.5, z: 9.6 }
+    ],
+    podHits: 5,
+    /**
+     * Everything else, as far as a slug or her own hull is concerned: balls
+     * of plate down the length of it. A slug that finds one clangs and dies,
+     * and a ship that finds one has rammed a barge.
+     *
+     * The hopper's stop short of the height the quarter engines hang at, so
+     * a shot along the underside reaches the engine on the far quarter.
+     */
+    armour: [
+      { x: 0, y: 3.7, z: -4.4, r: 3.5 },
+      { x: 0, y: 3.7, z: 0, r: 3.7 },
+      { x: 0, y: 3.7, z: 4.4, r: 3.3 },
+      { x: 0, y: -1.0, z: -6.4, r: 1.6 },
+      { x: 0, y: -0.9, z: -3.6, r: 2.1 },
+      { x: 0, y: -0.9, z: -0.6, r: 2.1 },
+      { x: 0, y: -0.9, z: 2.4, r: 2.1 },
+      { x: 0, y: -1.0, z: 5.6, r: 2.0 }
+    ],
+    /** what flying into it costs her, in plates, no more often than SHIP.hitGrace */
+    ramDamage: 2,
     /** it only shows up once the player has this many deliveries behind them */
     fromRun: 2,
     /**
-     * How often the last visit of a leg is a hauler, once they have started
-     * turning up at all. It was every time. With two visits to a leg that
-     * would make half of all the fighting in the game the boss, and a thing
-     * that happens every run is not an event.
+     * How often the last visit of a leg is the barge, once they have started
+     * turning up at all. Not every time: a thing that happens every run is
+     * not an event. Commoner than the old boss was, because this one can be
+     * left alone and is good news to a pilot with room in the hold.
      */
-    chance: 0.3,
-    /** escorts that arrive with it */
+    chance: 0.5,
+    /** stingers that cast off from it as it arrives */
     escorts: 2,
+    /** and how far off its own deck they start, so they are not one blob */
+    escortSpread: 9,
     /**
-     * It enters far closer than the other hostiles.
+     * Where it comes out of the murk: this far ahead of her, this far off
+     * one bow or the other, and this far above her line. All measured on the
+     * level, whatever she is doing with her nose.
      *
-     * At the old spawn of -300 it spent four seconds crossing fog that is
-     * fully opaque past about 200 units, so the player was told a hauler was
-     * inbound and then watched nothing at all. Fog is readable from here.
+     * Inside the fog's reach, so it is a shape from the first frame. Above
+     * her line because a pilot flying straight for the dock should pass under
+     * it with a good look at the engines, not into it.
      */
-    spawnZ: -150,
-    spreadX: 6,
-    spreadY: 4,
-    /** where it parks, and how quickly it settles there */
-    holdZ: -52,
-    approachRate: 2.2,
-    /** it counts as on station, and takes over the wave bar, once inside this z */
-    onStationZ: -70,
+    spawnAhead: 150,
+    spawnAside: 62,
+    spawnUp: 11,
     /**
-     * Seconds of fight it is guaranteed. It will not be launched at all
-     * unless this much time is left, and once launched the run waits this
-     * long past the dock rather than snatching it away.
+     * The course it holds, as shares of her heading and of the way across
+     * her bow. Mostly along, so going after it does not take her far off her
+     * road to the dock.
      */
-    minWindow: 12,
-    /** lateral drift, units and cycles per second, so it is never a still target */
-    driftX: 9,
-    driftY: 2,
-    driftRate: 0.22,
-    /** the vertical drift runs at this multiple of driftRate, so it never repeats */
-    driftRateY: 1.5,
-    /** the puff colour when a slug clangs off its armour */
-    clangColour: 0xdedede,
-    /** seconds between salvos, slow because the fight runs a long time */
-    fireCoolMin: 2.2,
-    fireCoolMax: 3.4,
+    courseAlong: 0.78,
+    courseAcross: 0.62,
+    /** units per second with all engines, well under her own full ahead */
+    speed: 9,
+    /** and the share of that it still makes with none, as it loses them */
+    crippled: 0.4,
+    /** it heels this far, radians, toward the side that has lost its engine */
+    list: 0.14,
+    /** how fast it takes up a list, per second */
+    listRate: 0.8,
+    /** the slow heave it flies with: units, and radians per second */
+    heave: 1.2,
+    heaveRate: 0.5,
+    /** it is not sent at all with less run than this left to the dock, units */
+    minRunway: 620,
+    /** inside this it is close enough to see, and the bar at the top names it */
+    sightRange: 170,
+    /** left this far behind, it has got away */
+    giveUpRange: 340,
+
+    /* ---------- its gun ---------- */
+
+    /** where the gun hangs, under the bow */
+    turret: { x: 0, y: -3.5, z: -6.3 },
+    /** it will not start a shot at anything further off than this */
+    gunRange: 150,
     /**
-     * Seconds of warning before each salvo. It had none: no wind up and no
-     * sound, just two bolts already in flight from fifty units off. The
-     * stinger's whole design is that a shot is announced, and the biggest
-     * thing in the sky was the one exception.
+     * Or nearer than this. The same rule the stingers keep: a shot started
+     * closer has no time in the air to be dodged. It also means that tucked
+     * in under the barge is the one place its gun cannot reach, which is a
+     * thing worth a pilot finding out.
      */
-    aimSeconds: 0.7,
-    /** bolts per salvo, fanned out */
+    fireFromRange: 44,
+    /** only at a ship that can see it coming. See FOES.stinger.seenFrom. */
+    seenFrom: -0.2,
+    /** seconds between salvos, and before the first */
+    fireCoolMin: 2.4,
+    fireCoolMax: 3.6,
+    /** seconds its gun is lit before a salvo goes */
+    aimSeconds: 0.8,
+    /** bolts per salvo */
     salvo: 2,
     /**
-     * How wide the fan scatters, as a jitter on the heading rather than a
-     * spread measured at the ship. Bolts leave along the barrel now, so a
-     * scatter is an angle, not a distance.
-     *
-     * Wide enough to miss by. At 0.06 the fan was narrower than the ship is
-     * at the range a hauler holds, so both bolts of every salvo landed on
-     * anyone who was not already turning.
+     * How wide the pair scatters, as a jitter on the heading. Wide enough to
+     * miss by: at 0.06 both bolts landed on anyone who was not already
+     * turning.
      */
     salvoSpread: 0.16,
-    /** body radius, for the clang test */
-    hitRadius: 4.6,
-    /** where the drive pod sits on the body */
-    weakOffset: { x: 3.4, y: -0.6, z: 1.2 },
+
+    /* ---------- its cargo ---------- */
+
+    /**
+     * Chunks that go over the side with each of the first two engines, and
+     * the rest that come out when it breaks up. Together they are the heap
+     * in the hopper, chunk for chunk.
+     */
+    cargoPerPod: 2,
+    cargoAtEnd: 4,
+    /** how far the cargo scatters, and how far below and astern it starts */
+    dropSpread: 9,
+    dropBelow: 6,
+    dropAstern: 7,
+
+    /* ---------- how it looks ---------- */
+
     colour: 0x6b4a7a,
-    /** The pod to shoot at. Was amber, the colour of the fog behind it. */
+    /** the bags, darker and bluer than the hull so they read as cloth */
+    bagColour: 0x4b3a66,
+    /** iron: keel, frames, engine cages when the engine is dead */
+    ironColour: 0x2a2233,
+    /** the rim of the hopper and its teeth, the one bright trim it has */
+    trimColour: 0xe0a21c,
+    /** The engines to shoot at. Was amber once, the colour of the fog. */
     weakColour: 0xff4fa8,
-    /** ore chunks it sheds when the pod goes */
-    dropRocks: 5,
-    /** how far the cargo scatters from the wreck */
-    dropSpreadX: 10,
-    dropSpreadY: 6,
-    dropSpreadZ: 6,
-    /** particles in the wreck burst, bigger than anything else in the sky */
-    dieBurst: 60
+    /** the puff colour when a slug clangs off its armour */
+    clangColour: 0xdedede,
+    /** particles when an engine goes, and when the whole of it does */
+    podBurst: 30,
+    dieBurst: 60,
+    /**
+     * The wreck. With no engines it goes down into the cloud: `sinkGravity`
+     * is how fast its fall gathers, units per second each second, and it
+     * rolls and drops its nose at these rates, radians per second. It is
+     * cleared away once it has fallen `wreckDrop` units.
+     */
+    sinkGravity: 7,
+    wreckRoll: 0.35,
+    wreckPitch: 0.16,
+    wreckDrop: 170
   },
 
   bolt: {
@@ -1434,6 +1660,29 @@ export const CAMERA = {
   },
 
   /**
+   * THE CLOSE VIEW. Third person again, but alongside: the lens rides off
+   * her starboard quarter, a little above the gondola and near enough that
+   * she fills a third of the picture. It is the view for looking AT her, the
+   * hull, the pod, the burners and the bag all in one frame.
+   *
+   * Off to one `side`, because close in and dead astern she would stand
+   * square in front of where she is going and hide it. From her quarter she
+   * sits to the left of the picture and the way ahead is clear in the middle
+   * of it. The reticle is drawn on the place the tools point at, so it needs
+   * nothing done to it for this view or any other.
+   *
+   * The camera slides between this and the long view above when the view is
+   * changed, taking CAMERA.switchBlend seconds.
+   */
+  close: {
+    fov: 56,
+    height: 1.2,
+    distance: 7.6,
+    side: 3.3,
+    aimZ: -45
+  },
+
+  /**
    * First person. The camera sits in the gondola cabin, behind the console.
    * Offsets are relative to the ship origin, in ship space.
    * A slightly wider fov sells the sense of speed through the canopy.
@@ -1580,8 +1829,8 @@ export const COCKPIT = {
    */
   outer: {
     standoff: 1.012,
-    plateColour: 0x39434a,
-    bellyColour: 0x2a3136,
+    plateColour: SHIP.paint.side,
+    bellyColour: SHIP.paint.belly,
     backHalfDeg: 62,
     glassColour: 0x9fd8c2,
     glassOpacity: 0.34
@@ -1856,8 +2105,8 @@ export const COCKPIT = {
     /**
      * How brightly a mould burns when its recipe can be built, and when it
      * cannot. Banked down hard on purpose: a bright ember low in the
-     * periphery competes with the drifters for attention, and the arrow
-     * signs and the workshop chip are already carrying that job.
+     * periphery competes with the drifters for attention, and the workshop
+     * chip is already carrying that job.
      */
     mouldGlow: 0.15,
     mouldRingGlow: 0.25,
@@ -1869,21 +2118,6 @@ export const COCKPIT = {
     flashGain: 2,
     /** how fast the valve wheel unwinds after a patch, radians per second */
     wheelSpinRate: 9,
-
-    /** the little brass signs at the edge of the console that point the way */
-    signYaw: 31,
-    signRadius: 0.50,
-    signY: -0.055,
-    signWidth: 0.15,
-    signHeight: 0.05,
-    /**
-     * A sign rests at `signIdle` and, when the workshop has something ready
-     * on its side of the cabin, pulses from `signPulseMin` by `signPulseSwing`.
-     * Under reduced motion it holds at the middle of that instead of moving.
-     */
-    signIdle: 0.25,
-    signPulseMin: 0.5,
-    signPulseSwing: 1.5,
 
     /** colour of each recipe's mould, so a good has an identity in the world */
     goodColour: { valve: 0xe0603f, coil: 0x7fd1a6, ballast: 0xe8c27a }
@@ -1897,8 +2131,6 @@ export const COCKPIT = {
   motion: {
     /** the flare on a mould or the hopper after a craft or a patch */
     flashDecay: 1.6,
-    /** the arrow signs pulsing when the workshop has work on their side */
-    signPulseRate: 4.5,
     /** warning lamp blink */
     lampBlinkRate: 12
   },
@@ -2005,7 +2237,7 @@ export const COCKPIT = {
      * Fixed, and grown from a fixed seed, so a stage is always the same
      * picture and a refit always clears the same glass. All four are in the
      * side windows, the first two wide and the later two further in, and all
-     * of them above the dials and the arrow signs so that what is drawn can
+     * of them above the dials so that what is drawn can
      * be seen. The side panes run from 22.5 to 67.5 degrees either side.
      */
     crackSites: [
@@ -2275,6 +2507,20 @@ export const POST = {
 };
 
 /**
+ * The reticle. It is drawn on the place in the world the tools point at
+ * (scene/reticle.js), so there is nothing here about where on the screen it
+ * goes: that is worked out, not chosen.
+ */
+export const RETICLE = {
+  /**
+   * How far past the edge of the glass the sight point may fall before the
+   * cross gives up and rests in the middle. 1 is the edge itself. A shade
+   * over, so it does not snap back while half of it is still on screen.
+   */
+  margin: 1.05
+};
+
+/**
  * THE MARKS ON HOSTILES, and the arrows to the ones off the glass.
  *
  * A mark is four corner brackets round a drifter, drawn through fog and
@@ -2301,7 +2547,7 @@ export const THREATS = {
   sizePerUnit: 0.06,
   sizeMin: 4.6,
   sizeMax: 14,
-  haulerScale: 2.6,
+  bargeScale: 2.6,
   aimScale: 1.3,
   nearRange: 30,
   farRange: 110,
@@ -2331,7 +2577,7 @@ export const THREATS = {
   colours: {
     stinger: 0xff2e63,
     grabber: 0xa6f04a,
-    hauler: 0xff4fa8,
+    barge: 0xff4fa8,
     aiming: 0xff3df2
   }
 };
@@ -3185,7 +3431,7 @@ export const AUDIO = {
 
     /** Hostile arriving. Rising screech. */
     /**
-     * A hostile winding up a shot: a stinger its bolt, a hauler its salvo.
+     * A hostile winding up a shot: a stinger its bolt, a barge its salvo.
      *
      * The audible half of the telegraph, and the half that works when the
      * thing about to shoot you is not on screen. A rising whine, because a
@@ -3212,12 +3458,12 @@ export const AUDIO = {
      * band that makes a sound shrill.
      *
      * `dur` is only the fallback for a payload with no `seconds`, and mirrors
-     * the stinger's wind up. `haulerScale` drops the whole whine for a
-     * hauler, which is lower than a drifter in everything else it does.
+     * the stinger's wind up. `bargeScale` drops the whole whine for a
+     * barge, which is lower than a drifter in everything else it does.
      */
     foeAim: {
       hz: 300, rise: 1250, dur: 0.8, bpMul: 1.2, bpQ: 3, gain: 0.14,
-      attack: 0.03, swellFrom: 0.3, haulerScale: 0.7,
+      attack: 0.03, swellFrom: 0.3, bargeScale: 0.7,
       cooldown: 0.12
     },
     foeSpawn: {
@@ -3231,8 +3477,8 @@ export const AUDIO = {
     foeEscape: {
       hz: 1400, drop: 300, dur: 0.5, gain: 0.05, cooldown: 0.3,
       /** Something that big leaving has to sound like something leaving. */
-      haulerHz: 500, haulerDrop: 90, haulerDur: 1.3, haulerGain: 0.13,
-      haulerToneHz: 120, haulerToneDrop: 48, haulerToneDur: 1.1, haulerToneGain: 0.1
+      bargeHz: 500, bargeDrop: 90, bargeDur: 1.3, bargeGain: 0.13,
+      bargeToneHz: 120, bargeToneDrop: 48, bargeToneDur: 1.1, bargeToneGain: 0.1
     },
 
     /**
@@ -3309,7 +3555,7 @@ export const AUDIO = {
     damage: {
       /**
        * THE OVERTONE RULE, used here and on every other cue built on a sub
-       * bass sine (the wave landing, the hauler's horn, the ledger stamp, a
+       * bass sine (the wave landing, the barge's horn, the ledger stamp, a
        * drifter's thump).
        *
        * A sine falling from 90 to 38 Hz is the whole weight of a hit on
@@ -3694,10 +3940,10 @@ export const AUDIO = {
     },
 
     /**
-     * The hauler. Everything about it is bigger, lower and slower than a
+     * The barge. Everything about it is bigger, lower and slower than a
      * drifter, including the sound of shooting its armour and missing.
      */
-    hauler: {
+    barge: {
       /**
        * The foghorn. `spawnHold` keeps it at level for 0.75 of its 1.4
        * seconds, because a foghorn that is a pluck is a drum. The gain comes
@@ -3717,7 +3963,7 @@ export const AUDIO = {
       spawnAttack: 0.08,
       /** An octave under the horn, for the weight a phone speaker cannot do. */
       spawnSubMul: 0.5, spawnSubGain: 0.5, spawnCooldown: 4, dieCooldown: 2,
-      /** A hauler shell is fat, so it gets a roll off of its own. */
+      /** A barge shell is fat, so it gets a roll off of its own. */
       shellLowpassHz: 1100, shellLowpassQ: 1,
       /** Armour. A dead clang that says plainly that nothing happened. */
       blockHz: 260, blockQ: 2.5, blockDur: 0.12, blockGain: 0.14,

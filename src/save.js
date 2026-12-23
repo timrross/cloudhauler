@@ -214,7 +214,7 @@ export function loadGame() {
   }
   S.stats = st;
 
-  S.view  = (d.view === 'chase' || d.view === 'cockpit') ? d.view : START.view;
+  S.view  = (d.view === 'chase' || d.view === 'close' || d.view === 'cockpit') ? d.view : START.view;
   S.muted = d.muted === true;
   // Anything other than a stored true means the training has not been finished.
   S.tutorialDone = d.tutorialDone === true;

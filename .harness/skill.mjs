@@ -16,11 +16,11 @@ for (const skill of [1.0, 0.6, 0.3]) {
   }
   const p = k => M[k] || 0;
   const g = p('spawn:grabber');
-  const h = p('spawn:hauler');
+  const h = p('spawn:barge');
   console.log(`--- skill ${skill}  legs ${N} ---`);
   console.log(` aborts ${crashes}  leaked ${kids}  damage/leg ${((p('dmg:rock')+p('dmg:bolt')+p('dmg:ram')+p('dmg:grab'))/N).toFixed(1)}`);
   console.log(` grabbers ${g}  latched ${p('ev:grabber:latch')} (${g?(100*p('ev:grabber:latch')/g).toFixed(0):0}%, ${(p('ev:grabber:latch')/N).toFixed(2)}/leg)  shookOff ${p('ev:grabber:shakeoff')}`);
   console.log(` steals: ore ${p('steal:ore')}  good ${p('steal:good')}  nothing ${p('steal:nothing')}  (${(p('ev:grabber:steal')/N).toFixed(2)}/leg)`);
-  console.log(` hauler spawned ${h} killed ${p('die:hauler')} fled ${p('escape:hauler')}  kill rate ${h?(100*p('die:hauler')/h).toFixed(0):0}%  mean window ${wins.length?(wins.reduce((a,b)=>a+b,0)/wins.length).toFixed(1):'n/a'}s`);
+  console.log(` barge spawned ${h} killed ${p('die:barge')} fled ${p('escape:barge')}  kill rate ${h?(100*p('die:barge')/h).toFixed(0):0}%  mean window ${wins.length?(wins.reduce((a,b)=>a+b,0)/wins.length).toFixed(1):'n/a'}s`);
   console.log(` rock bites ${(p('rock:bite')/N).toFixed(2)}/leg  holdfull ${(p('ev:hold:full')/N).toFixed(1)}/leg`);
 }

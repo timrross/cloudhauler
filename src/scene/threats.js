@@ -260,7 +260,7 @@ export function updateThreats(t) {
       // Sized by how far off it is, so it covers about the same piece of
       // glass at any range and never shrinks to a dot.
       const size = Math.max(T.sizeMin, Math.min(T.sizeMax, dist * T.sizePerUnit))
-        * (u.kind === 'hauler' ? T.haulerScale : 1) * (aiming ? T.aimScale : 1);
+        * (u.kind === 'barge' ? T.bargeScale : 1) * (aiming ? T.aimScale : 1);
       m.scale.set(size, size, 1);
       // Strong where the fog has the thing itself, faint once it is close.
       const far = Math.max(0, Math.min(1, (dist - T.nearRange) / (T.farRange - T.nearRange)));

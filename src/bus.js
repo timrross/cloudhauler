@@ -119,11 +119,14 @@ const EMPTY = Object.freeze({});
  *   hold:full           { ore, pos }
  *
  * Hostiles
- *   foe:spawn           { kind }                         kind: stinger | grabber | hauler
- *   foe:hit             { kind, pos, hp, blocked }       blocked: hit a hauler's
+ *   foe:spawn           { kind }                         kind: stinger | grabber | barge
+ *   foe:hit             { kind, pos, hp, blocked }       blocked: hit a barge's
  *                                                        armour, no damage done
  *   foe:die             { kind, pos }
  *   foe:escape          { kind }
+ *   barge:pod           { pos, left }                    one of a barge's engines
+ *                       has been shot out, with `left` still running. The last
+ *                       one is a foe:die instead.
  *   foe:aim             { kind, pos, seconds }         a stinger has begun its
  *                       wind up and will fire in `seconds`. The eye is already
  *                       lit. This is the warning that makes a bolt dodgeable,
@@ -175,7 +178,7 @@ export const EVENTS = Object.freeze([
   'gun:fire', 'ship:damage', 'ship:system', 'ship:heal', 'ship:patch', 'ship:abort',
   'rock:mine', 'rock:near', 'rock:crash', 'hold:full', 'beam:start', 'beam:stop', 'rock:chip', 'rock:shatter',
   'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'foe:aim', 'bolt:fire',
-  'grabber:latch', 'grabber:steal', 'grabber:shakeoff',
+  'grabber:latch', 'grabber:steal', 'grabber:shakeoff', 'barge:pod',
   'ui:click', 'ui:deny', 'ui:craft', 'ui:sell', 'ui:job', 'ui:jobreturn', 'ui:buy',
   'view:toggle', 'workshop:toggle',
   'deliver', 'toast',

@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { CAMERA } from '../data.js';
 import { camera } from './setup.js';
-import { shipPos, shipQuat, shipFwd, shipUp } from '../flight/pose.js';
+import { shipPos, shipQuat, shipFwd, shipUp, shipRight } from '../flight/pose.js';
 import { ship, setExteriorVisible } from './ship.js';
 import { setCockpitVisible, setCabinView } from './cockpit.js';
 import { S } from '../state.js';
@@ -36,6 +36,14 @@ const forward = new THREE.Vector3();
 /** 0 means fully chase, 1 means fully cockpit. */
 let blend = S.view === 'cockpit' ? 1 : 0;
 let blendTarget = blend;
+
+/**
+ * Which of the two outside views, eased: 0 is close alongside, 1 is the long
+ * view from astern. The chase rig is one rig that slides between the two, so
+ * stepping from one to the other is a pull back and not a cut.
+ */
+let reach = S.view === 'close' ? 0 : 1;
+let reachTarget = reach;
 
 /** Current smoothed head angles, radians. */
 let yaw = 0, pitch = 0;
@@ -112,16 +120,25 @@ function applyFov(baseFov, extra) {
 
 /**
  * Switch view. Safe to call at any time, including mid flight.
- * @param {'cockpit'|'chase'} v
+ * @param {'cockpit'|'close'|'chase'} v
  */
 export function setView(v) {
-  S.view = (v === 'chase') ? 'chase' : 'cockpit';
+  S.view = (v === 'chase' || v === 'close') ? v : 'cockpit';
   blendTarget = S.view === 'cockpit' ? 1 : 0;
+  if (S.view !== 'cockpit') {
+    reachTarget = S.view === 'close' ? 0 : 1;
+    // Coming out of the cabin there is no outside view on screen to slide
+    // from, so the rig is simply put where it is wanted.
+    if (blend > 0.98) reach = reachTarget;
+  }
 }
 
-/** Flip between the two views. @returns {'cockpit'|'chase'} the new view */
+/** What each view steps to: out of the cabin to close alongside, back to the long view, and in again. */
+const NEXT_VIEW = { cockpit: 'close', close: 'chase', chase: 'cockpit' };
+
+/** Step to the next view. @returns {'cockpit'|'close'|'chase'} the new view */
 export function toggleView() {
-  setView(S.view === 'cockpit' ? 'chase' : 'cockpit');
+  setView(NEXT_VIEW[S.view] || 'cockpit');
   return S.view;
 }
 
@@ -137,7 +154,21 @@ export function resetLook() { yaw = 0; pitch = 0; kick = 0; }
  * @returns {THREE.Vector3} shared vector, copy it if you need to keep it
  */
 export function lookDirection() {
-  return camera.getWorldDirection(forward);
+  /*
+   * From the camera's own turn, not from its world matrix. The matrix is only
+   * brought up to date when the picture is drawn, so read during the flight
+   * step it is the way she was looking a frame ago, and the beam was cut
+   * along a line the pilot had already looked away from.
+   */
+  return forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+}
+
+/**
+ * Where the pilot's eye is, in world space. The line of sight starts here.
+ * @returns {THREE.Vector3} the camera's own position, do not write to it
+ */
+export function eyePosition() {
+  return camera.position;
 }
 
 /**
@@ -211,13 +242,23 @@ export function updateFlightCamera(dt, t, vx, vy, look, speedFrac) {
   rigCockpit.quaternion.copy(shipQuat).multiply(_headQ.setFromEuler(_head));
 
   /* ---------- chase rig ---------- */
-  const ch = CAMERA.chase;
+  if (reach !== reachTarget) {
+    const step = dt / CAMERA.switchBlend;
+    reach = reachTarget > reach ? Math.min(reachTarget, reach + step)
+                                : Math.max(reachTarget, reach - step);
+  }
+  // Eased at both ends, so the pull back starts and stops gently.
+  const far = reach * reach * (3 - 2 * reach);
+  const cl = CAMERA.close, ch = CAMERA.chase;
+  const between = (a, b) => a + (b - a) * far;
   // Astern of her and a little above, wherever she is and whichever way she
   // is pointing, looking at the hull rather than at a fixed spot in the sky.
+  // Close in, it is also off her starboard quarter: see CAMERA.close.
   rigChase.position.copy(shipPos)
-    .addScaledVector(shipFwd, -ch.distance)
-    .addScaledVector(shipUp, ch.height);
-  lookAt.copy(shipPos).addScaledVector(shipFwd, -ch.aimZ);
+    .addScaledVector(shipFwd, -between(cl.distance, ch.distance))
+    .addScaledVector(shipUp, between(cl.height, ch.height))
+    .addScaledVector(shipRight, between(cl.side, 0));
+  lookAt.copy(shipPos).addScaledVector(shipFwd, -between(cl.aimZ, ch.aimZ));
   rigChase.up.copy(shipUp);
   rigChase.lookAt(lookAt);
 
@@ -233,7 +274,7 @@ export function updateFlightCamera(dt, t, vx, vy, look, speedFrac) {
   rush += (want - rush) * Math.min(1, dt * sf.smoothing);
 
   applyFov(
-    ch.fov + (ck.fov - ch.fov) * blend,
+    between(cl.fov, ch.fov) + (ck.fov - between(cl.fov, ch.fov)) * blend,
     rush * (sf.chase + (sf.cockpit - sf.chase) * blend)
   );
 
