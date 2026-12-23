@@ -15,6 +15,8 @@
 import * as THREE from 'three';
 import { ORE, ORE_KEYS, ROCKS, FOES, FX, SHIP, GUN } from '../data.js';
 import { world, matte } from './setup.js';
+import { dress } from './surface.js';
+import { modelPiece } from './models.js';
 import { shipPos, shipFwd, shipRight, shipUp } from '../flight/pose.js';
 import { mulberry32 } from './sky/noise.js';
 
@@ -350,36 +352,27 @@ const boltGlowMat = energyGlow(FOES.bolt.colour);
  *            and three lit engines. It carries. See FOES.barge.
  */
 
+/*
+ * The two fighters are modelled in Blender, by models/drifters.py, and arrive
+ * as one mesh for each thing they are made of. What is built here is only
+ * what changes in flight: the eyes and the flames.
+ */
 const stingerGeo = {
-  /** the long body, a spike pointed at the player */
-  fuselage: new THREE.ConeGeometry(0.62, 3.0, 7),
-  /** the swept wing panels, a flattened wedge each side */
-  wing: new THREE.ConeGeometry(0.72, 2.6, 4),
-  /** the spine that carries the wings, so it is not a bare cone */
-  spine: new THREE.BoxGeometry(0.34, 0.34, 2.1),
+  shell: modelPiece('stinger', 'body.shell'),
+  frame: modelPiece('stinger', 'body.frame'),
   /** the gun eye on the nose, which lights before it fires */
-  eye: new THREE.SphereGeometry(0.24, 10, 8),
-  /** the socket the eye sits in, so the lit eye has something to glow against */
-  socket: new THREE.CylinderGeometry(0.42, 0.3, 0.34, 8),
-  /** twin engine bells at the back */
-  bell: new THREE.CylinderGeometry(0.16, 0.28, 0.55, 7),
-  /** and their exhaust glow */
-  flame: new THREE.ConeGeometry(0.17, 0.7, 6)
+  eye: new THREE.SphereGeometry(0.24, 24, 16),
+  /** the engines' exhaust glow */
+  flame: new THREE.ConeGeometry(0.19, 0.95, 12)
 };
 
 const grabberGeo = {
-  /** a squat drum rather than a ball, so it reads as machinery */
-  body: new THREE.CylinderGeometry(1.05, 0.8, 1.3, 9),
-  /** the collar the arms are hung off */
-  collar: new THREE.TorusGeometry(1.25, 0.2, 7, 14),
-  /** upper arm, out and forward */
-  arm: new THREE.BoxGeometry(0.22, 0.22, 1.15),
-  /** and the hooked claw on the end of it */
-  claw: new THREE.ConeGeometry(0.26, 0.95, 5),
+  shell: modelPiece('grabber', 'body.shell'),
+  frame: modelPiece('grabber', 'body.frame'),
+  /** all four, in one: they light together */
+  claws: modelPiece('grabber', 'claws.claw'),
   /** a single wide eye, so it is looking at your hold */
-  eye: new THREE.SphereGeometry(0.34, 10, 8),
-  /** the hopper it means to put your ore in */
-  hopper: new THREE.CylinderGeometry(0.62, 0.86, 0.7, 9)
+  eye: new THREE.SphereGeometry(0.36, 26, 18)
 };
 
 /*
@@ -524,15 +517,31 @@ function lifted(col, by) {
   return m;
 }
 
+/** A material whose colour is in the model, glowing faintly in its own. */
+function painted(glow, by, roughness, metalness) {
+  return new THREE.MeshStandardMaterial({
+    color: 0xffffff, vertexColors: true, roughness, metalness, emissive: glow, emissiveIntensity: by
+  });
+}
+
+/** An eye: glossy, and glowing. */
+function eyeball(col, by) {
+  return new THREE.MeshStandardMaterial({
+    color: col, emissive: col, emissiveIntensity: by, roughness: 0.12, metalness: 0
+  });
+}
+
 const foeMats = {
-  stingerHull: matte(FOES.stinger.colour, FOES.stinger.colour),
-  /**
-   * Dark, but not black. At 0x123a38 the wings were a silhouette with no
-   * shape in them, so the ship read as a teal blob with a slab attached
-   * rather than as something with a nose and a span.
+  /*
+   * The colour is in the models. Each shell also gives off a little of its
+   * own colour, which is what lets a drifter be told for what it is through
+   * the murk: that is a gameplay number as much as a look, so it is a glow
+   * and does not depend on where the sun is.
    */
-  stingerWing: matte(0x1d6b64),
-  stingerEye: matte(0xc4342b, 0xc4342b),
+  stingerShell: painted(FOES.stinger.colour, 0.22, 0.38, 0.35),
+  stingerFrame: painted(0x1d6b64, 0.22, 0.5, 0.6),
+  // Eyes are wet and round, so they take a highlight, and lit from within.
+  stingerEye: eyeball(0xc4342b, 0.5),
   /**
    * The eye while the gun is winding up.
    *
@@ -546,16 +555,13 @@ const foeMats = {
     emissiveIntensity: 3.2,
     roughness: 0.25
   }),
-  stingerSocket: matte(0x0d2a29),
-  stingerBell: matte(0x0f2f2d),
   stingerFlame: new THREE.MeshBasicMaterial({
-    color: 0x7fe6d8, transparent: true, opacity: 0.55, depthWrite: false
+    color: 0x8ffff0, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending
   }),
-  grabberBody: matte(FOES.grabber.colour, FOES.grabber.colour),
-  grabberRing: matte(0x2b1440),
-  grabberEye: matte(FOES.grabber.eyeColour, FOES.grabber.eyeColour),
-  grabberHopper: matte(0x24123a),
-  claw: matte(FOES.grabber.clawColour, FOES.grabber.clawColour),
+  grabberShell: painted(FOES.grabber.colour, 0.3, 0.4, 0.35),
+  grabberFrame: painted(0x2c2450, 0.3, 0.5, 0.45),
+  grabberEye: eyeball(FOES.grabber.eyeColour, 0.4),
+  claw: painted(FOES.grabber.clawColour, 0.45, 0.35, 0.2),
   /** claws swap to this while the grabber is latched, so it screams shoot me */
   clawLatched: new THREE.MeshStandardMaterial({
     color: FOES.grabber.latchColour,
@@ -587,6 +593,14 @@ const foeMats = {
     color: 0xff9ad0, transparent: true, opacity: 0.6, depthWrite: false
   })
 };
+
+// All of them metal, and all of them with the sky to reflect. The lit ones
+// are left alone: they are lamps.
+for (const k in foeMats) {
+  if (foeMats[k].isMeshStandardMaterial && !/Aiming|Latched|Weak/.test(k)) {
+    dress(foeMats[k], /Shell|Frame/.test(k) ? { grain: 'metal', bump: 0.4 } : undefined);
+  }
+}
 
 /**
  * Pulse the barge's engines so the places worth shooting are the things on
@@ -857,32 +871,8 @@ export function spawnFoe(type, from) {
 /** @param {THREE.Group} g */
 function buildStinger(g) {
   // Nose at -z, which is the way it flies and the way it shoots.
-  const body = new THREE.Mesh(stingerGeo.fuselage, foeMats.stingerHull);
-  body.rotation.x = -Math.PI / 2;
-  g.add(body);
-
-  const spine = new THREE.Mesh(stingerGeo.spine, foeMats.stingerWing);
-  spine.position.z = 0.55;
-  g.add(spine);
-
-  // Wings SWEPT BACK, which is most of the silhouette. Flattened to blades and
-  // tilted so the ship reads as pointed at you from any angle.
-  for (let s = -1; s <= 1; s += 2) {
-    const wing = new THREE.Mesh(stingerGeo.wing, foeMats.stingerWing);
-    // Squashed on its own z, which after the pitch below is the vertical, so
-    // each wing is a blade rather than a spike.
-    wing.scale.set(1, 1, 0.18);
-    wing.position.set(s * 0.66, -0.05, 0.5);
-    // Pitched to lie flat and pointing aft, then splayed outward, so the pair
-    // read as swept wings from the front and as a delta from above.
-    wing.rotation.set(Math.PI / 2, 0, s * -0.5);
-    g.add(wing);
-  }
-
-  const socket = new THREE.Mesh(stingerGeo.socket, foeMats.stingerSocket);
-  socket.rotation.x = Math.PI / 2;
-  socket.position.z = -1.24;
-  g.add(socket);
+  g.add(new THREE.Mesh(stingerGeo.shell, foeMats.stingerShell));
+  g.add(new THREE.Mesh(stingerGeo.frame, foeMats.stingerFrame));
 
   const eye = new THREE.Mesh(stingerGeo.eye, foeMats.stingerEye);
   eye.position.z = -1.42;
@@ -891,14 +881,9 @@ function buildStinger(g) {
   // Engines behind, so there is a back as well as a front.
   const flames = [];
   for (let s = -1; s <= 1; s += 2) {
-    const bell = new THREE.Mesh(stingerGeo.bell, foeMats.stingerBell);
-    bell.rotation.x = Math.PI / 2;
-    bell.position.set(s * 0.42, 0, 1.42);
-    g.add(bell);
-
     const flame = new THREE.Mesh(stingerGeo.flame, foeMats.stingerFlame);
-    flame.rotation.x = -Math.PI / 2;
-    flame.position.set(s * 0.42, 0, 1.85);
+    flame.rotation.x = Math.PI / 2;
+    flame.position.set(s * 0.56, 0.02, 2.05);
     g.add(flame);
     flames.push(flame);
   }
@@ -906,53 +891,25 @@ function buildStinger(g) {
   g.userData = { eye, flames };
 }
 
-/** @param {THREE.Group} g */
+/**
+ * FOUR ARMS REACHING FORWARD is the whole read: this one wants to take hold
+ * of something. The claws point straight down the line of travel. Tipped
+ * inward they read as a spider seen side on, and at any distance the hooks
+ * were lost in the body's own outline.
+ * @param {THREE.Group} g
+ */
 function buildGrabber(g) {
-  const body = new THREE.Mesh(grabberGeo.body, foeMats.grabberBody);
-  body.rotation.x = Math.PI / 2;
-  g.add(body);
-
-  const collar = new THREE.Mesh(grabberGeo.collar, foeMats.grabberRing);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.z = -0.2;
-  g.add(collar);
-
-  // The hopper it means to tip your ore into, hanging off the back.
-  const hopper = new THREE.Mesh(grabberGeo.hopper, foeMats.grabberHopper);
-  hopper.rotation.x = Math.PI / 2;
-  hopper.position.z = 0.95;
-  g.add(hopper);
+  g.add(new THREE.Mesh(grabberGeo.shell, foeMats.grabberShell));
+  g.add(new THREE.Mesh(grabberGeo.frame, foeMats.grabberFrame));
+  const claws = new THREE.Mesh(grabberGeo.claws, foeMats.claw);
+  g.add(claws);
 
   // One big eye, looking straight down the line it is coming in on.
   const eye = new THREE.Mesh(grabberGeo.eye, foeMats.grabberEye);
   eye.position.z = -0.86;
   g.add(eye);
 
-  // FOUR ARMS REACHING FORWARD, which is the whole read: this one wants to
-  // take hold of something. Each is an arm out to a shoulder and a hooked
-  // claw beyond it.
-  //
-  // Every claw points straight down the line of travel rather than being
-  // tipped inward. Tipping them read as a spider seen side on, and worse, at
-  // any distance the hooks disappeared into the body's own outline. Pointing
-  // them forward puts four bright spikes out in FRONT of the silhouette,
-  // where they are the first thing that arrives and the first thing seen.
-  const claws = [];
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2 + Math.PI / 4;
-    const cx = Math.cos(a), cy = Math.sin(a);
-
-    const arm = new THREE.Mesh(grabberGeo.arm, foeMats.grabberRing);
-    arm.position.set(cx * 1.02, cy * 1.02, -0.75);
-    g.add(arm);
-
-    const claw = new THREE.Mesh(grabberGeo.claw, foeMats.claw);
-    claw.position.set(cx * 1.02, cy * 1.02, -1.62);
-    claw.rotation.x = -Math.PI / 2;
-    g.add(claw);
-    claws.push(claw);
-  }
-  g.userData = { claws, eye };
+  g.userData = { claws: [claws], eye };
 }
 
 /**

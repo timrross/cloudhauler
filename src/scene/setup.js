@@ -6,7 +6,8 @@
  */
 
 import * as THREE from 'three';
-import { CAMERA, SKY, RENDER } from '../data.js';
+import { CAMERA, SKY, RENDER, SURFACE } from '../data.js';
+import { lightSurfaces } from './surface.js';
 
 export let renderer = null;
 export let scene = null;
@@ -74,6 +75,7 @@ export function initScene(mount) {
   camera.position.set(0, CAMERA.chase.height, CAMERA.chase.distance);
 
   addLights();
+  lightSurfaces(renderer);
 
   world = new THREE.Group();
   scene.add(world);
@@ -83,15 +85,53 @@ export function initScene(mount) {
   return { renderer, scene, camera, world };
 }
 
+/** The key light, and where it stands off from whatever it is lighting. */
+let key = null;
+const KEY_FROM = new THREE.Vector3(-30, 40, 25);
+
+/**
+ * Bring the key light along with the ship.
+ *
+ * A lamp this far off has a direction and no position, so moving it changes
+ * nothing about how anything is lit. What it moves is the box the shadow is
+ * worked out in, which is only as big as she is and has to stay round her.
+ * @param {THREE.Vector3} at
+ */
+export function followLight(at) {
+  if (!key || !key.castShadow) return;
+  key.position.copy(at).add(KEY_FROM);
+  key.target.position.copy(at);
+  key.target.updateMatrixWorld();
+}
+
 function addLights() {
   // Warm sky above, hot gas below. Does most of the colour work.
   scene.add(new THREE.HemisphereLight(0xffd9a0, 0x5a2f16, RENDER.hemisphere));
 
   // Key light, over the pilot's left shoulder. Everything in the cabin is lit
   // by this, so it comes from behind rather than through the canopy.
-  const key = new THREE.DirectionalLight(0xffe6bd, RENDER.key);
-  key.position.set(-30, 40, 25);
+  key = new THREE.DirectionalLight(0xffe6bd, RENDER.key);
+  key.position.copy(KEY_FROM);
   scene.add(key);
+  scene.add(key.target);
+
+  // And it casts her shadow on her: the bag's on the gondola, the wings' on
+  // her sides. Only parts that ask to receive it do, and the cabin does not,
+  // because the bag is over it and the pilot has instruments to read.
+  if (skyTier === 'full') {
+    const W = SURFACE.shadow, far = KEY_FROM.length();
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    key.castShadow = true;
+    key.shadow.mapSize.set(W.size, W.size);
+    key.shadow.bias = W.bias;
+    key.shadow.normalBias = W.normalBias;
+    key.shadow.intensity = W.strength;
+    Object.assign(key.shadow.camera, {
+      left: -W.reach, right: W.reach, top: W.reach, bottom: -W.reach, near: far - 12, far: far + 12
+    });
+    key.shadow.camera.updateProjectionMatrix();
+  }
 
   // Glare off the sun the player can actually see up ahead. This is what puts
   // a bright edge on a drifter as it closes, which is worth a lot: a silhouette

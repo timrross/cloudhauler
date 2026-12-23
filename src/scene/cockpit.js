@@ -28,6 +28,7 @@ import * as THREE from 'three';
 import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES, FLIGHT_WORK } from '../data.js';
 import { nav } from '../flight/nav.js';
 import { ship } from './ship.js';
+import { dress } from './surface.js';
 import { S, oreTotal } from '../state.js';
 import { on } from '../bus.js';
 import { workshopState, PATCH_ROW } from '../workshop-rows.js';
@@ -354,6 +355,9 @@ function buildCapsule(brass, dark) {
   buildOuterSkin(R, G);
 }
 
+/** The lining behind the pilot, for outside views only. @type {THREE.Mesh} */
+let backWall = null;
+
 /**
  * The cabin as it is seen from OUTSIDE.
  *
@@ -376,30 +380,41 @@ function buildCapsule(brass, dark) {
 function buildOuterSkin(R, G) {
   const O = COCKPIT.outer;
   const out = R * O.standoff;
-  const plate = new THREE.MeshStandardMaterial({
-    color: O.plateColour, roughness: 0.7, metalness: 0.4, flatShading: true
-  });
-  const belly = new THREE.MeshStandardMaterial({
-    color: O.bellyColour, roughness: 0.75, metalness: 0.35, flatShading: true
-  });
+  const plate = dress(new THREE.MeshStandardMaterial({
+    color: O.plateColour, roughness: 0.6, metalness: 0.25
+  }));
+  const belly = dress(new THREE.MeshStandardMaterial({
+    color: O.bellyColour, roughness: 0.6, metalness: 0.25
+  }));
 
   // How far down the sphere the deck sits, as an angle from straight up.
   const deckAngle = Math.acos(Math.max(-1, Math.min(1, COCKPIT.deckY / R)));
+  // Outside faces only, so none of this can put a shadow in the cabin.
+  const skin = mesh => { mesh.castShadow = mesh.receiveShadow = true; cockpit.add(mesh); };
 
   // The roof, over the deckhead.
-  cockpit.add(new THREE.Mesh(
+  skin(new THREE.Mesh(
     new THREE.SphereGeometry(out, 24, 8, 0, Math.PI * 2, 0, G.roofAngle), plate));
 
   // The belly, from the deck down and closed underneath.
-  cockpit.add(new THREE.Mesh(
+  skin(new THREE.Mesh(
     new THREE.SphereGeometry(out, 24, 8, 0, Math.PI * 2, deckAngle, Math.PI - deckAngle), belly));
 
   // The back, between the two, either side of dead astern, where the cabin
   // meets the gondola. On a sphere built this way a quarter turn is astern.
   const half = O.backHalfDeg * DEG;
-  cockpit.add(new THREE.Mesh(
+  skin(new THREE.Mesh(
     new THREE.SphereGeometry(out, 12, 8, Math.PI / 2 - half, half * 2, G.roofAngle, deckAngle - G.roofAngle),
     plate));
+
+  // The inside of that back wall. Without it, someone looking in at the front
+  // sees past the pilot into the hull, whose plates are drawn from outside
+  // only, and out at the sky. Put away when the pilot is the one looking.
+  backWall = new THREE.Mesh(
+    new THREE.SphereGeometry(R * 0.99, 14, 4, Math.PI / 2 - half, half * 2, G.roofAngle, deckAngle - G.roofAngle),
+    dress(new THREE.MeshStandardMaterial({ color: O.liningColour, roughness: 0.85, metalness: 0.05, side: THREE.BackSide })));
+  backWall.visible = false;
+  cockpit.add(backWall);
 
   // And glass in the windows that can be seen to be glass.
   cockpit.add(new THREE.Mesh(
@@ -1963,4 +1978,5 @@ export function setCockpitVisible(v) {
 export function setCabinView(inside) {
   if (hud.mesh) hud.mesh.visible = inside;
   if (compass.tape) compass.tape.visible = inside;
+  if (backWall) backWall.visible = !inside;
 }

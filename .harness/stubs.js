@@ -14,6 +14,7 @@ export let camera = new THREE.PerspectiveCamera();
 export let renderer = null;
 export let skyTier = 'full';
 export function initScene() { return { renderer, scene, camera, world }; }
+export function followLight() {}
 export function framebufferPixels() { return 1280 * 720; }
 export function matte(col, emis) {
   return new THREE.MeshStandardMaterial({ color: col, emissive: emis || 0x000000 });

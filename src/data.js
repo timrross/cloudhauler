@@ -339,42 +339,29 @@ export const SHIP = {
    */
   propIdle: 7,
   propFull: 34,
-  /** how finely the gas bag is cut: slices round it, and bands from nose to tail */
-  envelopeSegments: [48, 30],
+  /*
+   * HER SHAPE, from here to `thruster`.
+   *
+   * She is modelled in Blender by models/airship.py, which reads these
+   * numbers. The game reads some of them too, for where the propellers, the
+   * flames and the beam go. So a change here wants `npm run models` after it,
+   * or she will not match herself.
+   */
   /**
-   * THE GAS BAG'S SHAPE. See `envelopeRadius` and `envelopeGeometry` in
-   * scene/ship.js.
-   *
-   * `length` nose to tail and `radius` at her fullest, which is `fullest` of
-   * the way aft: well forward of the middle, as on anything built to go
-   * through air. `squash` is her height as a share of her beam. `tail` is how
-   * fine she draws out aft, higher for a longer, sharper tail.
-   *
-   * She is sewn from `gores` long panels, which must divide the slices round
-   * her in `envelopeSegments`. Each swells by `pillow` of her radius between
-   * its seams, and a seam is shaded to `seam` of the cloth's colour.
-   *
-   * `bands` are where the brass hoops go round her, as shares of her length,
-   * and `bandTube` how thick they are. `noseCap` and `tailCap` are how far
-   * the brass caps reach, from the nose and to the tail.
+   * THE GAS BAG. `length` nose to tail and `radius` at her fullest, which is
+   * `fullest` of the way aft: well forward of the middle, as on anything
+   * built to go through air. `squash` is her height as a share of her beam.
+   * `tail` is how fine she draws out aft, higher for a longer, sharper tail.
    */
   envelope: {
     length: 7.5,
     radius: 1.5,
     squash: 0.78,
     fullest: 0.38,
-    tail: 0.72,
-    gores: 12,
-    pillow: 0.022,
-    seam: 0.6,
-    bands: [0.17, 0.4, 0.65],
-    bandTube: 0.035,
-    noseCap: 0.04,
-    tailCap: 0.965,
-    colour: 0x9a7440
+    tail: 0.72
   },
   /**
-   * THE TAIL FINS, four in a cross. See `buildShip`.
+   * THE TAIL FINS, four in a cross.
    *
    * Each starts `rootZ` astern of her middle and `rootIn` out from her
    * centreline, which is inside the bag, and is `rootChord` long there. Its
@@ -388,17 +375,14 @@ export const SHIP = {
     tipChord: 0.6,
     sweep: 0.8,
     span: 1.22,
-    hinge: 0.98,
-    thick: 0.07,
-    colour: 0xc4342b
+    hinge: 0.98
   },
   /**
-   * The gondola's paint: the deck, the topsides, the red lead on her bottom
-   * and the frames that stand proud of her plating. The cabin pod's outer
+   * The gondola's paint: the topsides, the red lead on her bottom and the
+   * frames that stand proud of her plating. The cabin pod's outer
    * skin takes the same topsides and bottom, so the two are one vessel.
    */
   paint: {
-    deck: 0x5a5148,
     /*
      * CREAM, not steel. Everything on her that faces away from the sun is
      * lit only by what comes up off the deep, which is dim and red, and a
@@ -408,27 +392,14 @@ export const SHIP = {
      */
     side: 0xd9cdb0,
     belly: 0xa8472f,
-    rib: 0xb9ad92,
-    /** bare metal: the hatch, the skid legs, the gun's breech and the beam's tube */
-    steel: 0x5a656c
+    rib: 0xb9ad92
   },
-  /**
-   * THE ENGINE PODS. `x` out from her centreline and `y` below it. `profile`
-   * is the pod's outline from the propeller's boss back to the burner, as
-   * [how far aft, how big round]: it must end at the size of the front of
-   * the nozzle (thruster.nozzleRadius * 0.72) where the nozzle begins.
-   */
-  nacelle: {
-    x: 1.3,
-    y: -0.2,
-    profile: [[0.27, 0.1], [0.36, 0.2], [0.6, 0.275], [0.95, 0.29], [1.3, 0.25], [1.52, 0.18]],
-    colour: 0x79838a
-  },
+  /** THE ENGINE PODS. `x` out from her centreline, `y` below it, and `front` where the propeller's boss is. */
+  nacelle: { x: 1.3, y: -0.2, front: 0.27 },
   /**
    * THE PROPELLERS. `blades` of them, reaching `radius` from the middle,
-   * `chord` across at their widest and `tip` of that at the end, set at
-   * `pitch` radians to the disc they sweep. `hub` is the size of the boss
-   * and `spinner` how long its point is. `blur` is how strongly the disc of
+   * `chord` across at their widest and `tip` of that at the end. `hub` is
+   * the size of the boss and `spinner` how long its point is. `blur` is how strongly the disc of
    * a propeller at full revs shows.
    */
   prop: {
@@ -436,8 +407,6 @@ export const SHIP = {
     radius: 0.62,
     chord: 0.2,
     tip: 0.45,
-    pitch: 0.5,
-    thick: 0.03,
     hub: 0.1,
     spinner: 0.3,
     blur: 0.13,
@@ -458,7 +427,7 @@ export const SHIP = {
     emitter: 0.085
   },
   /**
-   * THE GONDOLA'S HULL. See `hullGeometry` and `dressHull` in scene/ship.js.
+   * THE GONDOLA'S HULL.
    *
    * `stations` are slices across her from bow to stern, each
    * [z, half width, top, keel]. She meets the cabin at the first, is fullest
@@ -468,8 +437,7 @@ export const SHIP = {
    * ends, `chine` how far up from the keel the side turns under, and `keel`
    * how wide the flat bottom is, each as a share.
    *
-   * `strake` are the z positions the brass rubbing strake runs between,
-   * `ports` where the portholes are, `portRadius` their size and `portGlow`
+   * `ports` are where the portholes are, `portRadius` their size and `portGlow`
    * the colour of the light in them.
    */
   hull: {
@@ -485,7 +453,6 @@ export const SHIP = {
     shoulder: 0.2,
     chine: 0.4,
     keel: 0.42,
-    strake: [-0.4, 0.7, 1.3, 1.75],
     ports: [0.1, 0.55, 1.0],
     portRadius: 0.09,
     portGlow: 0xffb65a,
@@ -495,7 +462,7 @@ export const SHIP = {
      * The landing skids: `x` out from the keel, running from `from` to `to`,
      * hung `drop` under the keel on a leg at each of `legs`.
      */
-    skid: { x: 0.3, from: -0.05, to: 1.4, drop: 0.2, radius: 0.03, legs: [0.2, 1.1] }
+    skid: { x: 0.3, from: -0.05, to: 1.4, drop: 0.2, legs: [0.2, 1.1] }
   },
   /**
    * THE WINGS AND THE BURNERS on them. See `buildShip` in scene/ship.js.
@@ -510,10 +477,9 @@ export const SHIP = {
   thruster: {
     wingSpan: 1.25,
     wingChord: 1.15,
-    /** how far the leading edge rakes back by the tip, the chord there, and how thick */
+    /** how far the leading edge rakes back by the tip, and the chord there */
     wingSweep: 0.32,
     wingTipChord: 0.7,
-    wingThick: 0.08,
     wingZ: 1.0,
     nozzleRadius: 0.24,
     nozzleLength: 0.5,
@@ -1627,6 +1593,32 @@ export const RENDER = {
   rim: 0.42
 };
 
+/**
+ * The light the ships are seen by, over and above the lamps in RENDER. See
+ * scene/surface.js for the reflected sky and scene/setup.js for the shadow.
+ */
+export const SURFACE = {
+  /** how much of the reflected sky a dressed material takes */
+  strength: 0.75,
+  /** the colours of that sky, and how hot the sun in it burns */
+  sky: {
+    zenith: 0xd99a52,
+    cloud: 0xffe2b4,
+    haze: 0xb8713a,
+    deep: 0x4a2413,
+    sun: 0xffe9c4,
+    sunStrength: 26,
+    glow: 1.1
+  },
+  /**
+   * The ship's shadow on herself. `reach` is half the width of the box it is
+   * worked out in, which has to hold all of her from nose spike to rudder,
+   * `size` the picture it is drawn into, and `strength` how much of the key
+   * light it takes away. Full tier only: it draws her a second time.
+   */
+  shadow: { reach: 5.6, size: 2048, strength: 0.8, bias: -0.0004, normalBias: 0.018 }
+};
+
 export const CAMERA = {
   /** Near plane is tight because the cockpit console sits under a metre away. */
   near: 0.08,
@@ -1831,6 +1823,8 @@ export const COCKPIT = {
     standoff: 1.012,
     plateColour: SHIP.paint.side,
     bellyColour: SHIP.paint.belly,
+    /** the back wall as seen past the pilot, through the glass */
+    liningColour: 0x5a4632,
     backHalfDeg: 62,
     glassColour: 0x9fd8c2,
     glassOpacity: 0.34
