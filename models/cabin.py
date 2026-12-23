@@ -281,7 +281,7 @@ for k, rad, c in ((0.30, 0.0055, COPPER), (0.78, 0.0046, BRASS_D)):
     put(tube([at(lerp(-END, END, i / 20), r, y) for i in range(21)], rad, 6), 'cab', 'brass', c)
 r, y = top_k.lerp(foot_k, 0.55) + knee_out * 0.0135
 for a in (-40, -24, 24, 40):
-    put(kit.box(0.010, 0.034, 0.003, 0.0008), 'cab', 'iron', IRON_L, place(*at(a, r, y), ry=a * DEG) @ place(rx=-math.atan2(foot_k.x - top_k.x, top_k.y - foot_k.y)))
+    put(kit.box(0.010, 0.026, 0.003, 0.0008), 'cab', 'iron', IRON, place(*at(a, r, y), ry=a * DEG) @ place(rx=-math.atan2(foot_k.x - top_k.x, top_k.y - foot_k.y)))
 
 
 def shelf_wood(q):
@@ -487,7 +487,9 @@ for x in (-0.009, 0.009):
     put((fan, f), 'cab', 'brass', BRASS_D, m, along=straight(2))
 put(box(0.034, 0.004, 0.038, 0.0012, worn=True), 'cab', 'brass', BRASS, m @ place(y=0.002), edge=WORN)
 
-put(tube([(0, 0, 0), (0, 0.042, 0)], 0.0028, 7), 'lever', 'brass', BRASS)
+# Points all the way up, and the same for the wheel's column below. The shade is
+# baked at the points, and with only two, both buried, the whole of it was black.
+put(tube([(0, y, 0) for y in (0, 0.0075, 0.016, 0.026, 0.036, 0.042)], 0.0028, 7), 'lever', 'brass', BRASS)
 put(lathe([(-0.013, 0), (-0.013, 0.0045), (-0.010, 0.0062), (0.010, 0.0062), (0.013, 0.0045), (0.013, 0)], 10, wooden=True), 'lever', 'wood', rgb(0xa02c20), place(0, 0.045, 0, ry=math.pi / 2))
 put(lathe([(-0.013, 0), (-0.013, 0.006), (0.013, 0.006), (0.013, 0)], 8), 'lever', 'brass', BRASS_D, place(ry=math.pi / 2))
 
@@ -508,7 +510,7 @@ for i in range(6):
 dy = C['deckY']
 deck = dy + 0.0235       # the top of the planks
 foot, head = V(0, deck, -0.325), V(0, dy + 0.172, -0.346)
-put(tube([foot, head], [0.0135, 0.0105], 14), 'cab', 'brass', BRASS)
+put(tube([foot.lerp(head, i / 8) for i in range(9)], [lerp(0.0135, 0.0105, i / 8) for i in range(9)], 14), 'cab', 'brass', BRASS)
 boot = [(-0.006, 0.036)]
 for i in range(5):
     r0 = lerp(0.032, 0.018, i / 4)

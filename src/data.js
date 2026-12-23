@@ -1618,7 +1618,9 @@ export const RENDER = {
   /** glare off the visible sun ahead, which rims everything closing on you */
   glare: 0.6,
   /** bounce from the hot deep below */
-  rim: 0.42
+  rim: 0.42,
+  /** and what is left of it in the cabin, where the deck is in its way */
+  rimInside: 0.20
 };
 
 /**
@@ -1946,7 +1948,9 @@ export const COCKPIT = {
     z: -0.60,
     width: 0.46,
     height: 0.155,
-    tilt: -0.12
+    tilt: -0.12,
+    /** how bright the writing on the glass is. At 1 it starts to bloom. */
+    glow: 0.85
   },
 
   /** glass canopy tint and how much it dims the world behind it */
@@ -2425,24 +2429,42 @@ export const DOCK = {
    * about 14 degrees above the view axis, so the ring fills the top of the
    * frame with the ship in the near foreground under it.
    */
-  moor: { x: 0, y: 8, z: -78 },
+  moor: { x: 0, y: 7.5, z: -92 },
   /** the mooring ring the ship flies into */
   ringRadius: 27,
   ringTube: 1.9,
-  /** central drum */
+  /** the tower house, to its corners */
   drumRadius: 8.5,
-  drumHeight: 15,
-  /** gas bags that hold the whole thing up */
+  /** gas bags that hold the whole thing up, half as wide and twice as long */
   bagRadius: 9,
   bagY: 22,
   bagSpread: 12,
   /** lamps hung around the ring */
   lampCount: 12,
-  lampSize: 1.1,
-  /** the name board on the drum, facing the incoming ship */
-  boardWidth: 26,
-  boardHeight: 8,
-  boardY: 1.5,
+  lampSize: 0.42,
+  lampY: -2.9,
+  /** how far outside the ring's middle line they hang, and how wide each glows */
+  lampOut: 2.05,
+  lampGlow: 5.5,
+  /** the walk on top of the ring, and the lamp at the head of the mast */
+  deckY: 1.2,
+  beaconY: 28.4,
+  /**
+   * The name board on the tower, facing the incoming ship. It stands clear of
+   * the front of the ring as seen from the arrival camera, which looks UP at
+   * the dock: any lower and the ring crosses out the name.
+   */
+  boardWidth: 20.5,
+  boardHeight: 6.4,
+  boardY: 7,
+  boardZ: 10.4,
+  /** signal lamps: either side of the berth, and at the head of each crane */
+  signals: [
+    { x: -9.5, y: 3.6, z: 27.2, col: 0xff5a3c, post: true },
+    { x: 9.5, y: 3.6, z: 27.2, col: 0x38ff96, post: true },
+    { x: 36.7, y: 11.1, z: -0.6, col: 0xff5a3c },
+    { x: -27.2, y: 13.35, z: -14.8, col: 0xff5a3c }
+  ],
   /**
    * The warm halo that shows through the fog before the structure does.
    * It blooms across a band of distance: at `haloPeak` units out it is at full
@@ -2454,40 +2476,40 @@ export const DOCK = {
   haloPeak: 210,
   haloFalloff: 130,
   haloOpacity: 0.85,
+  /**
+   * How much of the fog in front of it the dock is seen through, and how much
+   * its lamps are, both as a share of the distance. They ease in from 1 over
+   * the first `clearOver` units of the run in. See `air` in scene/station.js.
+   */
+  haze: 0.62,
+  lampHaze: 0.4,
+  clearOver: 70,
   /** how close the dock must be before the pilot is told it is in sight */
   hailDistance: 260,
-  /** slow idle turn of the beacon, radians per second */
+  /** slow idle turn of the beacon, radians per second, and how far it throws */
   beaconRate: 0.9,
+  beaconReach: 22,
   /**
    * Station keeping drift, applied in every phase. While the dock is holding
    * short it is the only thing moving, which is what stops it reading as a
    * painted backdrop.
    */
+  /** how much higher she is hung in a tall window, where the title comes lower */
+  tallLift: 20,
   driftAmp: 0.9,
   driftRate: 0.35,
   driftYaw: 0.02,
 
-  /** structure sizes, so the whole dock can be redrawn from this block */
-  gantryCount: 4,
-  gantryWidth: 1.1,
-  gantryDepth: 2.4,
-  collarTube: 0.8,
-  cableRadius: 0.28,
-  mastRadius: 0.5,
-  mastHeight: 12,
-  beaconRadius: 2.2,
-  beaconHeight: 7,
-  beaconTilt: 1.309,
-  mooringRadius: 0.3,
+  mooringRadius: 0.04,
   /** where the mooring lines leave the dock, in its own space */
-  mooringFrom: { x: 7, y: -2.9, z: 6 },
-  /** and where they land on the ship, in world space */
-  mooringTo: { x: 0.9, y: 0.2, z: -2.2 },
+  mooringFrom: { x: 7, y: 1.55, z: 28.2 },
+  /** and where the lower pair land on the ship, in hers: the cleats on her shoulders */
+  mooringTo: { x: 0.64, y: -0.06, z: -0.2 },
   /** name board canvas, and the type that has to fit on it */
   boardCanvas: { w: 1024, h: 320 },
-  boardNameSize: 118,
+  boardNameSize: 150,
   boardNameMin: 48,
-  boardNameMaxWidth: 900
+  boardNameMaxWidth: 930
 };
 
 /**

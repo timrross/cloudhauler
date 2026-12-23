@@ -2,7 +2,7 @@
  * Build the models. `npm run models`, or `npm run models -- ore` for only the
  * scripts, or the one ore, with that in the name.
  *
- *   src/data.js  ->  Blender (airship.py, cabin.py, drifters.py, ore.py)  ->  models/*.glb
+ *   src/data.js  ->  Blender (airship.py, cabin.py, drifters.py, station.py, barge.py, ore.py)  ->  models/*.glb
  *                ->  src/models/packed.js
  *
  * The .glb files are the models. They open in Blender or anything else, and
@@ -30,9 +30,9 @@ const BLENDER = process.env.BLENDER || '/Applications/Blender.app/Contents/MacOS
 if (process.argv[2] !== 'pack') {
   const tmp = mkdtempSync(join(tmpdir(), 'hauler-models-'));
   const facts = join(tmp, 'facts.json');
-  writeFileSync(facts, JSON.stringify({ SHIP: D.SHIP, COCKPIT: D.COCKPIT, CAMERA: D.CAMERA, BEAM: D.BEAM, FOES: D.FOES, ROCKS: D.ROCKS, ORE: D.ORE }));
+  writeFileSync(facts, JSON.stringify({ SHIP: D.SHIP, COCKPIT: D.COCKPIT, CAMERA: D.CAMERA, BEAM: D.BEAM, FOES: D.FOES, ROCKS: D.ROCKS, ORE: D.ORE, DOCK: D.DOCK }));
   try {
-    const jobs = [['airship.py'], ['cabin.py'], ['drifters.py'], ...D.ORE_KEYS.map(k => ['ore.py', k])];
+    const jobs = [['airship.py'], ['cabin.py'], ['drifters.py'], ['station.py'], ['barge.py'], ...D.ORE_KEYS.map(k => ['ore.py', k])];
     const wanted = jobs.filter(j => !process.argv[2] || j.join(' ').includes(process.argv[2]));
     if (!wanted.length) throw new Error('nothing to build is called ' + process.argv[2]);
     await Promise.all(wanted.map(async ([script, ...which]) => {

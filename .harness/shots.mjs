@@ -34,7 +34,19 @@ const VIEWS = {
   'grabber-front': 'what=grabber&yaw=150&pitch=12&dist=7',
   'grabber-rear': 'what=grabber&yaw=35&pitch=20&dist=7',
   'grabber-latch': 'what=grabber&yaw=180&pitch=4&dist=8&latch=1',
-  'barge': 'what=barge&yaw=130&pitch=8&dist=32'
+  'barge': 'what=barge&yaw=130&pitch=8&dist=32',
+  'barge-bow': 'what=barge&yaw=140&pitch=8&dist=26',
+  'barge-stern': 'what=barge&yaw=35&pitch=10&dist=26',
+  'barge-side': 'what=barge&yaw=90&pitch=0&dist=26',
+  'barge-above': 'what=barge&yaw=60&pitch=62&dist=26',
+  'barge-below': 'what=barge&yaw=125&pitch=-42&dist=26',
+  'barge-engine': 'what=barge&yaw=60&pitch=6&dist=8&x=4.6&y=-3.9&z=2.6',
+  'barge-drive': 'what=barge&yaw=40&pitch=14&dist=9&y=-0.5&z=8.4',
+  'barge-heap': 'what=barge&yaw=150&pitch=24&dist=12&y=0.2&z=-3',
+  'barge-gun': 'what=barge&yaw=155&pitch=-6&dist=8&y=-2.8&z=-6.3&aim=1',
+  'barge-far': 'what=barge&yaw=120&pitch=-4&dist=150&fov=60',
+  'barge-damaged': 'what=barge&yaw=50&pitch=14&dist=24&out=02&cargo=4',
+  'barge-wreck': 'what=barge&yaw=145&pitch=48&dist=24&out=012&cargo=0'
 };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' };
 

@@ -687,22 +687,15 @@ function drawDialFace(g, caption, faceKey, labels) {
 
 /**
  * A glass projection floating just inside the canopy, showing where you are
- * going and how far is left to run. Drawn to a canvas and additively blended,
- * so it reads as light on glass rather than a sticker.
+ * going and how far is left to run. Drawn to a canvas and laid on the glass by
+ * `glassMaterial`, which has the why of how it is blended.
  */
 function buildHud() {
   const { canvas, ctx, tex } = canvasTexture(512, 128);
 
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(COCKPIT.hud.width, COCKPIT.hud.height),
-    new THREE.MeshBasicMaterial({
-      map: tex,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      depthTest: false,
-      fog: false
-    })
+    glassMaterial({ map: tex })
   );
   mesh.position.set(0, COCKPIT.hud.y, COCKPIT.hud.z);
   mesh.rotation.x = COCKPIT.hud.tilt;
@@ -728,11 +721,9 @@ function drawHud(station, remaining, progress) {
   if (!g) return;
 
   g.clearRect(0, 0, 512, 128);
+  shade(g, 5);
 
-  // Everything is drawn in the glass green, and the additive blend does the
-  // glow for us.
-  const GLASS = '#8ff0bd';
-  const DIM = 'rgba(143,240,189,0.35)';
+  const GLASS = GLASS_GREEN, DIM = GLASS_DIM;
 
   /*
    * SMALL. This is a readout, not a headline.
@@ -759,7 +750,7 @@ function drawHud(station, remaining, progress) {
   g.lineWidth = 1.5;
   g.stroke();
 
-  g.font = '600 25px ' + STENCIL;
+  g.font = '400 25px ' + STENCIL;
   g.fillStyle = GLASS;
   g.fillText(String(station).toUpperCase(), 48, 66);
 
@@ -769,7 +760,7 @@ function drawHud(station, remaining, progress) {
   g.fillStyle = DIM;
   g.fillText('TO RUN', 496, 30);
 
-  g.font = '600 25px ' + STENCIL;
+  g.font = '400 25px ' + STENCIL;
   g.fillStyle = GLASS;
   g.fillText(formatDistance(remaining), 496, 66);
   g.textAlign = 'left';
@@ -826,13 +817,26 @@ function updateHud(leg) {
    ============================================================ */
 
 const GLASS_GREEN = '#8ff0bd';
-const GLASS_DIM = 'rgba(143,240,189,0.4)';
+const GLASS_DIM = 'rgba(143,240,189,0.62)';
 
-/** Light on glass: additive, never occluded, never fogged. */
+/** A soft dark edge to whatever is drawn next, so it stands off a pale cloud. */
+function shade(g, blur) {
+  g.shadowColor = 'rgba(10,26,20,0.85)';
+  g.shadowBlur = blur;
+}
+
+/**
+ * Writing on the glass: never occluded, never fogged.
+ *
+ * It was added to the sky, as light would be, and the sky is a bright one. Over
+ * a cloud in the sun, green light added to nearly white is white: the letters
+ * lost their colour, then went over the top and glowed until they had filled
+ * in. So it is laid over the sky, a little under full, with a dark edge.
+ */
 function glassMaterial(opts) {
   return new THREE.MeshBasicMaterial(Object.assign({
+    color: new THREE.Color().setScalar(COCKPIT.hud.glow),
     transparent: true,
-    blending: THREE.AdditiveBlending,
     depthWrite: false,
     depthTest: false,
     fog: false
@@ -915,6 +919,7 @@ function buildCompass() {
  */
 function drawCompassCard(g, W, H) {
   g.clearRect(0, 0, W, H);
+  shade(g, 8);
   g.textAlign = 'center';
   g.textBaseline = 'alphabetic';
 
@@ -972,6 +977,7 @@ function updateCompass(flying) {
   const g = compass.readCtx;
   if (!g) return;
   g.clearRect(0, 0, K.read.w, K.read.h);
+  shade(g, 5);
   g.font = '600 26px ' + MONO;
   g.textAlign = 'center';
   g.textBaseline = 'middle';

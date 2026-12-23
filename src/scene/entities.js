@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import { ORE, ORE_KEYS, ROCKS, FOES, SHIP, GUN } from '../data.js';
-import { world, matte } from './setup.js';
+import { world } from './setup.js';
 import { dress } from './surface.js';
 import { modelPiece } from './models.js';
 import { shipPos, shipFwd, shipRight, shipUp } from '../flight/pose.js';
@@ -133,10 +133,9 @@ const grabberGeo = {
 /*
  * THE BARGE, AS A SHAPE
  *
- * It was a box with a ball on it, which from any distance was a slice of
- * toast. A boss is looked at for longer than anything else in the sky, from
- * every side, by somebody deciding whether to go after it, so it has to say
- * what it is from all of them:
+ * A boss is looked at for longer than anything else in the sky, from every
+ * side, by somebody deciding whether to go after it, so it has to say what it
+ * is from all of them:
  *
  *   two long gas bags, side by side      it is an airship, and a big one
  *   an open hopper slung beneath them    it carries
@@ -144,132 +143,139 @@ const grabberGeo = {
  *   a toothed rim over an iron prow      whose it is
  *   three lit engines out on their own   and where to shoot it
  *
- * Built nose to minus z like the other two. The numbers that the flying and
- * the shooting depend on (where the engines and the gun are) come from
- * FOES.barge; the rest are how it looks and live here beside the other
- * hostiles' shapes.
+ * Modelled in Blender, by models/barge.py, nose to minus z like the other
+ * two. The numbers that the flying and the shooting depend on (where the
+ * engines and the gun are) come from FOES.barge, there as here. What is put
+ * together here is what changes: the engines, the heap, the flames, the eye.
  */
-
-/** How long a gas bag is and how fat, and how far along it is fattest. */
-const BAG = { length: 16.5, radius: 2.1, fullest: 0.36, squash: 0.92, x: 2.35, y: 3.7 };
-/** The hopper: its rim, its floor, how deep, and where its middle is along her. */
-const HOPPER = { topW: 4.8, topL: 8.8, botW: 2.8, botL: 7.0, depth: 2.65, top: 0.35, z: -0.8 };
-
-/** A bag's radius, 0 to 1 of its fattest, at `u` of the way from nose to tail. */
-function bagRadius(u) {
-  const f = BAG.fullest;
-  if (u < f) {
-    // A blunt round nose.
-    const k = (f - u) / f;
-    return Math.sqrt(Math.max(0, 1 - k * k));
-  }
-  // And a long run aft to a point.
-  const k = (u - f) / (1 - f);
-  return Math.pow(Math.max(0, Math.cos(k * Math.PI / 2)), 0.85);
-}
-
-/** One gas bag, nose to minus z. */
-function bagGeometry() {
-  const pts = [];
-  const n = 16;
-  for (let i = 0; i <= n; i++) {
-    const u = i / n;
-    pts.push(new THREE.Vector2(Math.max(0.001, bagRadius(u) * BAG.radius), (u - 0.5) * BAG.length));
-  }
-  const g = new THREE.LatheGeometry(pts, 14);
-  // The lathe turns about y. Lay it down so its low end is the nose.
-  g.rotateX(Math.PI / 2);
-  return g;
-}
-
-/** A hoop round a bag at `u` of the way along it. */
-function bagBand(u) {
-  return new THREE.TorusGeometry(bagRadius(u) * BAG.radius + 0.03, 0.08, 5, 18);
-}
-
-/**
- * The hopper: four sloping walls and a floor, wide at the rim and narrow at
- * the bottom, like a mine cart. Open on top, where the cargo is.
- */
-function hopperGeometry() {
-  const H = HOPPER;
-  const t = [], b = [];
-  for (let i = 0; i < 4; i++) {
-    const sx = i === 0 || i === 3 ? -1 : 1, sz = i < 2 ? -1 : 1;
-    t.push(new THREE.Vector3(sx * H.topW / 2, 0, sz * H.topL / 2));
-    b.push(new THREE.Vector3(sx * H.botW / 2, -H.depth, sz * H.botL / 2));
-  }
-  const pos = [];
-  const mid = new THREE.Vector3(0, -H.depth / 2, 0);
-  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), c = new THREE.Vector3();
-  // Two triangles a face, wound so the face looks outward whichever way the
-  // corners happened to be handed over.
-  const face = (p, q, r, w) => {
-    e1.copy(q).sub(p); e2.copy(r).sub(p); e1.cross(e2);
-    c.copy(p).add(q).add(r).add(w).multiplyScalar(0.25).sub(mid);
-    const order = e1.dot(c) >= 0 ? [p, q, r, p, r, w] : [p, r, q, p, w, r];
-    for (const v of order) pos.push(v.x, v.y, v.z);
-  };
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    face(t[i], t[j], b[j], b[i]);
-  }
-  face(b[0], b[1], b[2], b[3]);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-  g.computeVertexNormals();
-  return g;
-}
-
-/** A raked tail fin standing in the plane she flies in, root along z. */
-function bargeFinGeometry() {
-  const sh = new THREE.Shape();
-  sh.moveTo(0, 0); sh.lineTo(2.5, 0); sh.lineTo(2.8, 1.75); sh.lineTo(1.6, 1.75); sh.closePath();
-  const g = new THREE.ExtrudeGeometry(sh, { depth: 0.14, bevelEnabled: false });
-  g.translate(0, 0, -0.07);
-  // The outline was drawn across and up. Turn it so across is astern.
-  g.rotateY(-Math.PI / 2);
-  return g;
-}
-
 const bargeGeo = {
-  bag: bagGeometry(),
-  bands: [0.2, 0.47, 0.74].map(u => ({ u, geo: bagBand(u) })),
-  fin: bargeFinGeometry(),
-  hopper: hopperGeometry(),
-  /** what the cargo is heaped on, just under the rim */
-  bed: new THREE.BoxGeometry(HOPPER.topW - 0.3, 0.25, HOPPER.topL - 0.3),
-  rimSide: new THREE.BoxGeometry(0.3, 0.3, HOPPER.topL + 0.3),
-  rimEnd: new THREE.BoxGeometry(HOPPER.topW + 0.3, 0.3, 0.3),
-  rib: new THREE.BoxGeometry(0.16, HOPPER.depth + 0.2, 0.26),
-  /** the posts the bags stand on */
-  post: new THREE.BoxGeometry(0.16, 1.9, 0.16),
-  tooth: new THREE.ConeGeometry(0.22, 0.95, 5),
-  keel: new THREE.BoxGeometry(0.8, 0.6, 17),
-  /** four sided, and turned so a flat of it is uppermost */
-  prow: new THREE.ConeGeometry(1.75, 3.2, 4).rotateY(Math.PI / 4),
-  house: new THREE.BoxGeometry(2.6, 2.0, 2.6),
-  window: new THREE.BoxGeometry(0.08, 0.36, 1.9),
-  funnel: new THREE.CylinderGeometry(0.24, 0.32, 1.5, 8),
-  boom: new THREE.BoxGeometry(0.45, 0.45, 2.4),
-  bracket: new THREE.BoxGeometry(0.5, 1.3, 0.5),
-  strut: new THREE.BoxGeometry(3.4, 0.28, 0.5),
-  /** an engine: the lit core, the cage round it, its nozzle and its flame */
-  pod: new THREE.SphereGeometry(1.15, 14, 10),
-  cage: new THREE.TorusGeometry(1.35, 0.11, 6, 18),
-  nozzle: new THREE.CylinderGeometry(0.5, 0.82, 0.9, 9),
-  flame: new THREE.ConeGeometry(0.5, 2.2, 8),
-  /** the gun: its mounting, its two barrels and the eye that lights */
-  mount: new THREE.CylinderGeometry(0.55, 0.7, 0.7, 9),
-  barrel: new THREE.CylinderGeometry(0.1, 0.1, 1.4, 6),
-  eye: new THREE.SphereGeometry(0.42, 10, 8)
+  shell: modelPiece('barge', 'body.shell'),
+  frame: modelPiece('barge', 'body.frame'),
+  cloth: modelPiece('barge', 'bag.canvas'),
+  windows: modelPiece('barge', 'body.glow'),
+  /** an engine, about its own middle: the claw it sits in, its light, and what is left of one */
+  engine: modelPiece('barge', 'engine.shell'),
+  core: modelPiece('barge', 'core.glow'),
+  dead: modelPiece('barge', 'dead.shell'),
+  flame: bargeFlameGeometry(),
+  eye: new THREE.SphereGeometry(0.42, 16, 12)
 };
 
-/** A matte material lifted a little out of its own shadow. */
-function lifted(col, by) {
-  const m = matte(col, col);
-  m.emissiveIntensity = by;
-  return m;
+/**
+ * An engine's flame: as long and as wide as it ever was, but going out to
+ * nothing at its tip, with a shorter and whiter one inside it.
+ */
+function bargeFlameGeometry() {
+  const g = new THREE.LatheGeometry([[0.001, 0.2], [0.16, -0.5], [0.27, -1.1], [0.5, -1.1], [0.36, -0.5], [0.2, 0.25], [0.001, 1.1]]
+    .map(([r, z]) => new THREE.Vector2(r, z)), 12).rotateX(Math.PI / 2);
+  const p = g.attributes.position, c = new Float32Array(p.count * 4);
+  for (let i = 0; i < p.count; i++) {
+    const inner = i % 7 < 3;
+    // 0 at the nozzle, 1 at the tip.
+    const t = Math.min(1, Math.max(0, (p.getZ(i) + 1.1) / (inner ? 1.3 : 2.2)));
+    c.set([1, inner ? 1.35 : 1 - 0.35 * t, inner ? 1.1 : 1 - 0.15 * t, Math.pow(1 - t, 0.8)], i * 4);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 4));
+  return g;
+}
+
+/** Where the heap lies: the rim's height, the middle of the hopper along her, and how long it is. */
+const HEAP = { top: 0.35, z: -0.8, length: 7.2 };
+
+/**
+ * Several shapes drawn as one, any of which can still be taken out.
+ *
+ * The heap is eight chunks and their rubble, and the engines are three of
+ * everything. As a mesh each they were most of what a barge cost to draw. So
+ * they are laid into one buffer, and one that goes has its triangles folded
+ * up to nothing, which happens a few times in a fight and not every frame.
+ *
+ * The buffer can be filled again with other shapes, up to the most it has
+ * room for, so the next barge uses this one's and nothing is thrown away.
+ *
+ * @typedef {{geo:THREE.BufferGeometry, at:THREE.Matrix4, mats:THREE.Material[], lot:number}} Part
+ *   `lot` is what it goes with: everything in a lot is taken out together
+ * @param {number} verts @param {number} corners the most it will ever hold
+ * @param {number} [wide] numbers to a colour: 3, or 4 if some of it is clear
+ * @param {number} [sunk] faces that look down from below this height are left
+ *   out: they are down inside something and nobody can get under them to see
+ * @returns {THREE.Mesh} with `userData.fill(parts)` and `userData.show(lot, on)`
+ */
+function clump(verts, corners, wide = 3, sunk = -Infinity) {
+  const out = new THREE.BufferGeometry();
+  const sizes = { position: 3, normal: 3, color: wide, uv: 2 };
+  for (const key in sizes) out.setAttribute(key, new THREE.BufferAttribute(new Float32Array(verts * sizes[key]), sizes[key]));
+  const index = new Uint32Array(corners);
+  out.setIndex(new THREE.BufferAttribute(index, 1));
+  const mesh = new THREE.Mesh(out);
+  const turn = new THREE.Matrix3(), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+  // One run of triangles for each part of each shape, sorted by what it wears,
+  // so that each material is one draw however many shapes wear it.
+  let runs = [];
+
+  mesh.userData.fill = parts => {
+    const mats = [];
+    let base = 0;
+    runs = [];
+    for (const p of parts) {
+      const from = p.geo.index.array, pos = p.geo.attributes.position;
+      const groups = p.geo.groups.length ? p.geo.groups : [{ start: 0, count: from.length, materialIndex: 0 }];
+      for (const g of groups) {
+        const mat = p.mats[g.materialIndex], faces = [];
+        for (let k = g.start; k < g.start + g.count; k += 3) {
+          A.fromBufferAttribute(pos, from[k]).applyMatrix4(p.at);
+          if (A.y < sunk) {
+            B.fromBufferAttribute(pos, from[k + 1]).applyMatrix4(p.at).sub(A);
+            C.fromBufferAttribute(pos, from[k + 2]).applyMatrix4(p.at).sub(A);
+            if (B.cross(C).normalize().y < -0.5) continue;
+          }
+          faces.push(from[k] + base, from[k + 1] + base, from[k + 2] + base);
+        }
+        if (!mats.includes(mat)) mats.push(mat);
+        runs.push({ lot: p.lot, base, mat: mats.indexOf(mat), faces });
+      }
+      turn.getNormalMatrix(p.at);
+      for (const key in sizes) {
+        const a = p.geo.attributes[key], to = out.attributes[key].array, n = sizes[key];
+        for (let i = 0; i < pos.count; i++) {
+          if (key === 'position') A.fromBufferAttribute(a, i).applyMatrix4(p.at).toArray(to, (base + i) * 3);
+          else if (key === 'normal') A.fromBufferAttribute(a, i).applyMatrix3(turn).normalize().toArray(to, (base + i) * 3);
+          else for (let k = 0; k < n; k++) to[(base + i) * n + k] = a ? a.getComponent(i, k) : 0;
+        }
+      }
+      base += pos.count;
+    }
+    // What is left over from last time is put where the first corner is.
+    const pos = out.attributes.position.array;
+    for (let i = base * 3; i < pos.length; i++) pos[i] = pos[i % 3];
+
+    runs.sort((a, b) => a.mat - b.mat);
+    out.clearGroups();
+    let at = 0;
+    for (const r of runs) {
+      r.at = at;
+      index.set(r.faces, at);
+      at += r.faces.length;
+      const last = out.groups[out.groups.length - 1];
+      if (last && last.materialIndex === r.mat) last.count += r.faces.length;
+      else out.addGroup(r.at, r.faces.length, r.mat);
+    }
+    mesh.material = mats;
+    for (const key in sizes) out.attributes[key].needsUpdate = true;
+    out.index.needsUpdate = true;
+    out.computeBoundingSphere();
+    return mesh;
+  };
+
+  mesh.userData.show = (lot, on) => {
+    for (const r of runs) {
+      if (r.lot !== lot) continue;
+      if (on) index.set(r.faces, r.at);
+      else index.fill(r.base, r.at, r.at + r.faces.length);
+    }
+    out.index.needsUpdate = true;
+  };
+  return mesh;
 }
 
 /** A material whose colour is in the model, glowing faintly in its own. */
@@ -277,6 +283,92 @@ function painted(glow, by, roughness, metalness) {
   return new THREE.MeshStandardMaterial({
     color: 0xffffff, vertexColors: true, roughness, metalness, emissive: glow, emissiveIntensity: by
   });
+}
+
+/**
+ * What a barge is made of. As `painted`, but each paint on it glows faintly
+ * in its own colour and not all in one: it is far bigger than the others and
+ * is seen side on, so half of it is always in its own shade, and in this sky
+ * shade is close to black.
+ *
+ * `worn` is what shows where it is worn, and `dirt` what has run down it. Its
+ * plates are too big for their corners to say so, so both are looked up in
+ * the metal's own grain: broad patches, broken at the edges, and the long
+ * scratches stretched out into streaks.
+ */
+function hulk(by, roughness, metalness, worn, dirt) {
+  const m = painted(0xffffff, by, roughness, metalness);
+  m.onBeforeCompile = shader => {
+    let f = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= diffuseColor.rgb;');
+    if (worn) {
+      shader.uniforms.hulkWorn = { value: new THREE.Color(worn) };
+      shader.uniforms.hulkDirt = { value: new THREE.Color(dirt) };
+      f = 'uniform vec3 hulkWorn, hulkDirt;\n' + f.replace('#include <color_fragment>', `
+#include <color_fragment>
+float hulkRun = texture2D(roughnessMap, vMapUv * vec2(0.11, 0.13) + 0.31).g;
+float hulkChip = texture2D(map, vMapUv * 0.47).g * 0.7 + texture2D(map, vMapUv * 1.9 + 0.4).g * 0.3;
+diffuseColor.rgb = mix(diffuseColor.rgb, hulkDirt, 0.6 * smoothstep(0.80, 0.93, hulkRun));
+diffuseColor.rgb = mix(diffuseColor.rgb, hulkWorn * (0.4 + 0.6 * vColor.g / max(0.05, max(vColor.r, vColor.b))), 0.7 * smoothstep(0.925, 0.94, hulkChip));`);
+    }
+    shader.fragmentShader = f;
+  };
+  m.customProgramCacheKey = () => 'hulk' + !!worn;
+  return m;
+}
+
+/**
+ * Something burning behind glass. A ball lit all over alike is a flat pink
+ * disc from every side, so this one is hottest where it is looked straight
+ * into, deeper in colour round its edge, and marbled like slag. On the whole
+ * it is as bright as it would have been without.
+ */
+function molten(m) {
+  m.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec3 vCoreAt;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoreAt = position;');
+    shader.fragmentShader = 'varying vec3 vCoreAt;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+#include <emissivemap_fragment>
+vec3 coreP = vCoreAt * 3.0;
+coreP += 0.9 * sin(coreP.yzx * 1.3 + 0.7);
+coreP += 0.5 * sin(coreP.zxy * 2.9);
+coreP += 0.16 * sin(coreP.yzx * 6.1 + 1.9);
+float coreVein = abs(sin(coreP.x) + sin(coreP.y * 1.1) + sin(coreP.z * 0.9)) / 2.2;
+float coreFace = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
+// A hot thing and not a sweet: deep at its edge, dark crust over it, and the
+// light coming through the cracks. Never paler than this, or it is lost on cloud.
+float coreCrust = smoothstep(0.22, 0.52, coreVein);
+float coreDeep = smoothstep(0.10, 0.85, coreFace);
+vec3 coreCol = mix(vec3(0.34, 0.004, 0.09), emissive, coreDeep);
+// Never drawn thinner than a pixel and a half, only fainter, or it breaks into dots.
+float coreLine = max(0.09, 1.5 * fwidth(coreVein));
+coreCol = mix(coreCol, vec3(1.0, 0.36, 0.42), 0.7 * 0.09 / coreLine * (1.0 - smoothstep(0.0, coreLine, coreVein)) * coreDeep);
+coreCol *= mix(1.25, 0.18, coreCrust);
+totalEmissiveRadiance = coreCol * (0.75 + 0.5 * totalEmissiveRadiance.r);
+diffuseColor.rgb *= 0.12;`)
+      // It keeps half of its colour through the haze. At 150 units the air had
+      // turned the only thing worth shooting the colour of the hull behind it.
+      .replace('#include <fog_fragment>', `vec3 coreClear = gl_FragColor.rgb;
+#include <fog_fragment>
+gl_FragColor.rgb = mix(gl_FragColor.rgb, coreClear, 0.5);`);
+  };
+  m.customProgramCacheKey = () => 'molten';
+  return m;
+}
+
+/** A flame that thins out toward its own outline, and is whitest where it is deepest. */
+function soft(m) {
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = 'varying vec3 vFlameN, vFlameV;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+vFlameN = normalMatrix * normal;
+vFlameV = -mvPosition.xyz;`);
+    sh.fragmentShader = 'varying vec3 vFlameN, vFlameV;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+float flameFace = abs(dot(normalize(vFlameN), normalize(vFlameV)));
+diffuseColor.a *= smoothstep(0.05, 0.9, flameFace);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.86, 0.9), 0.7 * smoothstep(0.6, 1.0, flameFace) * vColor.a);`);
+  };
+  m.customProgramCacheKey = () => 'flame-soft';
+  return m;
 }
 
 /** An eye: glossy, and glowing. */
@@ -324,36 +416,27 @@ const foeMats = {
     emissiveIntensity: 1.6,
     roughness: 0.35
   }),
-  /*
-   * The barge is far bigger than the others and is seen side on, so half of
-   * it is always in its own shade, and in this sky shade is close to black.
-   * Each of its paints carries a little light of its own, enough to keep its
-   * shape and not enough to look lit.
-   */
-  bargeHull: lifted(FOES.barge.colour, 0.28),
-  bargeBag: lifted(FOES.barge.bagColour, 0.3),
-  bargeIron: lifted(FOES.barge.ironColour, 0.25),
-  bargeTrim: lifted(FOES.barge.trimColour, 0.45),
-  bargeWindow: new THREE.MeshBasicMaterial({ color: 0x9ff2e4, fog: true }),
+  bargeShell: hulk(0.42, 0.55, 0.25, 0x5b5262, 0x4a2c20),
+  bargeFrame: hulk(0.4, 0.75, 0.35, 0x74431f, 0x2a1a16),
+  bargeCloth: hulk(0.4, 0.95, 0),
+  bargeWindow: new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true }),
   /** the only part of a barge that can be hurt */
-  bargeWeak: new THREE.MeshStandardMaterial({
+  bargeWeak: molten(new THREE.MeshStandardMaterial({
     color: FOES.barge.weakColour,
     emissive: FOES.barge.weakColour,
     emissiveIntensity: 0.9,
-    roughness: 0.3
-  }),
-  /** and what one looks like once it has been shot out */
-  bargeDead: matte(0x15101c),
-  bargeFlame: new THREE.MeshBasicMaterial({
-    color: 0xff9ad0, transparent: true, opacity: 0.6, depthWrite: false
-  })
+    roughness: 0.6
+  })),
+  bargeFlame: soft(new THREE.MeshBasicMaterial({
+    color: 0xff7cc0, vertexColors: true, transparent: true, opacity: 1, depthWrite: false
+  }))
 };
 
 // All of them metal, and all of them with the sky to reflect. The lit ones
 // are left alone: they are lamps.
 for (const k in foeMats) {
   if (foeMats[k].isMeshStandardMaterial && !/Aiming|Latched|Weak/.test(k)) {
-    dress(foeMats[k], /Shell|Frame/.test(k) ? { grain: 'metal', bump: 0.4 } : undefined);
+    dress(foeMats[k], /Shell|Frame/.test(k) ? { grain: 'metal', bump: 0.4 } : /Cloth/.test(k) ? { grain: 'cloth', bump: 0.6, sky: 0.5 } : undefined);
   }
 }
 
@@ -667,6 +750,29 @@ function buildGrabber(g) {
   g.userData = { claws: [claws], eye };
 }
 
+/** The parts of a barge that change, waiting for the next one to come along. */
+const bargeRigs = [];
+
+/** @param {number} chunks how many are in the heap */
+function bargeRig(chunks) {
+  const M = foeMats;
+  const most = f => geos => Math.max(...ORE_KEYS.flatMap(k => geos[k].map(f)));
+  const verts = most(g => g.attributes.position.count), corners = most(g => g.index.count);
+  const stand = (geo, mat, back, wide) => {
+    const pods = FOES.barge.pods;
+    return clump(geo.attributes.position.count * pods.length, geo.index.count * pods.length, wide).userData.fill(
+      pods.map((at, lot) => ({ geo, mats: [mat], lot, at: new THREE.Matrix4().makeTranslation(at.x, at.y, at.z + back) })));
+  };
+  return {
+    // Two pieces of rubble go with each chunk.
+    heapMesh: clump(chunks * (verts(rockGeos) + 2 * verts(bitGeos)), chunks * (corners(rockGeos) + 2 * corners(bitGeos)), 3, HEAP.top),
+    engines: {
+      lit: [stand(bargeGeo.engine, M.bargeShell, 0), stand(bargeGeo.core, M.bargeWeak, 0), stand(bargeGeo.flame, M.bargeFlame, 2.7, 4)],
+      dead: stand(bargeGeo.dead, M.bargeShell, 0)
+    }
+  };
+}
+
 /**
  * The barge. See the note on its shape beside `bargeGeo`, and FOES.barge for
  * what it is for.
@@ -675,132 +781,69 @@ function buildGrabber(g) {
 function buildBarge(g) {
   const B = FOES.barge;
   const M = foeMats;
-  const H = HOPPER;
-  const put = (geo, mat, x, y, z) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    g.add(m);
-    return m;
-  };
-
-  /* ---------- the bags, and what holds them up off the hopper ---------- */
-  for (let s = -1; s <= 1; s += 2) {
-    const bag = put(bargeGeo.bag, M.bargeBag, s * BAG.x, BAG.y, 0);
-    bag.scale.y = BAG.squash;
-    for (const band of bargeGeo.bands) {
-      const hoop = put(band.geo, M.bargeIron, s * BAG.x, BAG.y, (band.u - 0.5) * BAG.length);
-      hoop.scale.y = BAG.squash;
-    }
-    // A fin on top of each tail and one out to the side of it.
-    const aft = 0.79;
-    const girth = bagRadius(aft) * BAG.radius;
-    const finZ = (aft - 0.5) * BAG.length - 0.4;
-    put(bargeGeo.fin, M.bargeHull, s * BAG.x, BAG.y + girth * BAG.squash - 0.15, finZ);
-    const side = put(bargeGeo.fin, M.bargeHull, s * (BAG.x + girth - 0.15), BAG.y, finZ);
-    side.rotation.z = -s * Math.PI / 2;
-
-    for (const z of [-3.8, -1.0, 1.8, 3.1]) put(bargeGeo.post, M.bargeIron, s * (H.topW / 2), H.top + 0.95, H.z + z - 0.3);
-  }
-
-  /* ---------- the hopper ---------- */
-  put(bargeGeo.hopper, M.bargeHull, 0, H.top, H.z);
-  put(bargeGeo.bed, M.bargeIron, 0, H.top - 0.2, H.z);
-  for (let s = -1; s <= 1; s += 2) {
-    put(bargeGeo.rimSide, M.bargeTrim, s * H.topW / 2, H.top, H.z);
-    put(bargeGeo.rimEnd, M.bargeTrim, 0, H.top, H.z + s * H.topL / 2);
-    // Frames down the sloping walls, leaning with them.
-    const lean = Math.atan2((H.topW - H.botW) / 2, H.depth);
-    for (const z of [-3.0, 0, 3.0]) {
-      const rib = put(bargeGeo.rib, M.bargeIron, s * ((H.topW + H.botW) / 4 + 0.07), H.top - H.depth / 2, H.z + z);
-      rib.rotation.z = -s * lean;
-    }
-  }
-  // Teeth along the front of the rim, over the prow. Whose barge it is.
-  for (let i = 0; i < 5; i++) {
-    const tooth = put(bargeGeo.tooth, M.bargeTrim, (i - 2) * 0.95, H.top - 0.1, H.z - H.topL / 2 - 0.5);
-    tooth.rotation.x = -Math.PI / 2 - 0.35;
-  }
+  const put = mesh => { g.add(mesh); return mesh; };
+  put(new THREE.Mesh(bargeGeo.shell, M.bargeShell));
+  put(new THREE.Mesh(bargeGeo.frame, M.bargeFrame));
+  put(new THREE.Mesh(bargeGeo.cloth, M.bargeCloth));
+  put(new THREE.Mesh(bargeGeo.windows, M.bargeWindow));
 
   /*
    * THE CARGO, ON SHOW. Real chunks, in the real stone, heaped above the
    * rim where they can be seen from any side: this is what she is being
    * offered. There is one for every chunk the barge will give up, and each
-   * goes out of the heap as it goes over the side.
+   * goes out of the heap as it goes over the side, with the rubble it lay in.
    */
-  const heap = [], heapOre = [];
+  const heap = [], heapOre = [], lots = [];
   const count = B.cargoPerPod * (B.pods.length - 1) + B.cargoAtEnd;
+  const spot = new THREE.Vector3(), turn = new THREE.Quaternion(), roll = new THREE.Euler(), size = new THREE.Vector3();
+  const lay = (lot, ore, geos, x, y, z, s) => {
+    roll.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+    lots.push({
+      geo: geos[(Math.random() * geos.length) | 0], mats: rockMats[ore], lot,
+      at: new THREE.Matrix4().compose(spot.set(x, y, z), turn.setFromEuler(roll), size.setScalar(s))
+    });
+  };
   for (let i = 0; i < count; i++) {
     const ore = ORE_KEYS[(Math.random() * ORE_KEYS.length) | 0];
-    const grown = rockGeos[ore];
     const row = i % 2 ? 1 : -1;
-    const along = ((i >> 1) + 0.5) / Math.ceil(count / 2) - 0.5;
-    const size = 0.95 + Math.random() * 0.3;
-    const chunk = put(grown[(Math.random() * grown.length) | 0], rockMats[ore],
-      row * (0.95 + Math.random() * 0.25), H.top + 0.55 + Math.random() * 0.2, H.z + along * (H.topL - 1.6));
-    chunk.scale.setScalar(size);
-    chunk.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
-    heap.push(chunk);
+    const along = HEAP.z + (((i >> 1) + 0.5) / Math.ceil(count / 2) - 0.5) * HEAP.length;
+    lay(i, ore, rockGeos[ore], row * (0.95 + Math.random() * 0.25), HEAP.top + 0.55 + Math.random() * 0.2, along, 0.95 + Math.random() * 0.3);
+    // Broken stuff packed in round it: against the wall, and down the middle.
+    for (let k = 0; k < 2; k++) {
+      lay(i, ore, bitGeos[ore], row * ((k ? 1.5 : 0.25) + Math.random() * 0.15), HEAP.top + Math.random() * 0.15,
+        along + (k ? 0.75 : 0.9) + (Math.random() - 0.5) * 0.3, 0.3 + Math.random() * 0.14);
+    }
+    heap.push({ visible: true });
     heapOre.push(ore);
   }
+  const rig = bargeRigs.pop() || bargeRig(count);
+  const { heapMesh, engines } = rig;
+  put(heapMesh.userData.fill(lots));
 
-  /* ---------- keel, prow, wheelhouse ---------- */
-  put(bargeGeo.keel, M.bargeIron, 0, H.top - H.depth - 0.3, 0.3);
-  const prow = put(bargeGeo.prow, M.bargeIron, 0, H.top - H.depth / 2, H.z - H.topL / 2 - 1.4);
-  // Laid over to point ahead, and wider than it is deep.
-  prow.rotation.x = -Math.PI / 2;
-  prow.scale.set(1.3, 1, 0.8);
-
-  put(bargeGeo.house, M.bargeHull, 0, -0.9, 5.4);
-  for (let s = -1; s <= 1; s += 2) put(bargeGeo.window, M.bargeWindow, s * 1.31, -0.45, 5.3);
-  const funnel = put(bargeGeo.funnel, M.bargeIron, 0.7, 0.6, 6.1);
-  funnel.rotation.x = 0.3;
-
-  /* ---------- the engines ---------- */
-  const pods = [];
+  /* ---------- the engines, all of them lit ---------- */
+  for (const m of [...engines.lit, engines.dead]) put(m);
   for (let i = 0; i < B.pods.length; i++) {
-    const at = B.pods[i];
-    const core = put(bargeGeo.pod, M.bargeWeak, at.x, at.y, at.z);
-    // Two hoops crossed, so there is a cage round it from every side.
-    const ring = put(bargeGeo.cage, M.bargeTrim, at.x, at.y, at.z);
-    const ring2 = put(bargeGeo.cage, M.bargeTrim, at.x, at.y, at.z);
-    ring2.rotation.y = Math.PI / 2;
-    const nozzle = put(bargeGeo.nozzle, M.bargeIron, at.x, at.y, at.z + 1.25);
-    nozzle.rotation.x = -Math.PI / 2;
-    const flame = put(bargeGeo.flame, M.bargeFlame, at.x, at.y, at.z + 2.7);
-    flame.rotation.x = Math.PI / 2;
-
-    if (at.x !== 0) {
-      // Out on a strut from the keel, and down.
-      const s = Math.sign(at.x);
-      const strut = put(bargeGeo.strut, M.bargeIron, s * 2.1, (at.y + H.top - H.depth - 0.3) / 2, at.z);
-      strut.rotation.z = -s * Math.atan2(H.top - H.depth - 0.3 - at.y, Math.abs(at.x) - 0.9);
-    } else {
-      // The main drive, on a boom off the back of the wheelhouse.
-      put(bargeGeo.boom, M.bargeIron, 0, at.y, at.z - 1.9);
-      put(bargeGeo.bracket, M.bargeIron, 0, at.y - 1.2, at.z - 1.0);
-    }
-
-    pods.push({
-      core, flame,
-      /** slugs it will still take */
-      hp: B.podHits,
-      /** which side it is on, for the list she takes when it goes */
-      side: Math.sign(at.x),
-      /** where it is in her frame, and in the world this frame */
-      at: new THREE.Vector3(at.x, at.y, at.z),
-      pos: new THREE.Vector3()
-    });
+    for (const m of engines.lit) m.userData.show(i, true);
+    engines.dead.userData.show(i, false);
   }
+  engines.dead.visible = false;
+  const pods = B.pods.map(at => ({
+    /** slugs it will still take */
+    hp: B.podHits,
+    /** which side it is on, for the list she takes when it goes */
+    side: Math.sign(at.x),
+    /** where it is in her frame, and in the world this frame */
+    at: new THREE.Vector3(at.x, at.y, at.z),
+    pos: new THREE.Vector3()
+  }));
 
-  /* ---------- the gun ---------- */
+  /* ---------- the gun's eye, which lights before it fires ---------- */
   const T = B.turret;
-  const mount = put(bargeGeo.mount, M.bargeIron, T.x, T.y + 0.4, T.z);
-  mount.rotation.y = 0.3;
-  for (let s = -1; s <= 1; s += 2) {
-    const barrel = put(bargeGeo.barrel, M.bargeIron, T.x + s * 0.3, T.y, T.z - 0.7);
-    barrel.rotation.x = Math.PI / 2;
-  }
-  const eye = put(bargeGeo.eye, M.stingerEye, T.x, T.y - 0.15, T.z - 0.35);
+  const eye = put(new THREE.Mesh(bargeGeo.eye, M.stingerEye));
+  eye.position.set(T.x, T.y - 0.15, T.z - 0.35);
+
+  // Handed on to the next one when this one goes. See `despawn`.
+  g.addEventListener('removed', () => bargeRigs.push(rig));
 
   const armour = [];
   for (const a of B.armour) {
@@ -808,7 +851,7 @@ function buildBarge(g) {
   }
 
   g.userData = {
-    pods, armour, heap, heapOre, eye,
+    pods, armour, heap, heapOre, heapMesh, engines, eye,
     podsLeft: pods.length,
     /** chunks still aboard. The heap shows exactly this many. */
     cargo: count,
@@ -821,15 +864,15 @@ function buildBarge(g) {
 }
 
 /**
- * An engine has been shot out: put its light out and leave the dead lump in
- * its cage, so the barge wears what has been done to it.
+ * An engine has been shot out: put its light out and leave a cinder in a
+ * sprung claw, so the barge wears what has been done to it.
  * @param {THREE.Group} g @param {number} i which engine
  */
 export function killBargePod(g, i) {
-  const pod = g.userData.pods[i];
-  pod.core.material = foeMats.bargeDead;
-  pod.core.scale.setScalar(0.82);
-  pod.flame.visible = false;
+  const { lit, dead } = g.userData.engines;
+  for (const m of lit) m.userData.show(i, false);
+  dead.visible = true;
+  dead.userData.show(i, true);
 }
 
 /**
@@ -842,6 +885,7 @@ export function takeBargeCargo(g) {
   if (u.cargo <= 0) return null;
   u.cargo--;
   u.heap[u.cargo].visible = false;
+  u.heapMesh.userData.show(u.cargo, false);
   return u.heapOre[u.cargo];
 }
 

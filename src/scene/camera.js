@@ -15,7 +15,7 @@
 
 import * as THREE from 'three';
 import { CAMERA } from '../data.js';
-import { camera } from './setup.js';
+import { camera, bounceLight } from './setup.js';
 import { shipPos, shipQuat, shipFwd, shipUp, shipRight } from '../flight/pose.js';
 import { ship, setExteriorVisible } from './ship.js';
 import { setCockpitVisible, setFittings, setCabinView } from './cockpit.js';
@@ -298,6 +298,7 @@ export function updateIdleCamera(t) {
   setFittings(true);
   // Seen from the deck, so the projections on the glass are put away.
   setCabinView(false);
+  bounceLight(0);
 }
 
 /**
@@ -318,4 +319,5 @@ function applyVisibility() {
   // What is inside it is not worth drawing from right astern.
   setFittings(blend > 0 || reach < 1);
   setCabinView(blend > 0.02);
+  bounceLight(blend);
 }

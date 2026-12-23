@@ -104,6 +104,24 @@ export function followLight(at) {
   key.target.updateMatrixWorld();
 }
 
+/** The bounce off the deep. @type {THREE.DirectionalLight} */
+let rim = null;
+const RIM_OUT = new THREE.Color(0xff7a3d), RIM_IN = new THREE.Color(0xffb070);
+
+/**
+ * How much of the bounce off the deep there is, by how far inside the eye is.
+ *
+ * It throws no shadow, so in the cabin it came straight up through the deck
+ * and drew a red streak along the window header. In there it is paler and
+ * half as strong. Turned down, never off: see the top of warm.js.
+ * @param {number} inside 0 out in the sky, 1 in the pilot's seat
+ */
+export function bounceLight(inside) {
+  if (!rim) return;
+  rim.color.lerpColors(RIM_OUT, RIM_IN, inside);
+  rim.intensity = RENDER.rim + (RENDER.rimInside - RENDER.rim) * inside;
+}
+
 function addLights() {
   // Warm sky above, hot gas below. Does most of the colour work.
   scene.add(new THREE.HemisphereLight(0xffd9a0, 0x5a2f16, RENDER.hemisphere));
@@ -141,7 +159,7 @@ function addLights() {
   scene.add(glare);
 
   // Bounce from the hot deep below, which separates silhouettes from the sky.
-  const rim = new THREE.DirectionalLight(0xff7a3d, RENDER.rim);
+  rim = new THREE.DirectionalLight(RIM_OUT, RENDER.rim);
   rim.position.set(20, -10, -30);
   scene.add(rim);
 }

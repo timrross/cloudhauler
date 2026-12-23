@@ -5,27 +5,38 @@
  * `npm run shots` photographs a fixed set of views with it. By hand, run
  * `npm run dev` and open /.harness/viewer.html?what=ship&yaw=40&pitch=10&dist=12
  *
- *   what    ship | stinger | grabber | barge | ferrite | cobalt | aetherite | ores | cabin | fx
+ *   what    ship | stinger | grabber | barge | station | ferrite | cobalt | aetherite | ores | cabin | fx
  *   yaw     degrees round from dead astern, pitch above it, dist away
  *   way     throttle, 0 to 1      aim=1 a stinger winding up, latch=1 a grabber on
  *   fx      kind=foeDie: a burst, seen at each of at=0.05,0.2,0.6 seconds, side by side
+ *   barge   out=02: those of its engines shot out. cargo=3: only that many chunks left
  *   v       which chunk of an ore, 0 to 1, and turn, degrees it is turned round
  *   n       that many different ones in a row, danger=1 lit up, bits=1 broken up
  *   ores    is one of each, side by side
  *   cabin   from the pilot's eye: yaw is where they look, positive to the left, and
  *           pitch up. dist leans back from there, x y z move the eye. hull=0.3 is
  *           how much hull is left, work=1 lights the benches
+ *   station yaw 0 is the side she arrives on. name=Kettle Bay, t is the moment in
+ *           seconds, moor=1 puts the lines across, off=1 hides it to count what it costs.
+ *           at=150 flies up to it from that far out in the player's own view, given as
+ *           view=chase, close or cockpit, and view=moored is the arrival screen's.
  */
 import * as THREE from 'three';
-import { initScene, renderer, scene, camera } from '../src/scene/setup.js';
+import { initScene, renderer, scene, camera, bounceLight } from '../src/scene/setup.js';
 import { buildSky, updateSky } from '../src/scene/sky.js';
 import { buildShip, shipGroup, spinProps, setHelm, moveFlaps, setThrust, setExteriorVisible } from '../src/scene/ship.js';
 import { buildCockpit, setCabinView, updateCockpit } from '../src/scene/cockpit.js';
-import { ORE, ORE_KEYS, CAMERA, FX } from '../src/data.js';
+import { DOCK, ORE, ORE_KEYS, CAMERA, FX } from '../src/data.js';
 import { S } from '../src/state.js';
 import { buildPost, renderPost } from '../src/scene/post.js';
 import * as entities from '../src/scene/entities.js';
-import { spawnFoe, setFoeAiming, setGrabberLatched, spawnRock, setRockDanger, spawnShards } from '../src/scene/entities.js';
+import { spawnFoe, killBargePod, takeBargeCargo, setFoeAiming, setGrabberLatched, spawnRock, setRockDanger, spawnShards } from '../src/scene/entities.js';
+import { buildStation, updateStation, station } from '../src/scene/station.js';
+import { setView, updateFlightCamera, updateIdleCamera } from '../src/scene/camera.js';
+import { startLeg, currentLeg } from '../src/flight/leg.js';
+import { shipPos } from '../src/flight/pose.js';
+import { flyShip, idleFloat } from '../src/scene/ship.js';
+import { emit } from '../src/bus.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => q.has(k) ? Number(q.get(k)) : d;
@@ -35,6 +46,7 @@ initScene(document.body);
 buildSky(); buildShip(); buildCockpit(); buildPost();
 const inside = what === 'cabin';
 setCabinView(inside);
+bounceLight(inside ? 1 : 0);
 setExteriorVisible(!inside);
 if (inside) {
   S.hull = S.hullMax * num('hull', 1);
@@ -74,7 +86,33 @@ function oldBurst(kind, pos, ore, sec) {
 }
 
 let look = new THREE.Vector3(0, 0.6, 0);
-if (what === 'ores' || ORE_KEYS.includes(what)) {
+const seat = q.get('view'), moment = num('t', 1.3);
+if (what === 'station') {
+  // By the game's own road: a leg is started and the ship put near its end.
+  buildStation();
+  S.mission = { station: q.get('name') || 'Stormhook' };
+  startLeg();
+  S.mode = 'flight';
+  const leg = currentLeg(), out = num('at', num('dist', 75));
+  leg.dest.set(0, 0, 0);
+  leg.toGo = Math.min(out, DOCK.approachDistance);
+  shipPos.set(0, 0, out);
+  updateStation(moment);
+  // Wherever it stands off from the berth, stand it on the spot asked for.
+  if (seat !== 'moored') { leg.dest.sub(station.position); updateStation(moment); }
+  if (seat === 'moored' || q.get('moor')) {
+    // The game leaves her place in the world at the far end of the leg, so this does too.
+    shipPos.set(0, 0, -2652);
+    emit('leg:end', { station: S.mission.station });
+    S.mode = 'arrival';
+    updateStation(moment);
+  }
+  if (q.get('off')) station.visible = false;
+  shipGroup.visible = !!seat || q.has('moor');
+  look.copy(station.position);
+  if (seat && seat !== 'moored') setView(seat);
+  if (seat === 'cockpit') setExteriorVisible(false);
+} else if (what === 'ores' || ORE_KEYS.includes(what)) {
   shipGroup.visible = false;
   look.set(0, 0, 0);
   const n = what === 'ores' ? 3 : num('n', 1), gap = num('gap', 3.6);
@@ -110,17 +148,24 @@ if (what === 'ores' || ORE_KEYS.includes(what)) {
   });
 } else if (what !== 'ship' && !inside) {
   shipGroup.visible = false;
-  const foe = spawnFoe(what);
+  // A barge picks its cargo with the dice, so load them: the same heap every time.
+  let s = 7;
+  const foe = what === 'barge' ? fixed(() => (s = (s * 16807) % 2147483647) / 2147483647, () => spawnFoe(what)) : spawnFoe(what);
+  if (what === 'barge') {
+    for (const k of q.get('out') || '') { foe.userData.podsLeft--; killBargePod(foe, Number(k)); }
+    while (foe.userData.cargo > num('cargo', 99)) takeBargeCargo(foe);
+  }
   foe.position.set(0, 0, 0);
   foe.rotation.set(0, 0, 0);
   if (q.get('aim')) setFoeAiming(foe, true);
   if (q.get('latch')) setGrabberLatched(foe, true);
   look.set(0, 0, 0);
 }
-look.set(num('x', look.x), num('y', look.y), num('z', look.z));
+if (what === 'station') look.add(new THREE.Vector3(num('x', 0), num('y', 8), num('z', 0)));
+else look.set(num('x', look.x), num('y', look.y), num('z', look.z));
 
 const yaw = num('yaw', what === 'cabin' ? 0 : 35) * Math.PI / 180, pitch = num('pitch', what === 'cabin' ? 0 : 12) * Math.PI / 180;
-const dist = num('dist', what === 'ship' ? 11 : what === 'barge' ? 32 : what === 'ores' ? 11 : what === 'fx' ? 55 : 7);
+const dist = num('dist', what === 'ship' ? 11 : what === 'barge' ? 32 : what === 'ores' ? 11 : what === 'fx' ? 55 : what === 'station' ? 75 : 7);
 let last = performance.now(), frames = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000);
@@ -144,6 +189,12 @@ renderer.setAnimationLoop(() => {
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     updateCockpit(now / 1000, { t: 20, dist: 900, toGo: 1400, startToGo: 2600 }, 0, 0.7);
   } else camera.lookAt(look);
+  if (what === 'station') {
+    if (!q.get('off')) updateStation(moment);
+    if (seat === 'moored') { idleFloat(moment); updateIdleCamera(moment); }
+    // Ten seconds at once, so whatever eases into its place is in it.
+    else if (seat) { flyShip(0, 0, moment); updateFlightCamera(10, moment, 0, 0, { yaw: 0, pitch: 0 }, 0); }
+  }
   camera.updateProjectionMatrix();
   updateSky(dt, false, 0);
   renderer.render(scene, camera);
