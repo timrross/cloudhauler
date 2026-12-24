@@ -13,7 +13,7 @@ import { installCanvas2D } from './canvas2d.js';
 installCanvas2D();
 
 const Sky = await import('./sky.bundle.mjs');
-const { THREE, scene, P, D, origin, setOrigin, buildSky, updateSky, skyDebug } = Sky;
+const { THREE, scene, P, D, origin, setOrigin, buildSky, updateSky, skyDebug, setWeather, setRivers } = Sky;
 
 let fails = 0;
 const ok = (name, cond, extra) => {
@@ -426,6 +426,113 @@ const canon = layer => {
   ok('and all of it is allowed a long way off', d.keepClear(4000, 0, 4000, 0) === 1);
   ok('the dock\'s clearing covers its whole approach',
     D.SKY.keepClear.dock > D.DOCK.approachDistance);
+}
+
+/* ---- a cloud is lit as one heap, out of ragged puffs ---- */
+{
+  P.resetPose(); place(300, 20, -700); settle();
+  // Every puff knows where it sits in its heap. Far outside it, it would be
+  // lit as something else's edge.
+  let far = 0, bad = 0;
+  for (const L of [F().local, F().far, F().giants]) {
+    for (let i = 0; i < L.count; i++) {
+      const o = i * STRIDE, r = Math.hypot(L.array[o + 4], L.array[o + 5], L.array[o + 6]);
+      if (!Number.isFinite(r) || !(L.array[o + 7] > 0) || !(L.array[o + 8] > 0)) bad++;
+      far = Math.max(far, r);
+    }
+  }
+  ok('every puff sits in the heap it is lit as part of', bad === 0 && far < 2.6, `furthest out ${far.toFixed(2)}`);
+
+  // A wisp must hang together. Strung out in separate clumps it was taken
+  // for a string of ore.
+  let wisps = 0, gap = 0;
+  const L = F().local;
+  for (let i = 0; i < L.count; i++) {
+    const o = i * STRIDE;
+    if (L.array[o + 8] < 0.03) continue;
+    wisps++;
+    let next = Infinity;
+    for (let j = Math.max(0, i - 12); j < Math.min(L.count, i + 13); j++) {
+      const p = j * STRIDE;
+      if (j === i || L.array[p + 8] < 0.03) continue;
+      next = Math.min(next, Math.hypot(L.array[o] - L.array[p], L.array[o + 1] - L.array[p + 1], L.array[o + 2] - L.array[p + 2])
+        / Math.min(L.array[o + 3], L.array[p + 3]));
+    }
+    gap = Math.max(gap, next);
+  }
+  ok('a wisp is one thing, its puffs well over one another', wisps > 5 && gap < 0.95, `${wisps} puffs, ${gap.toFixed(2)} of one apart at most`);
+
+  // Nothing painted on a tile may touch its edge, or the square shows.
+  const img = dbg().shared.uPuffs.value.image, N = img.width, tile = N / 4;
+  let edge = 0, full = 1;
+  for (let t = 0; t < 16; t++) {
+    const ox = (t % 4) * tile, oy = Math.floor(t / 4) * tile;
+    let covered = 0;
+    for (let y = 0; y < tile; y++) for (let x = 0; x < tile; x++) {
+      const v = img.data[((oy + y) * N + ox + x) * 4];
+      if (x < 1 || y < 1 || x >= tile - 1 || y >= tile - 1) edge = Math.max(edge, v);
+      if (v > 60) covered++;
+    }
+    full = Math.min(full, covered / (tile * tile));
+  }
+  ok('no puff touches the edge of its square', edge === 0, `${edge}`);
+  ok('and none of the sixteen is a wisp', full > 0.25, `least covers ${(full * 100).toFixed(0)}%`);
+
+  const G = F().giants;
+  let sorted = true, top = 0;
+  for (let i = 0; i < G.count; i++) {
+    const o = i * STRIDE, d = Math.hypot(G.array[o] - eye().x - origin.x, G.array[o + 2] - eye().z - origin.z);
+    if (i && d > sorted + 1) top = -Infinity;
+    sorted = d; top = Math.max(top, G.array[o + 1]);
+  }
+  ok('storm heads are painted back to front, and one is a colossus', top > 3500, `tallest ${top.toFixed(0)}`);
+}
+
+/* ---- weather the flight can turn up and down ---- */
+{
+  P.resetPose(); place(300, 20, -700); settle();
+  const s = dbg().shared, fair = [scene.fog.color.getHex(), s.uTint.value.getHex()];
+  ok('nobody has asked for weather and there is none', dbg().mood.menace === 0 && dbg().mood.wind === 0);
+  const lum = c => c.r + c.g + c.b;
+  const was = lum(s.uTint.value);
+  setWeather({ menace: 1, wind: 1, dir: { x: 3, y: 0, z: 0 } });
+  updateSky(1 / 60, true, 1);
+  ok('it comes over by degrees', dbg().mood.menace < 0.05);
+  let strikes = 0, lit = false, brightest = 0;
+  for (let i = 0; i < 60 * 60; i++) {
+    updateSky(1 / 60, true, 1);
+    const w = s.uBolt.value.w;
+    if (w > 0.01 && !lit) strikes++;
+    lit = w > 0.01; brightest = Math.max(brightest, w);
+  }
+  ok('drifter country is darker', lum(s.uTint.value) < was * 0.75, `${(lum(s.uTint.value) / was).toFixed(2)} of the light`);
+  ok('and no harder to see through', scene.fog.density === D.SKY.fogDensity);
+  ok('with lightning now and then and never a strobe', strikes > 8 && strikes < 90, `${strikes} swells in a minute`);
+  ok('the wind blows the way it was told', dbg().mood.blow.x > D.SKY.gust.speed * 0.95 && Math.abs(dbg().mood.blow.z) < 1e-6);
+  setWeather({ menace: 0, wind: 0 });
+  for (let i = 0; i < 60 * 20; i++) updateSky(1 / 60, true, 1);
+  settle();
+  ok('and it all goes away again', dbg().mood.menace === 0 && dbg().mood.wind === 0 && s.uBolt.value.w === 0
+    && scene.fog.color.getHex() === fair[0] && s.uTint.value.getHex() === fair[1]);
+
+  const R = () => dbg().rivers;
+  ok('there are no rivers until there are', !R().mesh.visible);
+  const course = [[-900, 50, -2900], [200, -10, -2300], [1200, 40, -2000]].map(p => new THREE.Vector3(...p));
+  setRivers([course, [course[0]], []]);
+  const { mesh, array, stride } = R(), n = mesh.geometry.index.array.slice(0, mesh.geometry.drawRange.count);
+  let worst = 0;
+  const curve = new THREE.CatmullRomCurve3(course, false, 'centripetal').getSpacedPoints(400);
+  for (let i = 0; i < n.length; i += 97) {
+    const o = n[i] * stride;
+    worst = Math.max(worst, Math.min(...curve.map(p => Math.hypot(p.x - array[o], p.y - array[o + 1], p.z - array[o + 2]))));
+  }
+  ok('a river lies along the course it was given', mesh.visible && worst < D.SKY.rivers.radius + 10, `${worst.toFixed(0)} off at most`);
+  // Seven good long ones have to fit.
+  const long = Array.from({ length: 7 }, (_, i) => [0, 1, 2, 3].map(j => new THREE.Vector3(j * 1800, 0, i * 900)));
+  setRivers(long);
+  ok('there is room for seven rivers of five kilometres', R().dropped === 0, `${R().dropped} strands dropped`);
+  setRivers(null);
+  ok('and they can be taken away', !R().mesh.visible);
 }
 
 /* ---- the shaders, as far as arithmetic can read them ---- */

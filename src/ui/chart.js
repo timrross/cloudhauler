@@ -23,14 +23,15 @@
  * `stationRows`. Nothing else needs to know.
  */
 
-import { CHART, GOOD_NAME, LEG, ORE, ORE_KEYS, PLACES, STARS, STATIONS } from '../data.js';
+import { AIR, CHART, COUNTRY, GOOD_NAME, LEG, ORE, ORE_KEYS, PLACES, STARS, STATIONS, WIND } from '../data.js';
 import { S, boundFor, missionReady } from '../state.js';
 import { bestRound, plannedStops, sellPriceFresh, sellableCount, starsAt, toNextStar } from '../economy.js';
 import { on, emit } from '../bus.js';
 import { currentLeg, setCourse } from '../flight/leg.js';
-import { origin, wantedAt, mainOreAt, oreAt } from '../flight/places.js';
+import { origin, rivers, wantedAt, mainOreAt, oreAt } from '../flight/places.js';
+import { countryAhead, windTo } from '../flight/air.js';
 import { shipPos } from '../flight/pose.js';
-import { nav, bearingOf } from '../flight/nav.js';
+import { nav, bearingOf, wrapPi } from '../flight/nav.js';
 import { holdHands } from '../flight/input.js';
 import { $ } from './screens.js';
 import { goodMark, goodShape, oreLumps, starMarks } from './marks.js';
@@ -107,6 +108,8 @@ export function stationRows(name) {
   }
 
   rows.push({ key: 'known', text: PLACES[name].known, more: true });
+  const way = wayRow(name);
+  if (way) rows.push(way);
   rows.push(wantsRow(name, been));
 
   const main = ORE[mainOreAt(name)].name.toLowerCase();
@@ -127,6 +130,29 @@ export function stationRows(name) {
       html: goodMark(m.good) + job + ' <span class="' + (have >= m.qty ? 'done' : '') + '">(' + made + ')</span>' });
   }
   return rows;
+}
+
+/**
+ * What the air does to the trip: a wind worth riding, and drifter country
+ * lying across the straight way there. And the deep, for a dock that stands
+ * just over it. Nothing at all for a plain run.
+ */
+function wayRow(name) {
+  if (mooredAt(name)) return null;
+  const from = whereSheIs(), wind = windTo(from, name), wild = countryAhead(from, name);
+  const say = [];
+  if (wind) say.push(['wind', 'Ride ' + wind.name + ', ' + timeText(wind.seconds * LEG.forwardSpeed)]);
+  const chosen = S.byWind && S.course === name;
+  if (wild) say.push(['wild', 'Crosses ' + wild]);
+  if (PLACES[name].y < AIR.deepNear) say.push(['deep', 'The deep is close below, thick with rock']);
+  if (!say.length) return null;
+  return {
+    key: 'way', more: true, text: say.map(s => s[1]).join('. '),
+    // The wind is a thing to choose, and the rest only things to know.
+    html: say.map(s => s[0] === 'wind'
+      ? '<button type="button" class="way wind" data-ride="' + name + '" aria-pressed="' + chosen + '">' + s[1] + '</button>'
+      : '<span class="way ' + s[0] + '">' + s[1] + '</span>').join('')
+  };
 }
 
 /** What a dock is short of, and what it gives for one if she has been to see. */
@@ -177,6 +203,8 @@ export function createChart(host, onPick) {
   let order = '';
   /** The dock under the mouse or the keyboard. @type {string|null} */
   let looking = null;
+  /** From the planet to the map, for whatever is laid over it later. */
+  let spot = null;
 
   function makeRow(name) {
     const b = el('button', 'chartrow' + (name ? '' : ' none'));
@@ -187,12 +215,22 @@ export function createChart(host, onPick) {
     return b;
   }
 
-  function pick(name) {
+  function pick(name, byWind) {
     emit('ui:click', {});
-    if (!setCourse(name)) return;
+    if (!setCourse(name, byWind)) return;
     draw();
     onPick();
   }
+
+  // Pressed again, she goes straight there after all.
+  card.addEventListener('click', e => {
+    const ride = e.target.closest('[data-ride]');
+    if (!ride) return;
+    const name = ride.dataset.ride;
+    pick(name, !(S.byWind && S.course === name));
+    const again = card.querySelector('[data-ride]');
+    if (again) again.focus();
+  });
 
   function look(name) {
     if (name === looking) return;
@@ -203,7 +241,7 @@ export function createChart(host, onPick) {
   function paintLook() {
     const name = looking || S.course || (currentLeg() ? nearest() : S.at);
     card.innerHTML = lookHtml(name);
-    markLook(map, looking);
+    markLook(map, looking, name, spot);
     for (const n in rows) rows[n].classList.toggle('look', n === looking);
   }
 
@@ -273,7 +311,7 @@ export function createChart(host, onPick) {
 
   function resize() {
     holdHeight();
-    paintMap(map);
+    spot = paintMap(map) || spot;
     paintLook();
   }
 
@@ -320,10 +358,11 @@ function paintRow(b, name) {
  * Drawn at the box's own size in pixels rather than scaled to it, so the names
  * are the same size to read on a phone as on a desk.
  * @param {HTMLElement} box
+ * @returns {{px:Function, py:Function}|null} how a place on the planet is put on it
  */
 function paintMap(box) {
   const w = box.clientWidth, h = box.clientHeight;
-  if (w < 60 || h < 60) return;
+  if (w < 60 || h < 60) return null;
 
   const at = whereSheIs();
   const flying = !!currentLeg();
@@ -348,11 +387,13 @@ function paintMap(box) {
   const py = z => +(oy + z * k).toFixed(1);
 
   let s = '<svg' + (small ? ' class="small"' : '') + ' viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '">';
-  s += paintSky(w, h) + paintRocks(w, h, px, py, box.parentNode.id) + paintGrid(w, h, px, py);
+  const hx = px(at.x), hy = py(at.z);
+  const names = placeNames(px, py, k, w, h, small, terse, flying ? { x: hx, y: hy } : null);
+  const country = paintCountry(px, py, k, box.parentNode.id, small), winds = paintWinds(px, py, k, w, h, small, names, box.parentNode.id);
+  s += paintSky(w, h) + paintOre(px, py, k, box.parentNode.id) + paintGrid(w, h, px, py) + country.under + winds.under;
 
   // How far she gets in a minute, and in two. Worth more than a scale bar to
   // somebody who has never had to use one.
-  const hx = px(at.x), hy = py(at.z);
   for (let i = 1; i <= CHART.rings; i++) {
     const r = LEG.forwardSpeed * 60 * i * k;
     const at = terse ? null : ringSpot(hx, hy, r, w, h, px, py);
@@ -360,14 +401,18 @@ function paintMap(box) {
       + (at ? '<text class="cringlab" x="' + at.x.toFixed(1) + '" y="' + (at.y + 4).toFixed(1) + '">' + i + ' MIN</text>' : '');
   }
 
-  if (S.course && PLACES[S.course]) {
+  // Filled in by `markLook` as well, when there is a wind worth riding.
+  s += '<path class="cride" d=""/>';
+  // Going by a wind, that is the line, and the straight one is not where she will be.
+  if (S.course && PLACES[S.course] && !S.byWind) {
     const c = PLACES[S.course];
     s += '<line class="ccourse" x1="' + hx + '" y1="' + hy + '" x2="' + px(c.x) + '" y2="' + py(c.z) + '"/>';
   }
 
   // Filled in by `markLook`: the way round everything she has said she will do.
-  s += '<g class="croute"></g>' + paintRose(w - 34, 38) + (terse ? '' : paintKey(h));
-  for (let i = 0; i < STATIONS.length; i++) s += paintDock(STATIONS[i], px, py, w, small, terse, flying ? { x: hx, y: hy } : null);
+  // The names of things go on after every line that might run through them.
+  s += '<g class="croute"></g>' + country.names + winds.names + paintRose(w - 34, 38) + (terse ? '' : paintKey(h));
+  for (let i = 0; i < STATIONS.length; i++) s += paintDock(STATIONS[i], px, py, names[STATIONS[i]]);
 
   // Moored she is drawn facing the way she will cast off.
   let face = nav.heading;
@@ -376,44 +421,142 @@ function paintMap(box) {
     + '<path class="fin" d="M-8 15L0 4L8 15L0 11Z"/><ellipse rx="5" ry="12"/><path class="nose" d="M-4.6 -6Q-3 -12.6 0 -14Q3 -12.6 4.6 -6Z"/></g>';
 
   box.innerHTML = s + '</svg>';
+  return { px, py };
 }
 
 /**
- * The rock out there, strewn over the whole map in its own colours, so that
- * "the aetherite is up north" is a thing that can be seen. Each lump is what
- * `oreAt` would really give for that spot, and is the same lump every time.
+ * The colour of what there is most of near each dock, stronger the more of it
+ * there is, so that "the aetherite is up north" is a thing that can be seen.
+ * And under a dock that stands just over the deep, the dark.
  * `id` keeps the colours of the two charts apart: one that borrowed them from
  * the other would lose them whenever the other was not on the screen.
  */
-function paintRocks(w, h, px, py, id) {
-  const g = CHART.rockGap, k = px(1000) / 1000 - px(0) / 1000;
-  const d = ORE_KEYS.map(() => '');
-  // Under them, the colour of what there is most of near each dock, stronger
-  // the more of it there is.
-  let tint = '<defs>' + ORE_KEYS.map(o => '<radialGradient id="' + id + '_' + o + '"><stop offset="0" stop-color="' + ORE[o].ui
-    + '"/><stop offset="1" stop-color="' + ORE[o].ui + '" stop-opacity="0"/></radialGradient>').join('') + '</defs>';
+function paintOre(px, py, k, id) {
+  const fade = (name, colour) => '<radialGradient id="' + id + '_' + name + '"><stop offset="0" stop-color="' + colour
+    + '"/><stop offset="1" stop-color="' + colour + '" stop-opacity="0"/></radialGradient>';
+  const pool = (p, r, name, much) => '<circle cx="' + px(p.x) + '" cy="' + py(p.z) + '" r="' + (r * k).toFixed(1)
+    + '" fill="url(#' + id + '_' + name + ')" opacity="' + much.toFixed(2) + '"/>';
+  let s = '<defs>' + ORE_KEYS.map(o => fade(o, ORE[o].ui)).join('') + fade('deep', '#0b0712') + '</defs>';
   for (const n of STATIONS) {
     const p = PLACES[n], main = mainOreAt(n);
-    const share = p.ore[ORE_KEYS.indexOf(main)] / p.ore.reduce((a, b) => a + b);
-    tint += '<circle cx="' + px(p.x) + '" cy="' + py(p.z) + '" r="' + (CHART.tintReach * k).toFixed(1)
-      + '" fill="url(#' + id + '_' + main + ')" opacity="' + (CHART.tint * share).toFixed(2) + '"/>';
+    s += pool(p, CHART.tintReach, main, CHART.tint * p.ore[ORE_KEYS.indexOf(main)] / p.ore.reduce((x, y) => x + y));
   }
+  for (const n of STATIONS) if (PLACES[n].y < AIR.deepNear) s += pool(PLACES[n], CHART.deepReach, 'deep', 0.85);
+  return s;
+}
+
+/**
+ * Drifter country: red, hatched and named, with the rock that is thick in it
+ * strewn about. That is the reason to go in, so it is drawn nowhere else. Each
+ * lump is what `oreAt` would really give for that spot, and is the same lump
+ * every time.
+ * @returns {{under:string, names:string}} two layers, for lines to go between
+ */
+function paintCountry(px, py, k, id, small) {
+  const g = CHART.rockGap, d = ORE_KEYS.map(() => '');
+  let s = '<defs><pattern id="' + id + '_hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+    + '<path d="M0 0V7" class="chatch"/></pattern></defs>', names = '';
   const spot = { x: 0, y: 0, z: 0 };
-  const i0 = Math.floor(-px(0) / k / g), i1 = Math.ceil((w - px(0)) / k / g);
-  const j0 = Math.floor(-py(0) / k / g), j1 = Math.ceil((h - py(0)) / k / g);
-  // A course laid from very far off would be a map of nothing but rock.
-  if ((i1 - i0) * (j1 - j0) > 3000) return tint;
-  for (let i = i0; i <= i1; i++) {
-    for (let j = j0; j <= j1; j++) {
-      const x = (i + 0.9 * dice(i, j, 1)) * g, z = (j + 0.9 * dice(i, j, 2)) * g;
-      spot.x = x - origin.x; spot.z = z - origin.z;
-      const r = 1.8 + dice(i, j, 4) * 2.2;
-      d[ORE_KEYS.indexOf(oreAt(spot, dice(i, j, 3)))] += 'M' + (px(x) - r).toFixed(1) + ' ' + py(z)
-        + 'l' + r.toFixed(1) + ' ' + (-r).toFixed(1) + 'l' + (r * 1.2).toFixed(1) + ' ' + (r * 0.7).toFixed(1)
-        + 'l' + (-r * 0.5).toFixed(1) + ' ' + (r * 1.3).toFixed(1) + 'z';
+  for (const c of COUNTRY) {
+    const x = px(c.x), y = py(c.z), r = (c.r * k).toFixed(1);
+    s += '<circle class="ccountry" cx="' + x + '" cy="' + y + '" r="' + r + '"/>'
+      + '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="url(#' + id + '_hatch)"/>';
+    const lines = countryLines(c, k, small), wide = lines.length > 1;
+    names += lines.map((line, i) => '<text class="cwild" x="' + x + '" y="' + (y + (wide ? i * 11 - 1 : 4)).toFixed(1) + '">' + line + '</text>').join('');
+    for (let i = Math.floor((c.x - c.r) / g); i * g < c.x + c.r; i++) {
+      for (let j = Math.floor((c.z - c.r) / g); j * g < c.z + c.r; j++) {
+        const wx = (i + 0.9 * dice(i, j, 1)) * g, wz = (j + 0.9 * dice(i, j, 2)) * g;
+        // Inside the line, and not under the name.
+        if (Math.hypot(wx - c.x, wz - c.z) > c.r * 0.88 || Math.abs(wz - c.z) * k < (wide ? 16 : 11)) continue;
+        spot.x = wx - origin.x; spot.z = wz - origin.z;
+        const z = 1.8 + dice(i, j, 4) * 2;
+        d[ORE_KEYS.indexOf(oreAt(spot, dice(i, j, 3)))] += 'M' + (px(wx) - z).toFixed(1) + ' ' + py(wz)
+          + 'l' + z.toFixed(1) + ' ' + (-z).toFixed(1) + 'l' + (z * 1.2).toFixed(1) + ' ' + (z * 0.7).toFixed(1)
+          + 'l' + (-z * 0.5).toFixed(1) + ' ' + (z * 1.3).toFixed(1) + 'z';
+      }
     }
   }
-  return tint + ORE_KEYS.map((o, i) => '<path class="crock" fill="' + ORE[o].ui + '" d="' + d[i] + '"/>').join('');
+  return { under: s + ORE_KEYS.map((o, i) => '<path class="crock" fill="' + ORE[o].ui + '" d="' + d[i] + '"/>').join(''), names };
+}
+
+/** A country's name, in two lines when it is wider than the patch, which on a phone it can be. */
+function countryLines(c, k, small) {
+  const name = c.name.toUpperCase(), cut = name.lastIndexOf(' ');
+  return name.length * (small ? 5.6 : 7.4) > c.r * k * 2 + 8 ? [name.slice(0, cut), name.slice(cut + 1)] : [name];
+}
+
+/** A line through places on the planet. */
+function lineOf(points, px, py) {
+  return 'M' + points.map(p => px(p.x) + ' ' + py(p.z)).join('L');
+}
+
+/**
+ * The winds: a pale river, dashes running down it the way it blows, arrow
+ * heads for a picture that is not moving, and its name along it.
+ * @returns {{under:string, names:string}} two layers, for lines to go between
+ */
+function paintWinds(px, py, k, w, h, small, docks, id) {
+  let s = '', names = '';
+  for (const r of rivers) {
+    const d = lineOf(r.points, px, py), n = r.points.length;
+    s += '<path class="cwind" stroke-width="' + Math.max(7, WIND.edge * 2 * k).toFixed(1) + '" d="' + d + '"/><path class="cflow" d="' + d + '"/>';
+    // Its name, smaller if it must be, and on a phone, where there may be no
+    // stretch of it long enough between two docks, at least what it is.
+    let name = r.name.toUpperCase(), tight = small, at = nameSpot(r.points, name.length * (small ? 5.2 : 7.2), px, py, w, h, docks);
+    if (at.room <= 1 && !small) { tight = true; at = nameSpot(r.points, name.length * 5.2, px, py, w, h, docks); }
+    if (at.room <= 1) { tight = true; name = 'WIND'; at = nameSpot(r.points, name.length * 5.2, px, py, w, h, docks); }
+    // An arrow head every so often, but not on a dock and not on the name.
+    const every = Math.max(4, Math.round(CHART.arrowGap / WIND.step));
+    for (let i = Math.round(every / 2); i < n - 1; i += every) {
+      const p = r.points[i], q = r.points[i + 1], x = px(p.x), y = py(p.z);
+      if (Math.hypot(x - at.x, y - at.y) < name.length * 3.6 + 8) continue;
+      if (dockRoom(x, y, px, py, docks) < 7) continue;
+      s += '<path class="chead" transform="translate(' + x + ' ' + y + ') rotate(' + (Math.atan2(q.z - p.z, q.x - p.x) * 180 / Math.PI).toFixed(0) + ')" d="M-4 -5L4 0L-4 5"/>';
+    }
+    if (at.room > 1) {
+      const lie = id + '_wind' + rivers.indexOf(r);
+      names += '<path id="' + lie + '" fill="none" d="' + lineOf(at.points, px, py) + '"/><text class="cwindname' + (tight ? ' tight' : '') + '" dy="4"><textPath href="#' + lie + '" startOffset="50%">' + name + '</textPath></text>';
+    }
+  }
+  return { under: s, names };
+}
+
+/** How far a spot on the map is from the nearest dock's marks and name, pixels. */
+function dockRoom(x, y, px, py, docks) {
+  const off = b => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]));
+  let room = 60;
+  for (const n of STATIONS) room = Math.min(room, off(markBox(n, px, py)), off(docks[n].box));
+  return room;
+}
+
+/**
+ * Where along a wind to write its name: the stretch with the most room round it.
+ * The name is bent to the river, so a gentle curve will do and a sharp one will not.
+ * @param {number} long how wide the name is, pixels
+ * @returns {{x:number, y:number, room:number, points:Array}} its middle, how much
+ *   room there is round it, and the stretch, turned so that it reads left to right
+ */
+function nameSpot(points, long, px, py, w, h, docks) {
+  const best = { x: -99, y: -99, room: 0, points: [] };
+  for (let a = 0; a < points.length; a++) {
+    let b = a, far = 0, room = 60;
+    for (; far < long && b < points.length; b++) {
+      const x = px(points[b].x), y = py(points[b].z);
+      if (b > a) far += Math.hypot(x - px(points[b - 1].x), y - py(points[b - 1].z));
+      // Half its own height off the line to either side, and clear of the edges, the compass and the key.
+      room = Math.min(room, dockRoom(x, y, px, py, docks) - 4, x - 6, w - 6 - x, y - 10, h - 24 - y, Math.hypot(Math.max(0, w - 60 - x), Math.max(0, y - 66)));
+      for (const c of COUNTRY) room = Math.min(room, Math.hypot(x - px(c.x), y - py(c.z)) - (px(c.r) - px(0)) - 4);
+      if (room <= best.room) break;
+    }
+    if (far < long || room <= best.room) continue;
+    const run = points.slice(a, b), mid = run[run.length >> 1], from = run[0], to = run[run.length - 1];
+    // How far round it goes from one end to the other.
+    const turn = (p, q, r, s) => Math.abs(wrapPi(Math.atan2(q.z - p.z, q.x - p.x) - Math.atan2(s.z - r.z, s.x - r.x)));
+    if (turn(from, run[1], run[run.length - 2], to) > 1) continue;
+    best.x = px(mid.x); best.y = py(mid.z); best.room = room;
+    best.points = to.x < from.x ? run.reverse() : run;
+  }
+  return best;
 }
 
 /** The same number between 0 and 1 for the same square, every time. */
@@ -437,18 +580,23 @@ function paintKey(h) {
  * everywhere she is already bound. Written into the map that is there rather
  * than drawing a new one, because the mouse is on it.
  * @param {HTMLElement} box @param {string|null} name
+ * @param {string} told the dock the card is about, looked at or not. If there is
+ *   a wind worth riding to it, the stretch to ride is lit.
+ * @param {{px:Function, py:Function}|null} spot
  */
-function markLook(box, name) {
+function markLook(box, name, told, spot) {
   const route = box.querySelector('.croute');
   if (!route) return;
+  const ride = box.querySelector('.cride'), wind = spot && !mooredAt(told) ? windTo(whereSheIs(), told) : null;
+  ride.setAttribute('d', wind ? lineOf(wind.points, spot.px, spot.py) : '');
   box.querySelectorAll('.cdock').forEach(d => d.classList.toggle('look', d.getAttribute('data-look') === name));
   const stops = plannedStops();
   if (name && !mooredAt(name) && stops.indexOf(name) < 0) stops.push(name);
   // One stop that is her course has its own line already.
   if (!stops.length || (stops.length === 1 && stops[0] === S.course)) { route.innerHTML = ''; return; }
-  const spot = n => box.querySelector('.cdock[data-look="' + n + '"]').getAttribute('data-at');
+  const dockAt = n => box.querySelector('.cdock[data-look="' + n + '"]').getAttribute('data-at');
   route.innerHTML = '<path d="M' + box.querySelector('.cship').getAttribute('data-at') + 'L'
-    + bestRound(stops, n => howFar(n) / LEG.forwardSpeed).order.map(spot).join('L') + '"/>';
+    + bestRound(stops, n => howFar(n) / LEG.forwardSpeed).order.map(dockAt).join('L') + '"/>';
 }
 
 /** Bands of cloud, the way the giant wears them. The same ones every time. */
@@ -489,26 +637,74 @@ function ringSpot(hx, hy, r, w, h, px, py) {
     if (x < 26 || x > w - 26 || y < 16 || y > h - 30 || (x > w - 80 && y < 80)) continue;
     // A dock's middle, for this, is between its ring and its name, and names
     // are wide, so across counts for less than down.
-    const gap = Math.min(...STATIONS.map(n => Math.hypot((x - px(PLACES[n].x)) * 0.6, y - py(PLACES[n].z) - 14)));
+    const gap = Math.min(...STATIONS.map(n => Math.hypot((x - px(PLACES[n].x)) * 0.6, y - py(PLACES[n].z) - 14)),
+      ...COUNTRY.map(c => Math.hypot(x - px(c.x), y - py(c.z)) - (px(c.r) - px(0)) + 6));
     if (gap > most) { most = gap; best = { x, y }; }
   }
   return best;
 }
 
+/** The room a dock's ring takes up on the map, with the crates it wants beside it. */
+function markBox(name, px, py) {
+  const x = px(PLACES[name].x), y = py(PLACES[name].z);
+  return [x - 11, y - 11, x + 14 + wantedAt(name).length * 15, y + 11];
+}
+
+/** Do two boxes run into each other, and by how much. Each is [left, top, right, bottom]. */
+function clash(a, b) {
+  return Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+}
+
+/**
+ * Where each dock's name goes: under it if there is room there, and if not then
+ * over it, or before it, or a little lower. Docks stand closer together on a phone than their
+ * names are long, and she may be lying right across one of them.
+ * @returns {Record<string, {x:number, y:number, half:number, timed:boolean, box:number[]}>}
+ *   from the dock's own middle, whether there is a time to go under the name,
+ *   and the room the two take up on the map
+ */
+function placeNames(px, py, k, w, h, small, terse, ship) {
+  const at = {}, taken = [];
+  const spots = STATIONS.map(n => ({ n, x: px(PLACES[n].x), y: py(PLACES[n].z), here: mooredAt(n) }));
+  // Rings, the crates beside them and any hung over them, and her.
+  for (const d of spots) {
+    taken.push(markBox(d.n, px, py));
+    if (boundFor(d.n)) taken.push([d.x - 8, d.y - (d.here ? 34 : 26), d.x + 8, d.y - 11]);
+  }
+  for (const c of COUNTRY) {
+    const lines = countryLines(c, k, small), half = Math.max(...lines.map(l => l.length)) * (small ? 2.7 : 3.5), y = py(c.z);
+    taken.push([px(c.x) - half, y - (lines.length > 1 ? 10 : 5), px(c.x) + half, y + (lines.length > 1 ? 11 : 5)]);
+  }
+  if (ship) taken.push([ship.x - 13, ship.y - 15, ship.x + 13, ship.y + 17]);
+  for (const d of spots) {
+    // A name near the edge leans in from it rather than running off the map.
+    const half = d.n.length * (small ? 3.4 : 3.9) + 3, timed = !terse && !(d.here && small);
+    const under = Math.max(half, Math.min(w - half, d.x)) - d.x, tall = timed ? 26 : 13, low = d.here ? 30 : 23;
+    let best = Infinity;
+    for (const [x, y] of [[under, low], [under, (d.here ? -24 : -18) - tall + 13], [-half - 13, 5], [under, low + 10], [under, low + 20]]) {
+      const box = [d.x + x - half, d.y + y - 11, d.x + x + half, d.y + y - 11 + tall];
+      let bad = box[0] < 0 || box[1] < 0 || box[3] > h ? 1e4 : 0;
+      for (const t of taken) bad += clash(box, t);
+      if (bad >= best) continue;
+      best = bad;
+      at[d.n] = { x, y, timed, half, box };
+      if (!bad) break;
+    }
+    taken.push(at[d.n].box);
+  }
+  return at;
+}
+
 /** One dock: a ring, filled in once she has been there, and its name. */
-function paintDock(name, px, py, w, small, terse, ship) {
+function paintDock(name, px, py, put) {
   const p = PLACES[name], x = px(p.x), y = py(p.z);
   const here = mooredAt(name), up = here ? 0 : higherBy(name);
   const cls = 'cdock' + (S.visited.indexOf(name) >= 0 ? ' been' : '')
     + (S.course === name ? ' course' : '') + (here ? ' here' : '');
-  // A name near the edge leans in from it rather than running off the map.
-  const half = name.length * (small ? 3.4 : 3.9) + 4;
-  const tx = Math.max(half, Math.min(w - half, x)) - x;
-  // Its name goes on the far side of her when she is lying across where it was.
-  const over = !!ship && Math.abs(ship.x - x - tx) < half + 8 && ship.y > y + 2 && ship.y < y + 44;
+  const half = put.half + 1, tx = put.x, top = Math.min(-20, put.y - 14);
   let s = '<g class="' + cls + '" transform="translate(' + x + ' ' + y + ')"'
     + ' data-look="' + name + '" data-at="' + x + ' ' + y + '"' + (here ? '' : ' data-station="' + name + '"') + '>'
-    + '<rect class="hit" x="' + (tx - half) + '" y="-20" width="' + half * 2 + '" height="60"/>'
+    + '<rect class="hit" x="' + (tx - half) + '" y="' + top + '" width="' + half * 2 + '" height="' + (Math.max(40, put.y + 17) - top) + '"/>'
     + '<circle class="rim" r="' + (here ? 17 : 9) + '"/><circle class="hub" r="' + (here ? 0 : 4) + '"/>';
   if (boundFor(name)) {
     // The crates she owes them, hung over the dock, green once they are aboard.
@@ -525,8 +721,8 @@ function paintDock(name, px, py, w, small, terse, ship) {
       + '<circle class="disc" r="9"/>' + goodShape(g) + '</g>').join('');
     if (stars) s += '<text class="cstar" x="' + -out + '" y="4">' + '\u2605'.repeat(stars) + '</text>';
   }
-  s += '<text class="nm" x="' + tx + '" y="' + (over ? (ship.y - y + 29).toFixed(1) : here ? 30 : 23) + '">' + name.toUpperCase() + '</text>'
-    + (over || terse || (here && small) ? '' : '<text class="tm" x="' + tx + '" y="' + (here ? 44 : 36) + '">'
+  s += '<text class="nm" x="' + tx + '" y="' + put.y + '">' + name.toUpperCase() + '</text>'
+    + (!put.timed ? '' : '<text class="tm" x="' + tx + '" y="' + (put.y + 13) + '">'
     + (here ? 'YOU ARE HERE' : (up ? (up > 0 ? '\u25B2 ' : '\u25BC ') : '') + timeText(howFar(name))) + '</text>');
   return s + '</g>';
 }
@@ -612,7 +808,7 @@ export function closeChart() {
 }
 
 function paintFlying() {
-  $('chart_go').textContent = S.course ? 'FLY ON TO ' + S.course.toUpperCase() : 'FLY ON';
+  $('chart_go').textContent = S.course ? 'FLY ON TO ' + S.course.toUpperCase() + (S.byWind ? ' BY THE WIND' : '') : 'FLY ON';
 }
 
 /** Swap the tow button for the question, or back. @param {boolean} asking */

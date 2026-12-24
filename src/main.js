@@ -5,7 +5,7 @@
  * and only this module changes it.
  */
 
-import { MAX_DELTA, ORE, GOOD_NAME, SHIP } from './data.js';
+import { LEG, MAX_DELTA, ORE, GOOD_NAME, SHIP } from './data.js';
 import { S } from './state.js';
 import { on, emit } from './bus.js';
 import { loadGame, saveGame, writeSave, saveAvailable, clearSave, stopSaving } from './save.js';
@@ -13,7 +13,7 @@ import { rollJobs, resetFlightWork, sanitiseState } from './economy.js';
 import { initAudio } from './audio.js';
 
 import { initScene, renderer, scene, camera } from './scene/setup.js';
-import { buildSky, updateSky } from './scene/sky.js';
+import { buildSky, updateSky, setWeather, setRivers, skyDebug } from './scene/sky.js';
 import { buildShip, spinProps, moveFlaps, setThrust, idleFloat } from './scene/ship.js';
 import { buildCockpit, updateCockpit } from './scene/cockpit.js';
 import { buildStation, updateStation } from './scene/station.js';
@@ -23,6 +23,7 @@ import { buildFx } from './scene/fx.js';
 import { buildBeam, updateBeam, hideBeam } from './scene/beam.js';
 import { buildReticle, updateReticle, resetReticle } from './scene/reticle.js';
 import { buildPost, renderPost } from './scene/post.js';
+import { buildSights, updateSights, hideSights } from './scene/sights.js';
 import { warmStep, finishWarming, warmLeft } from './scene/warm.js';
 import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
@@ -30,10 +31,13 @@ import { initInput, releaseAll, clearPointerAim } from './flight/input.js';
 import { startLeg, endLeg, currentLeg, setCourse } from './flight/leg.js';
 import * as pose from './flight/pose.js';
 import * as places from './flight/places.js';
-import { stepFlight, resetFlight, setLegEndHandler, airspeed, throttleFrac, beam, callTow } from './flight/update.js';
+import { sights } from './flight/sights.js';
+import { distanceWords } from './flight/guide.js';
+import { nextNews } from './flight/air.js';
+import { stepFlight, resetFlight, setLegEndHandler, airspeed, groundSpeed, throttleFrac, beam, callTow } from './flight/update.js';
 
-import { $, show, setHud, toast, hitFlash } from './ui/screens.js';
-import { syncHUD, resetHUD } from './ui/hud.js';
+import { $, show, setHud, toast, radio, hitFlash } from './ui/screens.js';
+import { syncHUD, resetHUD, newsFits } from './ui/hud.js';
 import { initWorkshop, syncWorkshop } from './ui/workshop.js';
 import { initChart, isChartOpen } from './ui/chart.js';
 import { renderDock, setCastOffHandler } from './ui/dock.js';
@@ -53,11 +57,13 @@ let chartFrames = 0;
 function boot() {
   initScene(document.body);
   buildSky();
+  setRivers(places.rivers.map(w => w.points));
   buildShip();
   buildCockpit();
   buildStation();
   buildWaypoint();
   buildThreats();
+  buildSights();
   buildBeam();
   buildFx();
   buildReticle();
@@ -67,7 +73,7 @@ function boot() {
   // A pure subscriber. It listens to the bus and owns its own mute control.
   // The airspeed is handed to it because the engine note is built on it, and
   // audio is not allowed to reach into the flight simulation for anything.
-  initAudio({ airspeed: throttleFrac, beam: () => beam });
+  initAudio({ airspeed: throttleFrac, beam: () => beam, leg: currentLeg });
 
   wireBus();
   wireScreens();
@@ -102,7 +108,8 @@ function boot() {
   // harmless in the shipped build.
   window.CH = {
     S, scene, camera, renderer, warmLeft, bus: { on, emit }, tutorial: Tutorial,
-    leg: currentLeg, airspeed, throttleFrac, setCourse, callTow, pose, places
+    leg: currentLeg, airspeed, throttleFrac, setCourse, callTow, pose, places, sights,
+    sky: { setWeather, setRivers, skyDebug }
   };
 
   emit('boot', {});
@@ -158,6 +165,20 @@ function finishLeg(crashed) {
    LOOP
    ============================================================ */
 
+const air = { menace: 0, wind: 0, dir: null };
+
+/**
+ * What the air round her is like, for the sky to show. The flight knows where
+ * the drifters and the winds are, and the sky only what a bad place looks like.
+ */
+function tellSky() {
+  const leg = S.mode === 'flight' ? currentLeg() : null;
+  air.menace = leg ? Math.max(leg.danger, leg.pressure * 0.6) : 0;
+  air.wind = leg ? leg.wind : 0;
+  air.dir = air.wind > 0 ? places.windAt(pose.shipPos).way : null;
+  setWeather(air);
+}
+
 function tick() {
   const now = performance.now();
   // Clamped, so a tab that was backgrounded does not teleport the world.
@@ -192,7 +213,9 @@ function tick() {
     if (!paused) stepFlight(dt, t);
     // stepFlight may have ended the leg, in which case we are no longer flying.
     if (S.mode === 'flight' && !paused) {
-      syncHUD(currentLeg(), throttleFrac());
+      syncHUD(currentLeg(), groundSpeed() / LEG.forwardSpeed);
+      const news = nextNews(currentLeg(), dt, newsFits);
+      if (news) toast(news.msg, news.tone);
       syncWorkshop();
     }
   } else {
@@ -206,6 +229,7 @@ function tick() {
   // flight step, so they sit on where things are now, and read again from
   // the mode because that step may have ended the leg.
   if (S.mode === 'flight') updateThreats(t); else hideThreats();
+  if (S.mode === 'flight') updateSights(t, sights, currentLeg(), distanceWords); else hideSights();
   // The mining beam, drawn from what the flight step says it is doing.
   if (S.mode === 'flight') updateBeam(t); else hideBeam();
   // The cross, on the place the flight step says the tools are pointing at.
@@ -227,6 +251,7 @@ function tick() {
    * It reads her AIRSPEED, not the throttle lever: no way on, no vapour
    * tearing past the glass.
    */
+  tellSky();
   updateSky(dt, S.mode === 'flight' && !paused, throttleFrac());
 
   // While there is nothing to fly, have the next leg's things ready.
@@ -254,7 +279,29 @@ function wireBus() {
 
   /* Player facing feedback. Gameplay emits facts, the UI decides the words. */
 
-  on('wave:start', p => toast(p.boss ? 'ORE BARGE AHEAD' : 'WAVE ' + p.wave + ' INBOUND', 'bad'));
+  on('wave:start', p => toast(
+    p.raid === 'trap' ? 'IT IS A TRAP, DRIFTERS BEHIND IT'
+      : p.raid === 'rescue' ? 'SEE THE DRIFTERS OFF'
+        : p.boss ? 'ORE BARGE AHEAD' : 'WAVE ' + p.wave + ' INBOUND', 'bad'));
+
+  /* Things met on the way. See flight/sights.js. */
+
+  on('sight:near', p => {
+    if (p.kind === 'wreck') toast('A WRECK, CRATES ADRIFT');
+    else if (p.kind === 'distress') toast('A SHIP IN TROUBLE');
+    else if (p.kind === 'lode') toast('A MOTHER LODE', 'good');
+  });
+
+  on('sight:take', p => {
+    const got = p.good ? 'A ' + GOOD_NAME[p.good].toUpperCase()
+      : p.ore ? '+' + p.amount + ' ' + ORE[p.ore].name.toUpperCase() : '+' + p.scrip + ' SCRIP';
+    toast(p.left ? got : got + ', THAT IS ALL OF IT', 'good');
+  });
+
+  on('sight:done', p => { if (p.pay) toast('THANK YOU! +' + p.pay + ' SCRIP', 'good'); });
+
+  on('sight:hail', p => radio(p.from, p.words));
+  on('leg:end', () => radio(''));
 
   // Bringing a barge down usually clears the sky in the same frame, and the
   // news about the cargo is the news worth having, so it is not talked over.
@@ -269,7 +316,10 @@ function wireBus() {
 
   on('hold:full', () => toast('HOLD FULL'));
 
-  on('ship:damage', () => hitFlash());
+  on('ship:damage', p => {
+    hitFlash();
+    if (p.source === 'pressure') toast('THE DEEP TOOK A PLATE, CLIMB', 'bad');
+  });
 
   // Chunks are the one hazard the game also asks the player to fly at, so the
   // first one that lines up with the ship gets said out loud, once a leg.

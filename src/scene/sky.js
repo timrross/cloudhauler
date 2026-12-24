@@ -7,10 +7,13 @@
  * in, the order they are drawn in, and the few things they all share.
  *
  *   sky/noise.js       the seeded dice, and the one baked table of noise
+ *   sky/puffs.js       the ragged clumps every cloud is heaped up from
  *   sky/field.js       where the decks are, where the cloud is, and the wind
  *   sky/atmosphere.js  the dome, and the fog that matches it
  *   sky/decks.js       the floor and ceiling of cloud
  *   sky/formations.js  banks, towers, wisps, and the storm heads far off
+ *   sky/weather.js     menace and wind, which the flight may turn up and down
+ *   sky/rivers.js      streaks of vapour along the rivers of fast air
  *   sky/motes.js       the specks close to the eye that make speed visible
  *
  * No image assets and no network: every texture is painted or baked here.
@@ -22,6 +25,7 @@ import { scene, camera, skyTier } from './setup.js';
 import { shipPos, shipFwd } from '../flight/pose.js';
 import { origin } from '../flight/places.js';
 import { bakeNoise, noiseTexture } from './sky/noise.js';
+import { puffTexture } from './sky/puffs.js';
 import {
   shared, drift, shift, advanceWind, placeWeather, airAt, clearTheDocks,
   deckBelow, deckHeight, deckCover, deckDensity, deckThreshold, keepClear
@@ -31,6 +35,8 @@ import { buildDecks, updateDecks, decksShowing } from './sky/decks.js';
 import {
   buildFormations, updateFormations, formationVeil, formationDebug
 } from './sky/formations.js';
+import { mood, setWeather, updateWeather, darken } from './sky/weather.js';
+import { buildRivers, setRivers, updateRivers, riverDebug } from './sky/rivers.js';
 import { buildMotes, updateMotes, moteOffset, moteCount } from './sky/motes.js';
 
 /**
@@ -51,9 +57,10 @@ import { buildMotes, updateMotes, moteOffset, moteCount } from './sky/motes.js';
 let backdrop = null;
 /** The dome: the high ceiling and the light. */
 let giant = null;
+/** The sun, which goes in behind bad weather. */
+let sun = null;
 /** The wash that closes in when she is inside cloud. */
 let veilShell = null;
-/** Where the nearest dock is. */
 /** Whether three's fog was given a direction. */
 let fogDirected = false;
 
@@ -70,6 +77,13 @@ let fogDirected = false;
  * @type {THREE.Vector3}
  */
 const EYE = new THREE.Vector3();
+
+/**
+ * For the flight to drive. `setWeather({ menace, wind, dir })` may be called
+ * every frame with one object kept for the purpose. `setRivers` is for when
+ * the rivers change. Both do nothing until they are called.
+ */
+export { setWeather, setRivers };
 
 /** Read the eye for this frame, falling back to the hull before there is one. */
 function syncEye() {
@@ -91,6 +105,7 @@ const scratch = new THREE.Color();
 const LIT = new THREE.Color(SKY.cloud.lit).multiplyScalar(SKY.cloud.litGain);
 const SHADE = new THREE.Color(SKY.cloud.shade);
 const UNDER = new THREE.Color(SKY.cloud.under);
+const DEEP = new THREE.Color(SKY.cloud.deep);
 const HORIZON = new THREE.Color(SKY.air.lineColour);
 
 /** Watched, not sampled once, so changing the setting takes effect at once. */
@@ -135,7 +150,7 @@ export function skyDebug() {
     fogAnchorsPresent: fogAnchorsPresent(),
     drift, shift, decks: decksShowing(), deckHeight, deckBelow, deckCover, deckDensity,
     deckThreshold, keepClear, shared, airAt,
-    formations: formationDebug(),
+    formations: formationDebug(), mood, rivers: riverDebug(),
     moteOffset, moteCount
   };
 }
@@ -151,6 +166,65 @@ function hazeOut(colour) {
   return shared.uHazeOut.value.copy(colour).convertLinearToSRGB();
 }
 
+/**
+ * What the veil is made of: cloud, and not a coat of paint.
+ *
+ * Painted one even colour, being inside a deck was a blank page, with nothing
+ * to say she was moving or even that this was cloud. So it is thick in some
+ * places and thin in others. The pattern is looked up from where each spot of
+ * the shell is ON THE PLANET, so the thick places go by as she does.
+ */
+function veilMaterial() {
+  const V = SKY.veil;
+  return new THREE.ShaderMaterial({
+    name: 'SkyVeil',
+    defines: skyTier === 'lite' ? { LITE: 1 } : {},
+    uniforms: {
+      uNoise: shared.uNoise,
+      uShift: shared.uShift,
+      uShade: shared.uShade,
+      uColour: { value: new THREE.Color(V.colour) },
+      uOpacity: { value: 0 },
+      /** turns of the noise a unit, how uneven it is, how dark the thick of it */
+      uBillow: { value: new THREE.Vector3(1 / V.billow, V.uneven, V.dark) }
+    },
+    vertexShader: /* glsl */`
+      uniform vec3 uShift;
+      varying vec3 vField;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vField = world.xyz - uShift;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uNoise;
+      uniform vec3 uShade;
+      uniform vec3 uColour;
+      uniform float uOpacity;
+      uniform vec3 uBillow;
+      varying vec3 vField;
+      void main() {
+        vec3 p = vField * uBillow.x;
+        float broad = texture2D(uNoise, vec2(p.x * 0.8 + p.z * 0.6, p.y * 1.6 + p.z * 0.2)).r;
+        float lumps = broad;
+        #ifndef LITE
+          lumps = texture2D(uNoise, vec2(p.z * 0.9 - p.x * 0.5, p.y * 1.3 - p.x * 0.4) * 1.7 + 0.3).g;
+        #endif
+        float thick = smoothstep(0.25, 0.75, broad * 0.6 + lumps * 0.4);
+        gl_FragColor = vec4(mix(uColour, uShade, (1.0 - thick) * uBillow.z), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        gl_FragColor.a = uOpacity * (1.0 - uBillow.y * (1.0 - thick));
+      }
+    `,
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    fog: false
+  });
+}
+
 /** Build the sky. Call once, before anything is drawn. */
 export function buildSky() {
   // Before the first frame, because a shader is built from three's table of
@@ -160,6 +234,7 @@ export function buildSky() {
   const tier = skyTier === 'lite' ? 'lite' : 'full';
 
   shared.uNoise.value = noiseTexture(bakeNoise(SKY.seed), SKY.tiers[tier].sharp);
+  shared.uPuffs.value = puffTexture(SKY.seed);
   shared.uSunDir.value.set(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z).normalize();
   hazeOut(fogBase);
 
@@ -171,7 +246,7 @@ export function buildSky() {
   giant = makeDome();
   backdrop.add(giant);
 
-  const sun = new THREE.Sprite(new THREE.SpriteMaterial({
+  sun = new THREE.Sprite(new THREE.SpriteMaterial({
     map: sunTexture(),
     color: SKY.sunColour,
     transparent: true,
@@ -200,6 +275,7 @@ export function buildSky() {
   for (let i = 0; i < sheets.length; i++) scene.add(sheets[i]);
   scene.add(layers[1]);
   scene.add(layers[2]);
+  scene.add(buildRivers(tier));
   scene.add(buildMotes(tier));
 
   /*
@@ -212,14 +288,7 @@ export function buildSky() {
    */
   veilShell = new THREE.Mesh(
     new THREE.SphereGeometry(SKY.puff.clearRange, 20, 12),
-    new THREE.MeshBasicMaterial({
-      color: SKY.veil.colour,
-      transparent: true,
-      opacity: 0,
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false
-    })
+    veilMaterial()
   );
   veilShell.renderOrder = -2;
   veilShell.visible = false;
@@ -266,6 +335,9 @@ export function updateSky(dt, flying, speedFrac) {
   advanceWind(dt);
   placeWeather();
 
+  updateWeather(dt, reduceMotion);
+  updateRivers(dt, mood.wind, reduceMotion);
+
   // The far distance keeps the VIEWER company but never turns with her.
   if (backdrop) backdrop.position.copy(EYE);
 
@@ -279,12 +351,18 @@ export function updateSky(dt, flying, speedFrac) {
   // The colour of the air where she is on the planet.
   const tint = shared.uTint.value;
   airAt(EYE.x + origin.x, EYE.y + origin.y, EYE.z + origin.z, fogBase, tint);
-  shared.uLit.value.copy(LIT).multiply(tint);
+  darken(fogBase, tint);
+  if (sun) sun.material.opacity = 1 - mood.menace * SKY.menace.sunLost;
+  // Bad weather draws the light and the dark of a cloud apart, or a storm is
+  // only everything the same colour.
+  const gulf = mood.menace * SKY.menace.contrast;
+  shared.uLit.value.copy(LIT).multiply(tint).multiplyScalar(1 + gulf);
   shared.uShade.value.copy(SHADE).multiply(tint);
-  shared.uUnder.value.copy(UNDER).multiply(tint);
+  shared.uUnder.value.copy(UNDER).multiply(tint).multiplyScalar(1 - gulf * 0.5);
+  shared.uDeep.value.copy(DEEP).multiply(tint);
 
   updateDecks(EYE);
-  updateFormations(EYE, reduceMotion);
+  updateFormations(EYE, reduceMotion, mood.menace);
 
   // Eased, so cloud closes in over a moment and lifts over a moment.
   const want = Math.max(0, Math.min(1, cloudDepth()));
@@ -294,19 +372,21 @@ export function updateSky(dt, flying, speedFrac) {
 
   if (veilShell) {
     veilShell.position.copy(EYE);
-    veilShell.material.opacity = veil * SKY.veil.opacity;
-    veilShell.visible = veilShell.material.opacity > 0.004;
+    const u = veilShell.material.uniforms;
+    u.uOpacity.value = veil * SKY.veil.opacity;
+    veilShell.visible = u.uOpacity.value > 0.004;
   }
   // The murk goes paler inside cloud. Its COLOUR, never its density.
   scratch.copy(fogBase).lerp(fogCloud, veil * SKY.veil.fogTint);
   if (scene && scene.fog) scene.fog.color.copy(scratch);
   hazeOut(scratch);
   shared.uHorizonOut.value.copy(HORIZON).multiply(tint).lerp(scratch, SKY.air.lineLean)
+    .multiplyScalar(1 + mood.menace * SKY.menace.contrast)
     .convertLinearToSRGB();
 
   // Her way through the air, from the pose and not from how far the eye
   // moved: on arrival the eye jumps a whole leg in one frame.
   const frac = flying ? Math.max(0, Math.min(1, speedFrac || 0)) : 0;
   airVelocity.copy(shipFwd).multiplyScalar(frac * LEG.forwardSpeed);
-  updateMotes(EYE, airVelocity, veil, reduceMotion);
+  updateMotes(EYE, airVelocity, veil, reduceMotion, mood, dt);
 }

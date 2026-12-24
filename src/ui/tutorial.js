@@ -29,12 +29,14 @@
  * never take the game down.
  */
 
-import { TUTORIAL, CAMERA, CLICK_GUARD_SEC, GOOD_NAME } from '../data.js';
+import { TUTORIAL, CAMERA, SHIP, CLICK_GUARD_SEC, GOOD_NAME } from '../data.js';
 import { S, missionReady, leadMission } from '../state.js';
 import { on, emit } from '../bus.js';
 import { saveGame } from '../save.js';
 import { recipeById, canCraft } from '../economy.js';
 import { workshopState, PATCH_ROW } from '../workshop-rows.js';
+import { currentLeg } from '../flight/leg.js';
+import { nav } from '../flight/nav.js';
 import { viewBlend } from '../scene/camera.js';
 import { isWorkshopOpen, workshopRowId } from './workshop.js';
 import { $ } from './screens.js';
@@ -145,6 +147,15 @@ const LESSONS = [
     keys: ['A', 'D'],
     doneOnInput: 'steer',
     reward: 'That is flying.'
+  },
+  {
+    id: 'letgo',
+    where: 'flight',
+    text: 'Let go and she points at your dock.',
+    // Only while it is true: she tips her own nose up or down to a dock that is
+    // more or less ahead of her, and turning round to one is the pilot's job.
+    gate: () => nav.hasDest && Math.abs(nav.dockOff) < SHIP.trimAhead,
+    advisory: true
   },
   {
     id: 'shoot',
@@ -288,6 +299,41 @@ const LESSONS = [
    */
 ];
 
+/**
+ * THINGS MET FOR THE FIRST TIME: a wind, drifter country and the deep.
+ *
+ * Not part of the training. That is over in three trips, and she may not find
+ * any of these for ten. Each gets the card once in the life of a logbook, the
+ * first time she is really in it and nobody is shooting at her, and there is
+ * nothing to press and nothing to answer. `S.met` is the ones she has had.
+ *
+ * `still` is whether she is in it now, asked again right up to the moment the
+ * card goes up.
+ * @type {Array<Lesson & {first:boolean, on:string, still:function(Object):boolean}>}
+ */
+const FIRSTS = [
+  {
+    id: 'deep', on: 'deep:in', still: leg => leg.deep,
+    text: 'The deep is thick with rock, but it squeezes the hull. Climb before the bar turns red.'
+  },
+  {
+    id: 'country', on: 'country:in', still: leg => leg.country !== '',
+    text: 'This is drifter country. More drifters, but a lot more rock to mine. It is on your chart.'
+  },
+  {
+    id: 'wind', on: 'wind:in', still: leg => leg.riding,
+    text: 'You are riding a wind. Stay in it and it carries you nearly twice as fast, for nothing.'
+  }
+].map(f => Object.assign(f, {
+  where: 'flight', armOnly: true, advisory: true, first: true,
+  gate: () => { const leg = currentLeg(); return !!leg && f.still(leg) && quiet(leg); }
+}));
+
+/** Is there time to read a card: nobody about, nobody nearly here, and not mooring. */
+function quiet(leg) {
+  return !leg.active && leg.countdown > TUTORIAL.firstQuiet && leg.arrivedAt < 0;
+}
+
 /* ---------- lesson helpers ---------- */
 
 /**
@@ -419,6 +465,8 @@ function safe(fn, fallback) {
 const seen = new Set();
 /** How many times an instruction has timed out unanswered. @type {Map<string,number>} */
 const tries = new Map();
+/** How many times each has been put up at all. @type {Map<string,number>} */
+const shows = new Map();
 /** Arming context waiting for a lesson that had to be queued. @type {Map<string,Object>} */
 const pending = new Map();
 
@@ -543,6 +591,8 @@ export function init() {
   permanentOff.push(on('view:toggle', scheduleGaugeSync));
   permanentOff.push(on('leg:start', scheduleGaugeSync));
   permanentOff.push(on('chart:toggle', onChart));
+  for (let i = 0; i < FIRSTS.length; i++) permanentOff.push(on(FIRSTS[i].on, () => meet(FIRSTS[i])));
+  permanentOff.push(on('wave:start', clearForAFight));
   syncGauges();
 }
 
@@ -559,7 +609,9 @@ export function reset() {
   delivered = false;
   seen.clear();
   tries.clear();
+  shows.clear();
   pending.clear();
+  S.met = [];
   saveGame();
   wireTeaching();
   start(mode);
@@ -568,6 +620,8 @@ export function reset() {
 
 /** Turn the training off for good. The player pressed skip. */
 export function skip() {
+  // Off means off, for the things she has yet to meet as well.
+  S.met = FIRSTS.map(f => f.id);
   finish();
   emit('toast', { msg: 'TRAINING OFF' });
 }
@@ -590,6 +644,59 @@ export function addLesson(lesson) {
   }
 }
 
+/* ---------- things met for the first time ---------- */
+
+/** The ones she is in and has yet to be told about. @type {Array<Object>} */
+let unmet = [];
+let meetTimer = null;
+
+/** She is in one of them. If it is new to her, tell her as soon as it is quiet. */
+function meet(first) {
+  if (S.met.indexOf(first.id) >= 0 || unmet.indexOf(first) >= 0) return;
+  unmet.push(first);
+  waitToMeet();
+}
+
+/**
+ * Looked at now and again and not on the event, for two reasons. The line of
+ * news about going in has the glass first, and there may be a fight on.
+ */
+function waitToMeet() {
+  clearTimeout(meetTimer);
+  meetTimer = unmet.length ? setTimeout(tryToMeet, TUTORIAL.firstWaitSec * MS) : null;
+}
+
+function tryToMeet() {
+  const leg = currentLeg();
+  // Out of it again. It is still new to her, and will be said another time.
+  unmet = leg ? unmet.filter(f => f.still(leg)) : [];
+  const next = unmet[0];
+  const held = dom.root && dom.root.classList.contains('waiting');
+  const busy = !!current && (current.first || current.urgent || phase !== 'showing');
+  if (next && !held && !busy && next.gate()) {
+    unmet.shift();
+    arm(next, emptyCtx());
+  }
+  waitToMeet();
+}
+
+/** Read, or as good as. */
+function hasMet(first) {
+  if (S.met.indexOf(first.id) < 0) S.met.push(first.id);
+  saveGame();
+}
+
+/** Drifters. A card about anything else comes down at once. */
+function clearForAFight() {
+  if (!current || !current.first) return;
+  const card = current;
+  if ((now() - shownAt) / MS >= TUTORIAL.dwellSec / 2) hasMet(card);
+  else meet(card);
+  stop();
+  hideCard();
+  if (teaching()) hold(null, TUTORIAL.gapSec, advance);
+}
+
 /* ---------- teaching gate ---------- */
 
 /** Is the tutorial allowed to say anything at all right now. */
@@ -609,6 +716,7 @@ function cacheDom() {
   dom.root = $('tut');
   dom.card = $('tut_card');
   dom.text = $('tut_text');
+  dom.eyebrow = $('tut_eyebrow');
   dom.keys = $('tut_keys');
   dom.ring = $('tut_ring');
   dom.skip = $('tut_skip');
@@ -836,7 +944,7 @@ function arm(lesson, ctx) {
   if (current && current !== lesson && !seen.has(current.id) && phase === 'showing') {
     // An advisory that has already had most of its moment has been read.
     const shownFor = (now() - shownAt) / MS;
-    if (current.advisory && shownFor >= TUTORIAL.dwellSec / 2) seen.add(current.id);
+    if (current.advisory && shownFor >= TUTORIAL.dwellSec / 2) { seen.add(current.id); if (current.first) hasMet(current); }
     else if (queue.indexOf(current) < 0) queue.unshift(current);
   }
   showLesson(lesson, ctx);
@@ -845,12 +953,23 @@ function arm(lesson, ctx) {
 let shownAt = 0;
 
 function showLesson(lesson, ctx) {
+  // Twice is teaching and three times is nagging. Put aside for something else
+  // counts, because she has had the card in front of her all the same.
+  const n = (shows.get(lesson.id) || 0) + 1;
+  if (n > TUTORIAL.maxShows && !lesson.finishes) { seen.add(lesson.id); phase = 'idle'; current = null; hideCard(); hold(null, TUTORIAL.gapSec, advance); return; }
+  shows.set(lesson.id, n);
   current = lesson;
   currentCtx = ctx || emptyCtx();
   phase = 'showing';
   shownAt = now();
   lookTravel = 0;
 
+  // One met long after the training is done has no training to turn off.
+  if (dom.root) {
+    dom.root.classList.toggle('first', !!lesson.first);
+    dom.root.classList.toggle('deck', mode !== 'flight');
+  }
+  if (dom.eyebrow) dom.eyebrow.textContent = lesson.first ? 'NEW TO YOU' : 'FLIGHT SCHOOL';
   refreshText();
   showCard();
 
@@ -896,6 +1015,7 @@ function complete(ctx, earned) {
  */
 function expire(lesson) {
   const advisory = lesson.advisory === true;
+  if (lesson.first) hasMet(lesson);
   const n = (tries.get(lesson.id) || 0) + 1;
 
   if (advisory || n > TUTORIAL.maxTries) {
@@ -1315,4 +1435,5 @@ function applyUrlForce() {
   delivered = false;
   seen.clear();
   tries.clear();
+  shows.clear();
 }

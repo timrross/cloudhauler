@@ -48,6 +48,7 @@ import { ORE_KEYS, GOOD_KEYS, START, STATIONS } from './data.js';
  * @property {'cockpit'|'close'|'chase'} view  camera mode, a player preference, persisted
  * @property {boolean} muted           audio preference, persisted
  * @property {boolean} tutorialDone    the loop has been taught, do not teach it again
+ * @property {string[]} met            which of wind, country and deep she has been told about
  */
 
 /** @returns {Stats} */
@@ -78,12 +79,15 @@ export function freshState() {
     runs: 0,
     at: START.at,
     course: null,
+    /** is she to be shown the way there by a wind. For this trip only, so it is not saved. */
+    byWind: false,
     visited: [START.at],
     deliveries,
     stats: freshStats(),
     view: START.view,
     muted: false,
-    tutorialDone: false
+    tutorialDone: false,
+    met: []
   };
 }
 

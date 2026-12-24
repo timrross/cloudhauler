@@ -112,6 +112,7 @@ export function makeDome() {
       uHazeOut: shared.uHazeOut,
       uTint: shared.uTint,
       uHorizonOut: shared.uHorizonOut,
+      uBolt: shared.uBolt,
       uKeepA: shared.uKeepA,
       uKeepB: shared.uKeepB,
       uSunDir: shared.uSunDir,
@@ -170,7 +171,7 @@ export function makeDome() {
 
         vec3 col = mix(uRoofLow, uRoofHigh, smoothstep(0.02, 0.75, dir.y));
         col = mix(col, uStreak, streak * (1.0 - 0.45 * up) * smoothstep(-0.02, 0.10, dir.y));
-        col = mix(col, uDeep, smoothstep(0.0, 0.95, -dir.y)) * uTint;
+        col = mix(col, uDeep, smoothstep(0.0, 0.55, -dir.y)) * uTint;
 
         // Two lobes: a tight one that is the glare round the disc, and a wide
         // soft one that lifts that whole quarter of the sky.
@@ -184,7 +185,9 @@ export function makeDome() {
         // Haze along the horizon, laid on last and in the screen's own
         // colours, which is where three lays its fog. Same function, same
         // stage, so the two meet without a join.
-        float band = exp(-abs(dir.y) * uHorizon.x) * uHorizon.y;
+        // It lifts sooner below the eye line than above, or a hole in the
+        // floor would show only more haze and nothing of the drop.
+        float band = exp(-abs(dir.y) * uHorizon.x * (dir.y < 0.0 ? 2.5 : 1.0)) * uHorizon.y;
         band = max(band, exp(-abs(dir.y) * ${glslNumber(A.lineSharpness)}));
         gl_FragColor.rgb = mix(gl_FragColor.rgb, farHaze(uHazeOut, dir, 1.0e6), band);
       }

@@ -29,9 +29,10 @@
  */
 
 import * as THREE from 'three';
-import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES, FLIGHT_WORK } from '../data.js';
+import { AIR, COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES, FLIGHT_WORK } from '../data.js';
 import { nav } from '../flight/nav.js';
 import { readGuide, distanceWords } from '../flight/guide.js';
+import { FASTEST, kmh, onDial, squeeze } from '../flight/air.js';
 import { ship } from './ship.js';
 import { dress } from './surface.js';
 import { modelPiece } from './models.js';
@@ -78,7 +79,7 @@ const inst = {
 const hud = { canvas: null, ctx: null, tex: null, mesh: null, full: 1, lastText: '' };
 
 /** The compass card, its dock pip and the height readout under it. */
-const compass = { tape: null, tex: null, pip: null, readCtx: null, readTex: null, lastRead: null };
+const compass = { tape: null, tex: null, pip: null, readCtx: null, readTex: null, lastRead: null, glass: [] };
 
 /**
  * The parts of the two benches that light up or move when the workshop has
@@ -415,13 +416,13 @@ function buildConsole() {
   inst.holdNeedle = addDial(-spread, 'HOLD', 0x7fd1a6, 'hold');
 
   // The speedo's scale is derived rather than written down, so tuning the top
-  // speed in data.js repaints the face instead of making it a lie.
+  // speed in data.js repaints the face instead of making it a lie. Full ahead
+  // is not the end of it: past that is what a wind can give her.
   const SD = COCKPIT.speedDial;
-  const topKmh = Math.round(LEG.forwardSpeed * LEG.kmhPerUnit);
   inst.speedNeedle = addDial(
     spread * SD.angleScale, 'SPEED', SD.colour, 'speed',
     {
-      labels: [String(Math.round(topKmh / 2)), String(topKmh)],
+      labels: [String(kmh(LEG.forwardSpeed)), String(kmh(LEG.forwardSpeed * FASTEST))],
       radiusScale: SD.radiusScale,
       lift: SD.lift
     }
@@ -747,7 +748,8 @@ function drawHud(to, range, climb, progress) {
   g.font = '600 15px ' + MONO;
   g.fillStyle = DIM;
   g.textBaseline = 'alphabetic';
-  g.fillText(!to.flying ? 'MOORED AT' : to.bound ? 'DESTINATION' : 'NO COURSE SET', 50, 30);
+  const by = to.bound && to.mark !== to.name;
+  g.fillText(!to.flying ? 'MOORED AT' : by ? 'FOR ' + to.name.toUpperCase() : to.bound ? 'DESTINATION' : 'NO COURSE SET', 50, 30);
 
   // The lamp by it, lit only when there is somewhere she is bound for.
   g.beginPath();
@@ -762,7 +764,7 @@ function drawHud(to, range, climb, progress) {
 
   g.font = '400 25px ' + STENCIL;
   g.fillStyle = GLASS;
-  g.fillText(to.flying && !to.bound ? 'OPEN SKY' : to.name.toUpperCase(), 48, 60);
+  g.fillText(to.flying && !to.bound ? 'OPEN SKY' : (by ? to.mark : to.name).toUpperCase(), 48, 60);
 
   if (to.flying) {
     // How far, or with no course which dock is nearest, right aligned.
@@ -824,10 +826,17 @@ function drawHud(to, range, climb, progress) {
 function updateHud(leg) {
   if (!hud.ctx) return;
   // With the dock itself coming up in the glass, the plate stands back from it.
-  hud.mesh.material.opacity = hud.full * (leg && leg.away ? Math.max(0.3, Math.min(1, (leg.nearGap - 90) / 200)) : 1);
+  const back = leg && leg.away ? Math.max(0.3, Math.min(1, (leg.nearGap - 90) / 200)) : 1;
+  hud.mesh.material.opacity = hud.full * back;
+  // The compass goes altogether, being right across the foot of the place.
+  const card = leg && leg.away ? Math.max(0, Math.min(1, (leg.nearGap - 200) / 200)) : 1;
+  for (const m of compass.glass) m.mat.opacity = m.full * card;
   const to = readGuide(leg);
-  const range = distanceWords(to.gap), climb = to.words;
-  const text = (to.flying ? to.bound ? 'C' : 'O' : 'M') + to.name + '|' + range + '|' + climb + (to.lit ? '!' : '');
+  // Shown the way by a wind, it says what the mark ahead of her is, as the
+  // mark has no name on it in here.
+  const by = to.bound && to.mark !== to.name;
+  const range = distanceWords(to.markGap), climb = to.words;
+  const text = (to.flying ? to.bound ? 'C' : 'O' : 'M') + to.name + (by ? to.mark : '') + '|' + range + '|' + climb + (to.lit ? '!' : '');
   if (text === hud.lastText) return;
   hud.lastText = text;
   drawHud(to, range, climb, legProgress(leg));
@@ -935,6 +944,7 @@ function buildCompass() {
   readout.position.set(0, -K.height / 2 - s - K.readHeight / 2 - 0.004, 0);
   readout.renderOrder = 10;
   tape.add(readout);
+  for (const m of [tape, lubber, pip, readout]) compass.glass.push({ mat: m.material, full: m.material.opacity });
   repaints.push(() => { compass.lastRead = null; updateCompass(false); });
 
   updateCompass(false);
@@ -1710,8 +1720,8 @@ function stepDamageFx(dt) {
  * @param {number} t elapsed seconds
  * @param {{t:number,dist:number}|null} leg
  * @param {number} vx lateral velocity, for the yoke
- * @param {number} [speedFrac] airspeed as a fraction of full ahead, for the
- *   speedo. Passed in by the simulation that owns it rather than imported
+ * @param {number} [speedFrac] speed over the ground as a share of full ahead,
+ *   which in a wind is more than one, for the speedo. Passed in by the simulation that owns it rather than imported
  *   back, which would make a cycle of it. Absent reads as stopped.
  */
 export function updateCockpit(t, leg, vx, speedFrac) {
@@ -1739,9 +1749,19 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   // out again here, so the needle can never disagree with the ship.
   const speed = Math.max(0, Math.min(1, speedFrac || 0));
 
+  // The deep has hold of the cabin. The cabin moves and the eye does not, so
+  // she shakes round the pilot and what they are aiming at stays put.
+  const grip = leg && leg.deep && !reduceMotion ? squeeze(leg.pressure) * AIR.shake : 0;
+  const rest = CAMERA.cockpit.offset;
+  cockpit.position.set(
+    rest.x + Math.sin(t * AIR.shakeRate) * grip,
+    rest.y + Math.sin(t * AIR.shakeRate * 1.37 + 1) * grip,
+    rest.z
+  );
+
   inst.hullNeedle.rotation.z = sweep - hullFrac * sweep * 2;
   inst.holdNeedle.rotation.z = sweep - holdFrac * sweep * 2;
-  inst.speedNeedle.rotation.z = sweep - speed * sweep * 2;
+  inst.speedNeedle.rotation.z = sweep - onDial(speedFrac) * sweep * 2;
 
   // Straight up is level. Moored, there is no rate of climb to show, whatever
   // the last leg left behind.

@@ -1,15 +1,16 @@
 /**
  * The flight HUD: wave bar, compass, hull, hold, speed and height dials, ore
- * manifest, damage report.
+ * manifest, damage report, and the sign for the air she is in.
  *
  * Reads state, writes DOM. Called once per frame during flight, so it must
  * stay cheap: it only touches nodes whose value actually changed.
  */
 
-import { LEG, ORE_KEYS, COCKPIT, NAV } from '../data.js';
+import { AIR, LEG, ORE_KEYS, COCKPIT, NAV } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { nav } from '../flight/nav.js';
 import { readGuide, distanceWords } from '../flight/guide.js';
+import { air, readAir, kmh, onDial } from '../flight/air.js';
 import { viewBlend } from '../scene/camera.js';
 import { $ } from './screens.js';
 
@@ -54,7 +55,8 @@ const last = {
   hull: -1, hold: -1, speed: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1,
   legfill: -1, calm: null, damage: null,
   heading: -1, dockPos: -999, dockSide: null, alt: null, climbDeg: -999,
-  bound: null, way: null, climb: null, lit: null, stowed: null
+  bound: null, way: null, climb: null, lit: null, stowed: null,
+  airKind: null, airName: '', airWords: '', airFill: -1, airLit: null, airCabin: null
 };
 
 const DEG = 180 / Math.PI;
@@ -165,7 +167,8 @@ function syncNav() {
  * whether to climb or dive for it. The outside views had none of that but the
  * mark in the sky, and with the mark off the glass, nothing.
  *
- * Built and styled here for the same reason as the damage line below.
+ * Built and styled here for the same reason as the damage line below, all but
+ * where it goes, which on a phone is somewhere else.
  * @type {{line:HTMLElement, way:HTMLElement, climb:HTMLElement}|null}
  */
 let course = null;
@@ -179,11 +182,10 @@ function courseNodes() {
   line.id = 'courseline';
   line.setAttribute('aria-hidden', 'true');
   line.style.cssText =
-    'position:absolute;top:120px;left:50%;transform:translateX(-50%);white-space:nowrap;' +
     'padding:4px 12px;border-radius:3px;background:rgba(11,13,14,.62);' +
-    'font-size:14px;letter-spacing:.06em;color:#bdf5d8;transition:opacity .28s ease';
+    'letter-spacing:.06em;color:#bdf5d8;transition:opacity .28s ease';
   const way = document.createElement('span'), climb = document.createElement('span');
-  climb.style.cssText = 'margin-left:12px;padding:1px 6px;border-radius:2px';
+  climb.style.cssText = 'padding:1px 6px;border-radius:2px';
   line.append(way, climb);
   host.appendChild(line);
   return (course = { line, way, climb });
@@ -195,10 +197,10 @@ function syncCourse(leg) {
   if (!n) return;
   // The cabin has its own, on the glass, as it has its own compass.
   const stowed = viewBlend() >= 0.85;
-  if (stowed !== last.stowed) { last.stowed = stowed; n.line.style.opacity = stowed ? '0' : '1'; }
+  if (stowed !== last.stowed) { last.stowed = stowed; n.line.style.opacity = stowed ? '0' : ''; }
 
   const to = readGuide(leg);
-  const way = (to.bound ? '' : 'OPEN SKY, NEAREST ') + to.name.toUpperCase() + ' ' + distanceWords(to.gap);
+  const way = (to.bound ? to.mark : 'OPEN SKY, NEAREST ' + to.name).toUpperCase() + ' ' + distanceWords(to.bound ? to.markGap : to.gap);
   const climb = to.words;
   if (way !== last.way) { last.way = way; n.way.textContent = way; }
   if (climb !== last.climb) {
@@ -212,6 +214,73 @@ function syncCourse(leg) {
     n.climb.style.color = to.lit ? '#1b1406' : '#ffd36b';
     n.climb.style.background = to.lit ? '#ffd36b' : 'none';
   }
+}
+
+/**
+ * The sign for the air she is in: which wind is carrying her and how fast she
+ * is really going, or how hard the deep is squeezing her. In with the dials,
+ * at the foot of the glass on the left, where nothing else ever goes: not the
+ * arrow to the dock, not the cross, not the compass and not a message.
+ *
+ * Drifter country has none. Its name is on the bar at the top.
+ * @type {{box:HTMLElement, name:HTMLElement, bar:HTMLElement, fill:HTMLElement, words:HTMLElement}|null}
+ */
+let sign = null;
+
+/** @returns {typeof sign} */
+function signNodes() {
+  if (sign) return sign;
+  const host = node('hud');
+  if (!host) return null;
+  const box = document.createElement('div');
+  box.id = 'airsign';
+  const name = document.createElement('span'), bar = document.createElement('i');
+  const fill = document.createElement('i'), words = document.createElement('b');
+  // The part of the bar that costs her plates is painted on it from the start,
+  // so she can see it coming.
+  bar.style.setProperty('--bites', AIR.barBites * 100 + '%');
+  bar.append(fill);
+  box.append(name, bar, words);
+  host.appendChild(box);
+  return (sign = { box, name, bar, fill, words });
+}
+
+/** @param {import('../flight/leg.js').Leg} leg @param {number} ground units a second */
+function syncAir(leg, ground) {
+  const n = signNodes();
+  if (!n) return;
+  readAir(leg, ground);
+  if (air.kind !== last.airKind) {
+    last.airKind = air.kind;
+    // The words are left as they were while it fades, and not emptied first.
+    n.box.classList.toggle('on', air.kind !== '');
+    if (air.kind) { n.box.classList.toggle('wind', air.kind === 'wind'); n.box.classList.toggle('deep', air.kind === 'deep'); }
+    // The number on the dial is the wind's doing as well as hers.
+    setClass('speedgauge', 'carried', air.kind === 'wind');
+  }
+  const cabin = viewBlend() >= 0.85;
+  if (cabin !== last.airCabin) { last.airCabin = cabin; n.box.classList.toggle('cabin', cabin); setClass('hud', 'incabin', cabin); }
+  if (!air.kind) return;
+  if (air.name !== last.airName) { last.airName = air.name; n.name.textContent = air.name; }
+  if (air.words !== last.airWords) { last.airWords = air.words; n.words.textContent = air.words; }
+  if (air.lit !== last.airLit) { last.airLit = air.lit; n.box.classList.toggle('lit', air.lit); }
+  const fill = Math.round(air.fill * 100);
+  if (fill !== last.airFill) { last.airFill = fill; n.fill.style.width = fill + '%'; }
+}
+
+/**
+ * Is there room on the glass for a line of news: no message up already, and
+ * the arrow to the dock not standing where it would go.
+ * Asked only when there is something to say, because it measures the page.
+ * @returns {boolean}
+ */
+export function newsFits() {
+  const line = node('toast'), arrow = node('dockarrow');
+  if (!line || line.classList.contains('show')) return false;
+  const a = arrow && arrow.getBoundingClientRect();
+  if (!a || !a.width) return true;
+  const t = line.getBoundingClientRect(), half = Math.min(window.innerWidth, 400) / 2, mid = window.innerWidth / 2;
+  return a.bottom < t.top || a.top > t.top + 26 || a.right < mid - half || a.left > mid + half;
 }
 
 /**
@@ -254,7 +323,8 @@ function damageNode() {
  * @param {{t:number,dist:number,wave:number,maxWaves:number,active:boolean,
  *          alive:number,total:number,countdown:number,gap:number,
  *          engineDown:number,gunDown:number,boss:Object|null}|null} leg
- * @param {number} [speedFrac] airspeed as a fraction of full ahead, 0 to 1
+ * @param {number} [speedFrac] speed over the ground as a share of full ahead,
+ *   which with a wind behind her is more than one
  */
 export function syncHUD(leg, speedFrac) {
   /* ---------- gauges ---------- */
@@ -291,21 +361,22 @@ export function syncHUD(leg, speedFrac) {
   // Speed. She has a throttle, so this is a number the pilot is flying by and
   // not just decoration. Rounded to whole km/h before the compare, or the
   // needle would be rewritten every frame she is spooling up.
-  const speedFrac2 = Math.max(0, Math.min(1, speedFrac || 0));
-  const kmh = Math.round(speedFrac2 * LEG.forwardSpeed * LEG.kmhPerUnit);
-  if (kmh !== last.speed) {
-    last.speed = kmh;
-    setStyle('speedneedle', 'transform', 'rotate(' + (-120 + speedFrac2 * 240) + 'deg)');
-    setText('speednum', String(kmh));
+  const ground = Math.max(0, speedFrac || 0) * LEG.forwardSpeed;
+  const shown = kmh(ground);
+  if (shown !== last.speed) {
+    last.speed = shown;
+    setStyle('speedneedle', 'transform', 'rotate(' + (-120 + onDial(speedFrac) * 240) + 'deg)');
+    setText('speednum', String(shown));
     // Under way or not is the one thing worth calling out: a pilot wondering
     // why the dock is not getting closer has usually let go of the throttle.
-    setClass('speedgauge', 'warn', kmh === 0);
+    setClass('speedgauge', 'warn', shown === 0);
   }
 
   syncNav();
 
   if (!leg) return;
   syncCourse(leg);
+  syncAir(leg, ground);
 
   /* ---------- what is broken ---------- */
   // One line, one fault at a time, counting itself down so the player can see
@@ -334,7 +405,7 @@ export function syncHUD(leg, speedFrac) {
     fill = (u.hp / u.hpMax) * 100;
   } else if (leg.active) {
     calm = false;
-    lab = 'WAVE ' + leg.wave + ', DRIFTERS';
+      lab = leg.raid === 'barge' ? 'ORE BARGE' : leg.raid ? 'DRIFTERS' : 'WAVE ' + leg.wave + ', DRIFTERS';
     val = leg.alive + ' LEFT';
     fill = leg.total > 0 ? (leg.alive / leg.total) * 100 : 0;
   } else if (leg.countdown > LEG.waveAlertAt) {
@@ -395,4 +466,7 @@ export function resetHUD() {
   last.climb = null;
   last.lit = null;
   last.stowed = null;
+  last.airKind = last.airLit = last.airCabin = null;
+  last.airName = last.airWords = '';
+  last.airFill = -1;
 }

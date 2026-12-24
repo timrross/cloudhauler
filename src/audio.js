@@ -7,7 +7,8 @@
  *
  * ARCHITECTURE
  * This module is a pure subscriber. It imports the bus, the state, the tuning
- * table, the save helper and the ship's pose, and nothing else. No gameplay
+ * table, the save helper, the ship's pose and the words for the air (another
+ * leaf, for one sum), and nothing else. No gameplay
  * module imports it. Deleting this file and the one call to `initAudio()` in
  * main.js must leave a working, silent game.
  *
@@ -18,7 +19,8 @@
  * flight simulation would turn the dependency around and make audio something
  * gameplay has to think about. If you find yourself wanting another such
  * number, add it to that options object rather than reaching for an import.
- * The mining beam's state came in that way: `beam`, beside `airspeed`.
+ * The mining beam's state came in that way: `beam`, beside `airspeed`. So did
+ * the trip itself, `leg`, for the air she is in: read, and never written.
  *
  * The pose (flight/pose.js) is the single exception, and it is not the
  * simulation. It is a leaf that imports nothing of the game: where she is
@@ -44,6 +46,7 @@ import { S } from './state.js';
 import { AUDIO } from './data.js';
 import { saveGame } from './save.js';
 import { shipPos, shipRight } from './flight/pose.js';
+import { squeeze } from './flight/air.js';
 
 /* ============================================================
    CONTEXT AND GRAPH
@@ -783,6 +786,8 @@ let engChug = null, engLow = null, engLevel = null, engPan = null;
 let engLopeLfo = null, engLopeDepth = null;
 /** The wind over the hull: a band of noise and its level. */
 let windBand = null, windLevel = null;
+/** Drifter country's two notes, silent everywhere else. */
+let dreadLevel = null;
 
 /** True while the drive is knocked out, so the bed misfires. */
 let engineFault = false;
@@ -915,6 +920,7 @@ function buildEngine() {
   engLopeLfo.start(t);
 
   buildWind(t, jitter);
+  buildDread(t);
 }
 
 /**
@@ -958,6 +964,35 @@ function buildWind(t, jitter) {
     src.connect(windBand);
     src.start(t, jitter());
   }
+}
+
+/**
+ * The bed under drifter country. Two notes too close together to be a chord.
+ *
+ * Built once and always running, like the wind, and silent until the ticker
+ * says she is in it. It has a slow swell of its own so that it breathes.
+ */
+function buildDread(t) {
+  const D = AUDIO.engine.dread;
+  const breath = ctx.createGain();
+  breath.gain.value = 1 - D.swell;
+  dreadLevel = ctx.createGain();
+  dreadLevel.gain.value = 0;
+  breath.connect(dreadLevel);
+  dreadLevel.connect(engineBus);
+  for (let i = 0; i < D.hz.length; i++) {
+    const osc = ctx.createOscillator(), mix = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.value = safeHz(D.hz[i]);
+    mix.gain.value = D.mix[i];
+    osc.connect(mix); mix.connect(breath);
+    osc.start(t);
+  }
+  const lfo = ctx.createOscillator(), depth = ctx.createGain();
+  lfo.frequency.value = D.swellHz;
+  depth.gain.value = D.swell;
+  lfo.connect(depth); depth.connect(breath.gain);
+  lfo.start(t);
 }
 
 /**
@@ -1063,6 +1098,9 @@ function readAirspeed() {
  */
 let beamSource = null;
 
+/** The trip she is on, or null. Handed in by main. @type {(function():Object)|null} */
+let legSource = null;
+
 /**
  * Ask what the beam is doing. Never throws, and never trusts the answer:
  * every field is checked again where it is used.
@@ -1134,6 +1172,7 @@ function tickEngine() {
   const t = now();
 
   const flying = S.mode === 'flight';
+  const leg = flying && legSource ? legSource() : null;
   // Nothing runs on the title screen. You have not boarded the ship yet.
   const boarded = S.mode !== 'title';
 
@@ -1179,7 +1218,9 @@ function tickEngine() {
 
   // Pitch. Idle to cruise with the throttle, plus strain on top.
   const fault = engineFault && flying;
-  const hz = (E.hzIdle + throttle * (E.hzCruise - E.hzIdle) + strain * throttle * E.hzStrain) *
+  // What a wind is giving her on top of her own way, 0 to 1.
+  const carry = leg && leg.wind > 0 ? leg.wind * throttle : 0;
+  const hz = (E.hzIdle + throttle * (E.hzCruise - E.hzIdle) + strain * throttle * E.hzStrain + carry * E.ride.engineHz) *
     (fault ? E.faultHzMul : 1);
   const glide = E.glide / E.glideTauDivisor;
 
@@ -1230,21 +1271,43 @@ function tickEngine() {
     // stopped dead in the sky, there is none.
     if (windLevel) {
       const W = E.wind;
+      const R = E.ride;
       const air = flying ? throttle : 0;
-      setSmooth(windLevel.gain, 'wind', Math.pow(air, W.curve) * W.gain,
-        t, W.glide, E.epsilonGain);
+      // Two slow waves that never meet, which is near enough to weather.
+      const gust = carry > 0 ? 1 + R.gust * Math.sin(t * R.gustHz * 6.283) * Math.sin(t * R.gustHz * 2.6) : 1;
+      setSmooth(windLevel.gain, 'wind', (Math.pow(air, W.curve) * W.gain + carry * R.gain) * gust,
+        t, carry > 0 ? R.glide : W.glide, E.epsilonGain);
       setSmooth(windBand.frequency, 'windHz',
-        safeHz(W.hzStill + air * (W.hzFull - W.hzStill)), t, W.glide, E.epsilonHz);
+        safeHz((W.hzStill + air * (W.hzFull - W.hzStill) + carry * R.hz) * gust), t, W.glide, E.epsilonHz);
+    }
+    if (dreadLevel) {
+      setSmooth(dreadLevel.gain, 'dread', leg ? leg.danger * E.dread.gain : 0, t, E.dread.glide, E.dread.epsilon);
     }
   } catch (e) {
     // A context that has gone away mid-tick. Stop trying to drive it.
     stopTicker();
   }
 
+  creakAlong(leg, dt);
+
   // The mining beam's hum is steered from the same clock. Outside the block
   // above on purpose, and it catches its own failures: whatever goes wrong
   // with a hum must not stop the engine being driven.
   driveBeam(t);
+}
+
+/** Seconds to the next groan, and whether the chart is holding everything still. */
+let creakIn = 0;
+let chartUp = false;
+
+/** The hull complaining, for as long as she is deep, and oftener the deeper. */
+function creakAlong(leg, dt) {
+  if (!leg || !leg.deep || chartUp) return;
+  creakIn -= dt;
+  if (creakIn > 0) return;
+  const C = SFX.creak, grip = squeeze(leg.pressure);
+  creakIn = (C.slow + (C.fast - C.slow) * grip) * (1 + C.scatter * (Math.random() - 0.5));
+  sCreak(grip);
 }
 
 /**
@@ -1637,6 +1700,9 @@ function sDamage(p) {
   if (g < C.gainMin) g = C.gainMin;
   if (g > C.gainMax) g = C.gainMax;
 
+  const src = p && p.source;
+  if (src === 'pressure') { sPlate(); hullLow(p); return; }
+
   tone({ type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur, gain: C.thudGain * g, attack: 0.002 });
   // The thud again, four times higher and much quieter. The sine above is
   // the weight of the hit on headphones and does not exist on a phone; this
@@ -1648,7 +1714,6 @@ function sDamage(p) {
   });
   noise({ filter: 'lowpass', fhz: C.bedHz, dur: C.bedDur, gain: C.bedGain * g });
 
-  const src = p && p.source;
   if (src === 'bolt') {
     tone({
       type: 'sawtooth', hz: C.bolt.hz, to: C.bolt.drop, dur: C.bolt.dur, gain: C.bolt.gain * g,
@@ -1670,8 +1735,11 @@ function sDamage(p) {
   // the thud sounds like from inside the gondola.
   const E = AUDIO.engine;
   duck(Math.max(C.duck, E.stumbleDepth), C.duckHold + E.stumbleHold);
+  hullLow(p);
+}
 
-  // Hull running low, said once per leg and only on the way down.
+/** Hull running low, said once per leg and only on the way down. */
+function hullLow(p) {
   const A = SFX.hullAlarm;
   const hull = p && typeof p.hull === 'number' ? p.hull : null;
   const hullMax = p && typeof p.hullMax === 'number' && p.hullMax > 0 ? p.hullMax : null;
@@ -1712,6 +1780,53 @@ function sHullAlarm() {
     });
   }
   duck(A.duck, total);
+}
+
+/* ---------- the air she is in ---------- */
+
+/** A plate gone to the deep: a rivet, and then the plate. */
+function sPlate() {
+  const C = SFX.damage.plate;
+  tone({ type: 'square', hz: C.hz, to: C.drop, dur: C.dur, gain: C.gain, attack: 0.002, filter: 'lowpass', fhz: 1400 });
+  bell({ hz: C.ringHz, ratio: C.ringRatio, index: C.ringIndex, dur: C.ringDur, gain: C.ringGain, delay: C.ringDelay });
+  duck(SFX.damage.duck, C.ringDelay + C.dur);
+}
+
+/** One groan from the hull. @param {number} grip how hard she is squeezed, 0 to 1 */
+function sCreak(grip) {
+  const C = SFX.creak;
+  const dur = C.dur + C.durMore * Math.random(), ticks = Math.round(C.ticks + C.ticksMore * grip);
+  if (!budget(PRI_LOW, dur, 3 + ticks)) return;
+  const hz = C.hzLow + (C.hzHigh - C.hzLow) * Math.random(), pan = Math.random() * 1.2 - 0.6;
+  const bend = Math.random() < 0.5 ? 1 + C.bend : 1 - C.bend;
+  tone({
+    type: 'sawtooth', hz, to: hz * bend, dur, attack: 0.09, hold: dur * 0.4, gain: C.gain + C.gainMore * grip, pan,
+    filter: 'bandpass', fhz: C.bandHz * jitterLevel(0.3), fto: C.bandHz * bend, q: C.bandQ,
+    vibHz: C.vibHz, vibCents: C.vibCents
+  });
+  for (let i = 0; i < ticks; i++) {
+    noise({
+      fhz: C.tickHz * jitterLevel(0.4), q: C.tickQ, dur: C.tickDur, attack: 0.001,
+      gain: C.tickGain * (0.4 + 0.6 * Math.random()), delay: dur * (i + Math.random()) / ticks, pan
+    });
+  }
+}
+
+/** A rush of air: up as a wind takes her, down as it lets her go. */
+function sGust(C, key) {
+  if (!gate(key, C.cooldown) || !budget(PRI_LOW, C.dur, 1)) return;
+  noise({ fhz: C.hz, fto: C.to, q: C.q, dur: C.dur, gain: C.gain, attack: C.attack, swell: C.swell });
+}
+
+/** Over the line into drifter country. The bed under it comes up behind. */
+function sCountryIn() {
+  const C = SFX.countryIn;
+  if (!gate('countryin', C.cooldown) || !budget(PRI_LOW, C.dur, 3)) return;
+  const o = { type: 'sawtooth', dur: C.dur, attack: C.attack, hold: C.hold, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz };
+  tone(Object.assign({ hz: C.hz }, o));
+  tone(Object.assign({ hz: C.hz * C.second }, o));
+  // For a speaker with no bottom to it.
+  tone({ type: 'triangle', hz: C.hz * 4, dur: C.dur, attack: C.attack, hold: C.hold, gain: C.overGain });
 }
 
 /** Repairs. Warm and quiet, a nice surprise rather than an announcement. */
@@ -2586,6 +2701,7 @@ export function initAudio(opts) {
 
   if (opts && typeof opts.airspeed === 'function') airspeedSource = opts.airspeed;
   if (opts && typeof opts.beam === 'function') beamSource = opts.beam;
+  if (opts && typeof opts.leg === 'function') legSource = opts.leg;
 
   try {
     buildMuteButton();
@@ -2730,6 +2846,14 @@ function wireBus() {
 
   on('wave:clear', p => sWaveClear(!!(p && p.last)));
 
+  /* The air she is in. The beds under these follow the leg, in the ticker. */
+  on('wind:in', () => sGust(SFX.windIn, 'windin'));
+  on('wind:out', () => sGust(SFX.windOut, 'windout'));
+  on('country:in', () => sCountryIn());
+  // The first groan is the warning, so it does not wait its turn.
+  on('deep:in', () => { creakIn = 0; });
+  on('chart:toggle', p => { chartUp = !!(p && p.open); });
+
   /* Player */
   on('gun:fire', p => sGun(p && p.level));
   on('ship:damage', p => sDamage(p));
@@ -2761,6 +2885,11 @@ function wireBus() {
   // An engine shot out of a barge goes up like a drifter does. The barge's
   // own long groan is kept for when the last of them goes.
   on('barge:pod', p => sFoeDie('stinger', p && p.pos));
+
+  // Things met on the way, all in voices the game already has.
+  on('sight:take', p => { if (p && p.ore) sMine(p.ore, p.pos); else sCraft(); });
+  on('sight:done', p => { if (p && p.pay) sDeliver(); });
+  on('sight:hail', () => sTutorialStep());
   on('bolt:fire', p => sBolt(p && p.kind, p && p.pos));
 
   on('grabber:latch', p => sLatch(p && p.pos, p && p.seconds));

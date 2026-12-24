@@ -78,7 +78,7 @@ const EMPTY = Object.freeze({});
  *
  * Waves
  *   wave:warn           { wave }                         klaxon, a beat before they arrive
- *   wave:start          { wave, total, last, boss }
+ *   wave:start          { wave, total, last, boss, raid }  raid: trap | rescue | barge, if she went to them
  *   wave:clear          { wave, last }
  *
  * Player
@@ -91,7 +91,7 @@ const EMPTY = Object.freeze({});
  *                         hull      hull after the hit, never below zero
  *                         hullMax
  *                         frac      hull / hullMax after the hit, 0 to 1
- *                         source    rock | bolt | ram | grab
+ *                         source    rock | bolt | ram | grab | pressure
  *                         severity  graze | hit | heavy
  *                         system    engine | gun | null, knocked out by this hit
  *                         pos       THREE.Vector3 in world space, or null
@@ -142,6 +142,30 @@ const EMPTY = Object.freeze({});
  *                       cost a player the contract they are flying.
  *   grabber:shakeoff    { pos }                          shot off before it took anything
  *
+ * Things met on the way (flight/sights.js). kind: wreck | distress | lode | barge
+ *   sight:near          { kind, pos }                    near enough to see what it is
+ *   sight:take          { good, ore, amount, scrip, left, pos }
+ *                       a wreck's crate is aboard. One of good, ore and scrip
+ *                       is what was in it, and `left` is how many are adrift yet.
+ *   sight:trap          { pos }                          there was somebody behind it
+ *   sight:done          { kind, pay, pos }               nothing more to be had. pay is scrip, already paid.
+ *   sight:hail          { from, words, pos }             another hauler, out of `from`, says something true
+ *
+ * The air she is in. Each is said once on the way in and once on the way out,
+ * with a gap between the two levels, so none of them chatters on an edge. A leg
+ * can end without the way out ever being said.
+ *   wind:in, wind:out   { river }                        a river of wind has
+ *                       hold of her, or has let go
+ *   wind:off            { station }                      she was shown the way by
+ *                       a wind, and this is where to leave it for the dock
+ *   country:in          { name }                         into drifter country.
+ *                       Straight from one to the next there is no way out
+ *                       between them, only the next way in.
+ *   country:out         { name }
+ *   deep:in             { }                              low enough to creak,
+ *                       and before anything is lost
+ *   deep:out            { }
+ *
  * Economy and UI
  *   ui:click            { }
  *   ui:deny             { action, reason, id, ore, need }
@@ -185,6 +209,8 @@ export const EVENTS = Object.freeze([
   'rock:mine', 'rock:near', 'rock:crash', 'hold:full', 'beam:start', 'beam:stop', 'rock:chip', 'rock:shatter',
   'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'foe:aim', 'bolt:fire',
   'grabber:latch', 'grabber:steal', 'grabber:shakeoff', 'barge:pod',
+  'sight:near', 'sight:take', 'sight:trap', 'sight:done', 'sight:hail',
+  'wind:in', 'wind:out', 'wind:off', 'country:in', 'country:out', 'deep:in', 'deep:out',
   'ui:click', 'ui:deny', 'ui:craft', 'ui:sell', 'ui:job', 'ui:jobreturn', 'ui:buy',
   'view:toggle', 'course:set', 'chart:toggle', 'workshop:toggle',
   'deliver', 'toast',

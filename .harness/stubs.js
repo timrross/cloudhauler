@@ -67,6 +67,8 @@ export function setCabinView() {}
 // sky.js
 export function buildSky() {}
 export function updateSky() {}
+export function setWeather() {}
+export function setRivers() {}
 export function skyDebug() { return null; }
 
 // station.js

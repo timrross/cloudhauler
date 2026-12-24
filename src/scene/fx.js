@@ -30,7 +30,7 @@
  */
 
 import * as THREE from 'three';
-import { FX, SKY } from '../data.js';
+import { FX, SKY, SIGHTS } from '../data.js';
 import { scene, skyTier } from './setup.js';
 
 const KINDS = { smoke: 0, spark: 1, chip: 2, flash: 3, ring: 4 };
@@ -208,13 +208,16 @@ void main() {
   float r = length(vAt);
   vec3 c = vec3(0.0);
   float lit = 0.0;
+  // Smoke that is a landmark and not a puff is laid down with its solidity
+  // turned negative. See the plume in FX.bursts.
+  float plume = kind == 0.0 ? step(vMore.z, -0.001) : 0.0, firm = abs(vMore.z);
   if (kind == 0.0) {
     vec2 cell = vec2(mod(floor(vMore.x * 64.0), 2.0), mod(floor(vMore.x * 32.0), 2.0));
     vec4 b = texture2D(uBillow, (clamp(vAt * 0.5 + 0.5, 0.01, 0.99) + cell) * 0.5);
     // Wears into holes, thin places first, as well as going faint.
     float worn = max(0.0, through * 1.1 - 0.12);
     float body = smoothstep(worn * 0.8, worn * 0.8 + 0.85, b.b * (0.66 + 0.5 * b.a));
-    solid = body * vMore.z * smoothstep(0.0, 0.05, through) * (1.0 - smoothstep(0.4, 1.0, through));
+    solid = body * firm * smoothstep(0.0, 0.05, through) * (1.0 - smoothstep(0.4, 1.0, through));
     vec2 n2 = b.rg * 2.0 - 1.0;
     vec3 n = vec3(n2.x * vTurn.x - n2.y * vTurn.y, n2.x * vTurn.y + n2.y * vTurn.x, sqrt(max(0.05, 1.0 - dot(n2, n2))));
     float sun = clamp(dot(n, uSun) * 0.6 + 0.4, 0.0, 1.0);
@@ -284,6 +287,10 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   float murk = 1.0 - exp(-fogDensity * fogDensity * vFar * vFar);
+  // It carries most of the way through the murk, comes up out of nothing at
+  // the end of its reach, and is thin right round her or it is all she sees.
+  murk *= 1.0 - 0.62 * plume;
+  near *= mix(1.0, smoothstep(8.0, 60.0, vFar) * (1.0 - smoothstep(${(SIGHTS.seen - 40).toFixed(1)}, ${(SIGHTS.begin - 30).toFixed(1)}, vFar)), plume);
   bool glows = kind == 1.0 || kind > 2.5;
   // Murk hides a solid thing, and only dims a light.
   if (glows) gl_FragColor = vec4(gl_FragColor.rgb * near * (1.0 - 0.7 * murk), 0.0);
@@ -373,7 +380,7 @@ export function burst(name, pos, how = {}) {
       data[o + 8] = grow * (part.start === undefined ? 1 : part.start); data[o + 9] = grow; data[o + 10] = part.drag || 0; data[o + 11] = part.fall || 0;
       data[o + 12] = _c.r * tint; data[o + 13] = _c.g * tint; data[o + 14] = _c.b * tint; data[o + 15] = kind;
       data[o + 16] = roll(); data[o + 17] = (roll() - 0.5) * (part.spin || 0); data[o + 18] = reduceMotion ? Math.min(FX.calmHeat, part.heat || 0) : part.heat || 0;
-      data[o + 19] = (part.solid === undefined ? 1 : part.solid) * (kind === KINDS.flash && reduceMotion ? 0.3 : 1);
+      data[o + 19] = (part.solid === undefined ? 1 : part.solid) * (part.far ? -1 : 1) * (kind === KINDS.flash && reduceMotion ? 0.3 : 1);
       lastDies = Math.max(lastDies, born + life);
       if (++next === CAP) { next = 0; wrapped = true; }
     }

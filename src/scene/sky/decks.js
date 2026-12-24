@@ -36,6 +36,8 @@ const WHICH = [0, 1, -1, 2];
 /** Which deck each sheet is being at the moment. */
 const showing = [0, 1, -1, 2];
 
+const glsl = n => (Number.isInteger(n) ? n + '.0' : String(n));
+
 /**
  * A disc drawn as rings, finer near the middle.
  *
@@ -94,6 +96,7 @@ export function buildDecks(tier) {
         uSunDir: shared.uSunDir,
         uHazeOut: shared.uHazeOut,
         uHorizonOut: shared.uHorizonOut,
+        uBolt: shared.uBolt,
         uDeckY: { value: 0 },
         uDeckK: { value: 0 },
         uShape: { value: new THREE.Vector4(D.scale, D.detail, D.varyScale, D.vary) },
@@ -106,7 +109,10 @@ export function buildDecks(tier) {
         uOpacity: { value: D.opacity },
         uLit: shared.uLit,
         uShade: shared.uShade,
-        uUnder: shared.uUnder
+        uUnder: shared.uUnder,
+        uDeep: shared.uDeep,
+        /** the close layer: turns a unit, how strong, and where it fades */
+        uFine: { value: new THREE.Vector4(D.fineScale, D.fine, D.fineFrom, D.fineTo) }
       },
       vertexShader: /* glsl */`
         uniform float uDeckY;
@@ -136,6 +142,8 @@ export function buildDecks(tier) {
         uniform vec3 uLit;
         uniform vec3 uShade;
         uniform vec3 uUnder;
+        uniform vec3 uDeep;
+        uniform vec4 uFine;
         varying vec3 vWorld;
         ${commonGLSL()}
 
@@ -168,6 +176,27 @@ export function buildDecks(tier) {
 
           vec2 f = vWorld.xz - uShift.xz;
           float dens = deckDensity(f);
+
+          // Close under her the pattern is blown up so far that it is only a
+          // smear, so near by there is a finer one worked into it, which is
+          // gone before it is far enough off to shimmer or to repeat. Two
+          // readings, turned against each other, for the same reason the
+          // broad ones are. Its slopes are taken out here because they have to
+          // be, and the reading itself is only paid for close to.
+          vec2 fa = vec2(f.x * 0.8 + f.y * 0.6, f.y * 0.8 - f.x * 0.6) * uFine.x;
+          vec2 fb = vec2(f.x * 0.28 - f.y * 0.96, f.x * 0.96 + f.y * 0.28) * uFine.x * 0.43;
+          vec2 fax = dFdx(fa), fay = dFdy(fa), fbx = dFdx(fb), fby = dFdy(fb);
+          float close = 1.0 - smoothstep(uFine.z, uFine.w, dist);
+          float fine = 0.0;
+          if (close > 0.0) {
+            #ifdef LITE
+              fine = (textureGrad(uNoise, fb, fbx, fby).r - 0.5) * close;
+            #else
+              fine = (textureGrad(uNoise, fa, fax, fay).g * 0.45
+                    + textureGrad(uNoise, fb, fbx, fby).r * 0.55 - 0.5) * close;
+            #endif
+            dens += fine * uFine.y;
+          }
           float a = smoothstep(uCover.x, uCover.x + uCover.y, dens);
           // Real cloud has thickness, so a floor full of holes closes up as
           // it runs away: at a slant one heap hides the gap behind it.
@@ -182,16 +211,23 @@ export function buildDecks(tier) {
           float light = 0.55;
           #ifndef LITE
             vec2 sunward = normalize(uSunDir.xz) * uRelief.x;
-            light = clamp(0.55 + (dens - deckDensity(f + sunward)) * uRelief.y, 0.0, 1.0);
+            light = clamp(0.55 + (dens - fine * uFine.y - deckDensity(f + sunward)) * uRelief.y, 0.0, 1.0);
           #endif
+
+          light = clamp(light + fine * uFine.y * 7.0, 0.0, 1.0);
 
           // Seen from above it is sunlit cloud top. Seen from below it is the
           // underside, which is in its own shade and lit only by the glow
           // coming up from the depths.
           // Thick cloud is bright cloud. The middle of a bank stands in full
           // sun; its thin edge is mostly the shade showing through.
-          float thick = smoothstep(uCover.x, uCover.x + uCover.y * 2.5, dens);
-          vec3 top = mix(uShade, uLit, clamp(light * (0.5 + 0.7 * thick), 0.0, 1.0));
+          float thick = smoothstep(uCover.x, uCover.x + uCover.y * 3.0, dens);
+          float bright = light * (0.35 + 0.65 * thick);
+          vec3 top = mix(uUnder, uShade, smoothstep(-0.12, 0.34, bright));
+          top = mix(top, uLit, smoothstep(0.26, 0.85, bright) * ${glsl(D.brightest)});
+          // A deck far under her is down where the light hardly gets. What is
+          // seen through a hole in the floor is an abyss and not more floor.
+          top = mix(top, top * 0.42 + uDeep * 0.5, smoothstep(${glsl(D.sinkFrom)}, ${glsl(D.sinkTo)}, cameraPosition.y - uDeckY));
           vec3 below = mix(uUnder, uShade, light * 0.6);
           gl_FragColor = vec4(mix(below, top, fromAbove), 1.0);
           #include <tonemapping_fragment>

@@ -143,7 +143,8 @@ export function writeSave() {
       stats: S.stats,
       view: S.view,
       muted: S.muted,
-      tutorialDone: S.tutorialDone
+      tutorialDone: S.tutorialDone,
+      met: S.met
     }));
   } catch (e) {
     // Quota, private browsing, or a hostile environment. Stop trying.
@@ -237,6 +238,7 @@ export function loadGame() {
   S.muted = d.muted === true;
   // Anything other than a stored true means the training has not been finished.
   S.tutorialDone = d.tutorialDone === true;
+  S.met = Array.isArray(d.met) ? d.met.filter(k => typeof k === 'string').slice(0, 8) : [];
 
   return true;
 }

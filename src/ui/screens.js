@@ -4,7 +4,7 @@
  * Screens are HTML overlays above the canvas. Only one is ever on.
  */
 
-import { FX } from '../data.js';
+import { FX, SIGHTS } from '../data.js';
 import { on, emit } from '../bus.js';
 import { S } from '../state.js';
 
@@ -61,6 +61,34 @@ export function toast(msg, tone) {
   el.className = 'show ' + (tone || 'info');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.className = tone || 'info'; }, FX.toastMs);
+}
+
+/* ---------- another ship, calling ---------- */
+
+let radioEl = null, radioTimer = null;
+
+/**
+ * A line from another hauler. It stays up long enough to be read, under the
+ * toasts, and does not stop anything.
+ * @param {string} from the dock it is out of, or nothing to clear it away
+ * @param {string} [words]
+ */
+export function radio(from, words) {
+  if (!radioEl) {
+    if (!from) return;
+    radioEl = document.createElement('div');
+    radioEl.id = 'radio';
+    radioEl.setAttribute('aria-live', 'polite');
+    $('hud').appendChild(radioEl);
+  }
+  clearTimeout(radioTimer);
+  radioEl.classList.toggle('show', !!from);
+  if (!from) return;
+  radioEl.textContent = '';
+  const who = document.createElement('b');
+  who.textContent = from.toUpperCase() + ' HAULER';
+  radioEl.append(who, words);
+  radioTimer = setTimeout(() => radioEl.classList.remove('show'), SIGHTS.hauler.hailFor * 1000);
 }
 
 /** Red damage vignette. */

@@ -1,5 +1,5 @@
 /* Targeted trials. Each one drives the real modules and asserts a fact. */
-import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, POSE, NAVMOD, PLACE, ECON, WORK, resetState, CHART, HANDS, GUIDE, YARD } from './sim.bundle.mjs';
+import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, touch, POSE, NAVMOD, PLACE, ECON, WORK, resetState, CHART, HANDS, GUIDE, YARD, SIGHT, AIRMOD } from './sim.bundle.mjs';
 const hands = () => { for (const k of Object.keys(KEYS)) KEYS[k] = false; };
 
 let fails = 0;
@@ -864,6 +864,171 @@ const ok = (name, cond, extra) => {
   resetState(); hands();
 }
 
+/* ---- 8g. SHE IS TOLD ABOUT ALL THREE, ONCE EACH, AND ONLY THE TRUTH ---- */
+{
+  const A = AIRMOD, KINDS = ['wind:in', 'wind:out', 'country:in', 'country:out', 'deep:in', 'deep:out'];
+  let clock = 0, ended = null;
+  const heard = [], offs = KINDS.map(k => BUS.on(k, () => heard.push(k)));
+  const said = [];
+  setEnd(c => { ended = c; L.endLeg(c); });
+  const cast = (at, course) => {
+    resetState(); hands(); S.mode = 'flight'; S.at = at; S.course = course; S.hullMax = 50; S.hull = 50; ended = null;
+    U.resetFlight(); L.startLeg(); L.leg.rockTimer = 1e9; L.leg.countdown = 1e9; heard.length = 0; said.length = 0;
+  };
+  /** Hold her at a planet spot, facing a way, and take down what is said. */
+  const DT = 1 / 30;
+  const hold = (secs, place, room = () => true) => {
+    for (let i = 0; i < secs / DT && L.leg; i++) {
+      place(i * DT); S.hull = 50; L.leg.countdown = 1e9;
+      U.stepFlight(DT, (clock += DT));
+      const n = L.leg && A.nextNews(L.leg, DT, room);
+      if (n) said.push(n.msg);
+    }
+  };
+  const put = (x, y, z) => POSE.shipPos.set(x, y, z).sub(PLACE.origin);
+  const river = PLACE.rivers[0].points;
+  const at = river.findIndex((p, i) => i > 5 && D.STATIONS.every(n => Math.hypot(p.x - D.PLACES[n].x, p.z - D.PLACES[n].z) > D.WIND.shelter + 500));
+  const mid = river[at], next = river[at + 1], flow = Math.atan2(next.x - mid.x, -(next.z - mid.z));
+  const across = off => { put(mid.x + Math.cos(flow) * off, mid.y, mid.z + Math.sin(flow) * off); POSE.faceShip(flow); };
+
+  // Straight through each, slowly, and out of the other side.
+  cast('Cinder Dock', null); KEYS.arrowup = true;
+  hold(20, t => across(-200 + t * 20));
+  ok('a wind is said once going in and once coming out', heard.join() === 'wind:in,wind:out' && said.join() === 'CAUGHT THE LONG WIND,THE WIND LETS GO', said.join(', '));
+  L.endLeg(false);
+  const C = D.COUNTRY[2];
+  cast('Cinder Dock', null);
+  hold(40, t => put(C.x, 0, C.z - C.r - 100 + t * (C.r * 2 + 200) / 40));
+  ok('so is drifter country', heard.join() === 'country:in,country:out' && said.join() === 'INTO RUST SHOALS, STAY SHARP,CLEAR OF RUST SHOALS', said.join(', '));
+  L.endLeg(false);
+  cast('Cinder Dock', null);
+  hold(40, t => put(900, -380 - 200 * Math.sin(t / 40 * Math.PI), -900));
+  ok('and so is the deep', heard.join() === 'deep:in,deep:out' && said.join() === 'DEEP AIR, RICH ROCK, SHE CREAKS,SHE CAN BREATHE AGAIN', said.join(', '));
+  L.endLeg(false);
+
+  // Hanging about on the edge of each. The figure is how far in the edge of the word is.
+  const edge = 90.9;
+  cast('Cinder Dock', null); KEYS.arrowup = true;
+  hold(3, () => across(0)); heard.length = 0;
+  hold(20, t => across(edge + 8 * Math.sin(t * 5)));
+  const windy = heard.length;
+  L.endLeg(false); cast('Cinder Dock', null); heard.length = 0;
+  hold(20, t => put(C.x, 0, C.z - C.r * (0.875 + 0.02 * Math.sin(t * 5))));
+  const wild = heard.length;
+  hold(20, t => put(C.x, 0, C.z - C.r * (1 + 0.02 * Math.sin(t * 5))));
+  const wildOut = heard.length;
+  L.endLeg(false); cast('Cinder Dock', null); heard.length = 0;
+  hold(20, t => put(900, D.DEEP.warn + 10 * Math.sin(t * 5), -900));
+  ok('and nothing chatters on an edge', windy <= 1 && wild === 1 && wildOut === 2 && heard.join() === 'deep:in', `${windy} ${wild} ${wildOut} ${heard.length}`);
+  L.endLeg(false);
+  cast('Cinder Dock', null); KEYS.arrowup = true;
+  hold(30, t => across(t % 6 < 3 ? 0 : 200));
+  ok('nor is a wind she weaves in and out of remarked on every time', heard.length >= 8 && said.length <= 4, `${heard.length} crossings, ${said.length} lines`);
+  L.endLeg(false);
+
+  // One at a time, and nothing left over.
+  cast('Cinder Dock', null);
+  hold(2, () => put(C.x, -600, C.z), () => false);
+  ok('a line waits while another is up', heard.length === 2 && said.length === 0, heard.join());
+  hold(DT, () => put(C.x, -600, C.z));
+  ok('and the deep is said first, one line at a time', said.length === 1 && /^DEEP/.test(said[0]), said.join());
+  L.endLeg(false); cast('Cinder Dock', null);
+  hold(2, () => put(900, 0, -900));
+  ok('nothing about one trip is said on the next', said.length === 0, said.join());
+  hold(1, () => put(C.x, -600, C.z), () => false);
+  L.leg.arrivedAt = L.leg.t;
+  ok('and at the berth there is no news and no sign', A.nextNews(L.leg, DT, () => true) === null && A.readAir(L.leg, 34).kind === '');
+  ok('nor with no trip at all', A.readAir(null, 0).kind === '');
+  L.leg.arrivedAt = -1;
+  L.endLeg(false); cast('Cinder Dock', null);
+  hold(7, () => put(C.x, 0, C.z), () => false); hold(1, () => put(C.x, 0, C.z));
+  ok('and a line that has waited too long is dropped', said.length === 0, said.join());
+
+  // The sign.
+  hold(1, () => put(900, -450, -900));
+  let sign = A.readAir(L.leg, 34);
+  ok('creaking, the bar is short of the red and she is not yet told to climb', sign.kind === 'deep' && !sign.lit && sign.fill > 0 && sign.fill < D.AIR.barBites, sign.fill.toFixed(2));
+  hold(0.1, () => put(900, -500, -900));
+  sign = A.readAir(L.leg, 34);
+  ok('once it costs her plates the bar is in the red and the word is CLIMB', sign.lit && /CLIMB/.test(sign.words) && sign.fill > D.AIR.barBites
+    && /CLIMB/.test(GUIDE.readGuide(L.leg).words) && GUIDE.guide.lit, sign.fill.toFixed(2) + ' ' + GUIDE.guide.words);
+  ok('and it is full at the bottom', A.squeeze(1) === 1 && A.squeeze(-9) === 0);
+  L.endLeg(false); cast('Cinder Dock', null); KEYS.arrowup = true;
+  hold(8, () => across(0));
+  sign = A.readAir(L.leg, U.groundSpeed());
+  ok('riding, the sign gives her true speed', sign.kind === 'wind' && sign.words === Math.round((D.LEG.forwardSpeed + D.WIND.push) * 3.6) + ' km/h', sign.name + ' ' + sign.words);
+  ok('the speed needle is where the face says at full ahead, and at the end of it in a wind',
+    A.onDial(1) === D.AIR.dialFull && Math.abs(A.onDial(A.FASTEST) - 1) < 1e-9 && A.onDial(0) === 0
+    && D.COCKPIT.dialFaces.speed.marks[1][0] === D.AIR.dialFull && D.COCKPIT.dialFaces.speed.bands[2][0] === D.AIR.dialFull);
+  L.endLeg(false);
+
+  // What the chart says about a trip.
+  let differ = 0;
+  for (const a of D.STATIONS) for (const b of D.STATIONS) if (a !== b && A.countryAhead(D.PLACES[a], b) !== PLACE.countryBetween(a, b)) differ++;
+  ok('the chart and the contracts agree about what is in the way', differ === 0);
+  /** Fly it, turning no faster than she can, by way of some places. @returns {number} seconds */
+  const time = (from, to, by) => {
+    cast(from, to); KEYS.arrowup = true;
+    const p = POSE.shipPos, aim = new THREE.Vector3();
+    let i = 0, yaw = null, tip = 0, secs = 0;
+    for (; secs < 400 && ended === null; secs += DT) {
+      while (i < by.length && aim.copy(by[i]).sub(PLACE.origin).distanceTo(p) < 100) i++;
+      if (i < by.length) aim.copy(by[i]).sub(PLACE.origin); else aim.copy(L.leg.dest);
+      aim.sub(p);
+      const want = Math.atan2(aim.x, -aim.z), up = Math.atan2(aim.y, Math.hypot(aim.x, aim.z));
+      if (yaw === null) yaw = want;
+      yaw += Math.max(-0.5 * DT, Math.min(0.5 * DT, NAVMOD.wrapPi(want - yaw)));
+      tip += Math.max(-0.4 * DT, Math.min(0.4 * DT, Math.max(-0.7, Math.min(0.7, up)) - tip));
+      POSE.faceShip(yaw); POSE.turnShip(0, tip);
+      S.hull = 50; L.leg.countdown = 1e9;
+      U.stepFlight(DT, (clock += DT));
+    }
+    const got = S.at === to; if (L.leg) L.endLeg(false);
+    return got ? secs : Infinity;
+  };
+  const lies = [], runs = [];
+  for (const a of D.STATIONS) for (const b of D.STATIONS) {
+    const w = a !== b && A.windTo(D.PLACES[a], b);
+    if (!w) continue;
+    const straight = time(a, b, []), ridden = time(a, b, w.points);
+    runs.push(`${a} to ${b} ${straight.toFixed(0)} by wind ${ridden.toFixed(0)}, said ${w.seconds.toFixed(0)}`);
+    if (ridden > straight - 3 || ridden > w.seconds * 1.12 + 6) lies.push(runs[runs.length - 1]);
+  }
+  ok('a wind the chart says to ride really is quicker, and by about what it says', runs.length >= 5 && !lies.length, (lies.length ? lies : runs).join('; '));
+  /* Shown the way by it, a pilot who only ever steers for the mark gets there sooner. */
+  const byMark = (from, to, byWind) => {
+    resetState(); hands(); S.mode = 'flight'; S.at = from; S.course = to; S.byWind = byWind; S.hullMax = S.hull = 50;
+    U.resetFlight(); L.startLeg(); L.leg.rockTimer = 1e9;
+    let secs = 0, over = null, turned = 0; const was = L.leg.via, off = []; setEnd(c => { over = c; });
+    const quit = BUS.on('wind:off', p => off.push(p.station));
+    KEYS.arrowup = true;
+    for (; over === null && secs < 400; secs += 1 / 30) {
+      const n = NAVMOD.nav.dockOff;
+      KEYS.a = n < -0.06; KEYS.d = n > 0.06;
+      S.hull = 50; L.leg.countdown = 1e9;
+      U.stepFlight(1 / 30, (clock += 1 / 30));
+      if (secs > 5 && L.leg.via && L.leg.via.on && GUIDE.readGuide(L.leg).behind) turned++;
+    }
+    quit(); const got = L.leg && L.leg.arrived === to; if (L.leg) L.endLeg(false); hands();
+    return { secs: got ? secs : Infinity, had: !!was, off: off.join(), turned };
+  };
+  const shown = [], bad = [];
+  for (const a of D.STATIONS) for (const b of D.STATIONS) {
+    if (a === b || !A.windTo(D.PLACES[a], b)) continue;
+    const plain = byMark(a, b, false), wind = byMark(a, b, true);
+    shown.push(`${a} to ${b} ${plain.secs.toFixed(0)}, by the wind ${wind.secs.toFixed(0)}`);
+    if (!wind.had || wind.off !== b || wind.turned || !(wind.secs < plain.secs - 5)) bad.push(shown[shown.length - 1] + JSON.stringify(wind));
+  }
+  ok('told to ride a wind, steering for the mark is all it takes, and she is never told to turn round', shown.length >= 5 && !bad.length, (bad.length ? bad : shown).join('; '));
+  PLACE.setOrigin('Cinder Dock'); resetState(); S.mode = 'dock'; S.at = 'Ochre Reach';
+  const row = n => (CHART.stationRows(n).find(r => r.key === 'way') || { text: '' }).text;
+  ok('a card says when a wind helps and what is in the way', /^Ride The Long Wind, .*Crosses The Teeth$/.test(row('Stormhook')), row('Stormhook'));
+  ok('says nothing about a plain run', row('Cinder Dock') === '');
+  S.at = 'Cinder Dock';
+  ok('and mentions the deep only where it is close', /deep/.test(row('Low Hollow')) && !/deep/.test(row('Kettle Bay')), row('Low Hollow'));
+  offs.forEach(f => f()); setEnd(() => {}); resetState(); hands();
+}
+
 /* ---- TWO TOOLS: THE GUN BREAKS ORE AND WASTES IT, THE BEAM BREAKS IT AND GATHERS IT ---- */
 {
   /*
@@ -900,6 +1065,22 @@ const ok = (name, cond, extra) => {
   ok('the gun breaks a chunk it is pointed at', !E.rocks.includes(rock));
   ok('and wastes it: nothing comes aboard', ore() === 0 && mined === 0 && E.shards.every(s => !s.userData.home), `ore ${ore()}`);
   offMined();
+
+  // By finger, the gun runs by itself and must leave the rock to the beam.
+  setup();
+  rock = E.spawnRock(0, 0, -60, 'ferrite');
+  touch('pointerdown', 300, 200);
+  fly(420);
+  ok('a finger mines a rock dead ahead', !E.rocks.includes(rock) && ore() > 0, `ore ${ore()}`);
+  // Dragged over she comes round, and lifted she does not go on coming round.
+  const face = () => Math.atan2(POSE.shipFwd.x, -POSE.shipFwd.z);
+  touch('pointermove', 460, 200); let was = face(); fly(60);
+  ok('a dragged finger turns her', Math.abs(face() - was) > 0.3, (face() - was).toFixed(2));
+  touch('pointerup', 460, 200); fly(90); was = face(); fly(60);
+  ok('and a lifted one lets her go', Math.abs(face() - was) < 0.01, (face() - was).toFixed(3));
+  touch('pointerdown', 460, 200, {}); was = face(); touch('pointermove', 600, 200); fly(60);
+  ok('a finger on a button is not the helm', Math.abs(face() - was) < 0.01, (face() - was).toFixed(3));
+  touch('pointerup', 600, 200); HANDS.releaseAll(); HANDS.clearPointerAim(); hands();
 
   // And it has to HIT it. A chunk just clear of the line of fire is untouched
   // however long the trigger is held, which the old gun could not say.
@@ -1624,6 +1805,219 @@ const ok = (name, cond, extra) => {
   ok('a stinger and a grabber both lead with the eye, not the engines',
     out.every(d => d > 0.99), out.map(d => d.toFixed(2)).join(' '));
   L.endLeg(false);
+}
+
+/* ---- THINGS TO MEET ON THE WAY ---- */
+{
+  const { sights } = SIGHT, G = D.SIGHTS, dt = 1 / 60;
+  let now = 0, over = null;
+  /** Cast off on a given trip. */
+  const sail = (trip, more = {}) => {
+    hands();
+    resetState();
+    Object.assign(S, { mode: 'flight', runs: 5, at: 'Cinder Dock', course: 'Vaneport', hull: 9999, hullMax: 9999 }, more);
+    S.stats.legsFlown = trip;
+    over = null; setEnd(c => { over = c; });
+    U.resetFlight(); L.startLeg();
+  };
+  const step = (n = 1, each) => {
+    for (let i = 0; i < n && over === null; i++) {
+      now += dt;
+      if (L.leg.countdown > 0) L.leg.countdown = 1e9;      // no waves but the ones she walks into
+      U.stepFlight(dt, now);
+      if (each && each() === true) return true;
+    }
+    return false;
+  };
+  const beside = (at, d) => { POSE.shipPos.copy(at); POSE.shipPos.x += d; POSE.faceShip(-Math.PI / 2); };
+  /** The first trip with one of these on it, sailed. */
+  const find = (want, more) => {
+    for (let trip = 0; trip < 80; trip++) {
+      sail(trip, more);
+      const s = sights.find(want);
+      if (s) return s;
+      L.endLeg(false);
+    }
+    return null;
+  };
+  const heard = [];
+  const offs = ['sight:near', 'sight:take', 'sight:done', 'sight:hail', 'sight:trap', 'wave:start', 'foe:escape'].map(e => BUS.on(e, p => heard.push({ e, ...p })));
+  const count = e => heard.filter(h => h.e === e).length;
+
+  // Where they are.
+  {
+    const places = () => sights.filter(s => !s.moves).map(s => s.kind + s.at.toArray().map(v => v.toFixed(2)).join()).join('|');
+    sail(4); const a = places(); L.endLeg(false);
+    sail(4); const b = places(); step(300); const c = places(); L.endLeg(false);
+    sail(5); const d = places(); L.endLeg(false);
+    ok('a trip lays its sky out the same way every time, and nothing in it wanders', a === b && b === c, `${a.split('|').length} things`);
+    ok('and the next trip has another', a !== d);
+
+    let dock = 1e9, apart = 1e9, wind = 1e9, lane = 1e9, low = 1e9, near = 0, minutes = 0, kinds = {};
+    const V = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), W = new THREE.Vector3();
+    for (let trip = 0; trip < 24; trip++) for (const at of ['Cinder Dock', 'Vaneport', 'Low Hollow']) {
+      sail(trip, { at, course: at === 'Vaneport' ? 'Cinder Dock' : 'Vaneport' });
+      const still = sights.filter(s => !s.moves);
+      for (const s of still) {
+        dock = Math.min(dock, PLACE.nearestTo(s.at).gap); wind = Math.min(wind, PLACE.windAt(s.at).gap); low = Math.min(low, PLACE.heightOf(s.at));
+        for (const o of still) if (o !== s) apart = Math.min(apart, o.at.distanceTo(s.at));
+        for (const m of D.STATIONS) for (const n of D.STATIONS) if (m < n) {
+          PLACE.berthOf(m, A); PLACE.berthOf(n, B); W.subVectors(B, A);
+          const k = Math.max(0, Math.min(1, V.subVectors(s.at, A).dot(W) / W.lengthSq()));
+          lane = Math.min(lane, V.copy(A).addScaledVector(W, k).distanceTo(s.at));
+        }
+      }
+      // Straight there, looking ahead: what comes within sight.
+      W.copy(L.leg.dest); const far = W.length(); W.normalize();
+      const got = new Set();
+      for (let u = 0; u < far; u += 30) for (const s of still) {
+        V.copy(W).multiplyScalar(u).sub(s.at).negate();
+        if (V.length() < G.seen && V.dot(W) > V.length() * 0.5) got.add(s);
+      }
+      for (const s of got) kinds[s.kind] = (kinds[s.kind] || 0) + 1;
+      near += got.size; minutes += far / D.LEG.forwardSpeed / 60;
+      L.endLeg(false);
+    }
+    ok('nothing lies within 500 units of a dock, or on top of anything else', dock > 500 && apart > 500, `dock ${dock.toFixed(0)}, each other ${apart.toFixed(0)}`);
+    ok('nor in the way: off the straight line between any two docks, and out of the wind', lane >= G.offLane - 1 && wind >= G.offWind - 1, `line ${lane.toFixed(0)}, wind ${wind.toFixed(0)}`);
+    ok('nor down where the pressure is', low > D.DEEP.from, low.toFixed(0));
+    const rate = near / minutes * 2;
+    ok('two or three things come in sight in two minutes', rate > 1.8 && rate < 3.8, `${rate.toFixed(2)} ${JSON.stringify(kinds)}`);
+  }
+
+  // The wreck.
+  const lone = s => s.kind === 'wreck' && !s.trap;
+  {
+    const w = find(lone);
+    const was = { scrip: S.scrip, crates: D.GOOD_KEYS.reduce((n, k) => n + S.goods[k], 0), ore: D.ORE_KEYS.reduce((n, k) => n + S.ore[k], 0) };
+    beside(w.at, 400); step(30);
+    ok('a wreck smokes, and is not named until she is near', w.word === 'SMOKE' && w.puffed > -1 && !!w.hull, w.word);
+    beside(w.at, 60); step(30);
+    ok('and then it is', w.word === 'WRECK' && count('sight:near') === 1, w.word);
+    for (const c of w.crates) { POSE.shipPos.copy(c.at); POSE.shipPos.y += 6; step(150); }
+    const got = { scrip: S.scrip - was.scrip, crates: D.GOOD_KEYS.reduce((n, k) => n + S.goods[k], 0) - was.crates, ore: D.ORE_KEYS.reduce((n, k) => n + S.ore[k], 0) - was.ore };
+    ok('flying close brings its crates aboard: a finished one, some scrip and some ore', got.crates === 1 && got.scrip > 0 && got.ore > 0 && w.left === 0 && count('sight:done') === 1, JSON.stringify(got));
+    beside(w.at, 2000); step(20); beside(w.at, 60); heard.length = 0; const s0 = S.scrip; step(120);
+    ok('one she has emptied is remembered, and has nothing more for her', S.scrip === s0 && !heard.length && !w.crates.some(c => c.mesh) && w.markWithin === 0);
+    L.endLeg(false);
+  }
+  {
+    const w = find(lone);
+    beside(w.at, 90); step(5);
+    const c = w.crates[1];
+    POSE.shipPos.copy(c.at); POSE.shipPos.x += 40; POSE.faceShip(-Math.PI / 2);
+    KEYS.f = true; step(150); KEYS.f = false;
+    ok('the mining beam brings a crate in from where she cannot reach it', c.gone);
+    // And the hull is a thing, not a picture.
+    let nearest = 1e9;
+    POSE.shipPos.copy(w.at); POSE.shipPos.x += 30; POSE.faceShip(-Math.PI / 2); KEYS.arrowup = true; const plates = S.hull;
+    step(200, () => { nearest = Math.min(nearest, w.hull ? w.at.distanceTo(POSE.shipPos) : 1e9); });
+    ok('she is shouldered off a hull and it costs her nothing', nearest > 2 && S.hull === plates, `nearest ${nearest.toFixed(1)}`);
+    hands(); L.endLeg(false);
+  }
+  {
+    heard.length = 0;
+    const w = find(s => s.trap);
+    ok('a trap is only ever set in drifter country', PLACE.dangerAt(w.at).level >= 0.5);
+    beside(w.at, 300); step(60);
+    const quiet = E.foes.length;
+    beside(w.at, 80); step(3);
+    ok('and springs when she is close, from behind it', quiet === 0 && E.foes.length === G.wreck.trapSize && L.leg.active && L.leg.alive === G.wreck.trapSize && count('sight:trap') === 1
+      && E.foes.every(f => f.position.distanceTo(POSE.shipPos) > 80), `${quiet} then ${E.foes.length}`);
+    L.endLeg(false);
+  }
+
+  // The ship in trouble.
+  {
+    heard.length = 0;
+    const s = find(q => q.kind === 'distress');
+    beside(s.at, 420); step(60);
+    ok('a ship in trouble has drifters round it, which are none of hers yet', !E.foes.length && !L.leg.active && s.pests.every(p => p.mesh));
+    beside(s.at, 200); step(5);
+    ok('they come for her when she comes near', E.foes.length === s.pests.length && L.leg.alive === E.foes.length && s.pests.every(p => !p.mesh));
+    // She thinks better of it.
+    beside(s.at, 1500); step(5);
+    ok('leaving them to it costs nothing and pays nothing', S.scrip === 0 && !s.roused && !s.over && !E.foes.length && !L.leg.active, JSON.stringify([S.scrip, s.roused, s.over, E.foes.length, L.leg.active, s.gap | 0, s.pests.map(p => [p.down, !!p.foe])]));
+    beside(s.at, 200); step(5);
+    for (const f of E.foes) f.userData.fleeing = true;
+    step(2);
+    ok('seen off, it pays there and then, once', S.scrip === G.distress.pay && count('sight:done') === 1, S.scrip);
+    const from = s.at.clone(); step(600);
+    ok('and goes on its way', s.at.distanceTo(from) > 50 && S.scrip === G.distress.pay, s.at.distanceTo(from).toFixed(0));
+    L.endLeg(false);
+  }
+
+  // The mother lode.
+  {
+    const s = find(q => q.kind === 'lode');
+    beside(s.at, 400); step(60);
+    ok('a mother lode is a great rock from far off', !!s.heart && !E.rocks.some(r => r.userData.lode));
+    beside(s.at, 120); step(60);
+    const mine = E.rocks.filter(r => r.userData.lode), load = mine.reduce((n, r) => n + r.userData.yield, 0);
+    ok('and near to, a hold full of one ore', mine.length === G.lode.chunks + 1 && load >= D.START.hold && mine.every(r => r.userData.ore === s.ore) && !s.heart, `${load} ${s.ore}`);
+    const at = mine[2].position.clone();
+    E.despawn(mine[2]); E.rocks.splice(E.rocks.indexOf(mine[2]), 1); step(2);
+    beside(s.at, 1200); step(5);
+    const away = E.rocks.filter(r => r.userData.lode).length;
+    beside(s.at, 120); step(5);
+    const back = E.rocks.filter(r => r.userData.lode);
+    ok('what she worked stays worked, and what she left is there when she comes back', away === 0 && back.length === mine.length - 1 && !back.some(r => r.position.distanceTo(at) < 0.1), `${away} then ${back.length}`);
+    const plates = S.hull, heart = back.find(r => r.userData.heart);
+    POSE.shipPos.copy(heart.position); POSE.shipPos.x += 14; POSE.faceShip(-Math.PI / 2);
+    for (const r of back) if (r !== heart) { E.despawn(r); E.rocks.splice(E.rocks.indexOf(r), 1); }
+    KEYS.arrowup = true; step(180); hands();
+    ok('the great rock throws her off, whole, and costs her nothing', !!heart.parent && S.hull === plates);
+    L.endLeg(false);
+  }
+
+  // Everybody else.
+  {
+    let lines = 0, wrong = [], twice = 0;
+    for (let trip = 0; trip < 12; trip++) {
+      sail(trip, { at: D.STATIONS[trip % 7], course: D.STATIONS[(trip + 3) % 7] });
+      heard.length = 0;
+      for (const s of sights.filter(q => q.kind === 'hauler')) { beside(s.at, 60); step(1); L.leg.t += 20; step(20); }
+      const words = heard.filter(h => h.e === 'sight:hail').map(h => h.words);
+      if (new Set(words).size < words.length) twice++;
+      for (const line of words) {
+        lines++;
+        const pays = line.match(/^(.+) gives (\d+) scrip for a (.+)\.$/);
+        if (pays && ECON.sellPriceFresh(D.GOOD_KEYS.find(k => D.GOOD_NAME[k] === pays[3]), pays[1]) !== +pays[2]) wrong.push(line);
+        if (/mother lode/.test(line) && !sights.some(q => q.kind === 'lode' && line.includes(D.ORE[q.ore].name.toLowerCase()))) wrong.push(line);
+        const thick = line.match(/Watch out in (.+)\. It/);
+        if (thick && !D.COUNTRY.some(c => c.name.toLowerCase() === thick[1].toLowerCase())) wrong.push(line);
+        if (/undefined|NaN|Infinity|null/.test(line)) wrong.push(line);
+      }
+      L.endLeg(false);
+    }
+    ok('other haulers call to her, and what they say is so', lines > 20 && !wrong.length, `${lines} lines ${wrong.join(' / ')}`);
+    ok('and no line is said twice in a trip', twice === 0, `${twice} trips`);
+    const s = find(q => q.kind === 'hauler');
+    beside(s.at, 60); step(1);
+    const before = [S.scrip, S.stats.hostilesDowned].join();
+    KEYS[' '] = true; step(200); hands();
+    ok('shooting one does nothing', [S.scrip, S.stats.hostilesDowned].join() === before && !s.over);
+    L.endLeg(false);
+  }
+
+  // The barge on its own road.
+  {
+    let early = 0, most = 0;
+    for (let trip = 0; trip < 60; trip++) { sail(trip, { runs: D.FOES.barge.fromRun - 1 }); early += sights.some(s => s.kind === 'barge') ? 1 : 0; L.endLeg(false); }
+    const s = find(q => q.kind === 'barge');
+    most = sights.filter(q => q.kind === 'barge').length;
+    ok('no barge is on the road for a new pilot, and never two', early === 0 && most === 1, `${early}`);
+    beside(s.at, 250); step(3);
+    ok('she can go after it, and it counts as the trip\'s one barge', !!s.foe && L.leg.boss === s.foe && L.leg.hadBoss && L.leg.alive === 1);
+    const at = s.at.clone();
+    beside(s.at, 900); step(5);
+    ok('left alone it carries on along its road', !s.foe && !s.over && !L.leg.boss && !L.leg.active && !E.foes.length && s.at.distanceTo(at) < 20, `${s.at.distanceTo(at).toFixed(1)}`);
+    L.endLeg(false);
+  }
+
+  ok('and all of it is put away at the end of a trip', world.children.length === 0 && sights.length === 0, `${world.children.length}`);
+  offs.forEach(f => f());
+  hands();
 }
 
 console.log(fails === 0 ? '\nALL TRIALS PASS' : `\n${fails} TRIAL(S) FAILED`);

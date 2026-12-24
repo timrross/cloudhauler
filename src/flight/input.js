@@ -129,6 +129,30 @@ function normPos(e) {
   };
 }
 
+/** The finger that has the helm, and where on the glass it came down, pixels. */
+const finger = { id: -1, x: 0, y: 0 };
+
+/** Which way and how far it has been dragged since, as a share of full helm. */
+function dragOf(e) {
+  const F = SHIP.finger;
+  const reach = Math.max(F.reachMin, Math.min(F.reachMax, Math.min(window.innerWidth, window.innerHeight) * F.reach));
+  return { x: THREE.MathUtils.clamp((e.clientX - finger.x) / reach, -1, 1), y: THREE.MathUtils.clamp((finger.y - e.clientY) / reach, -1, 1) };
+}
+
+/** The finger is off the glass, and with it the helm. */
+function letGo(e) {
+  if (e.pointerId !== finger.id) return;
+  finger.id = -1;
+  pointerDown = false;
+  pointerAim = null;
+}
+
+/** A place on the glass as a share of full helm, soft in the middle. */
+function helmOf(v, dead, curve) {
+  const past = (Math.min(1, Math.abs(v)) - dead) / (1 - dead);
+  return past <= 0 ? 0 : Math.sign(v) * Math.pow(past, curve);
+}
+
 /** Recompute the look angles from the mouse position. */
 function updateLookTarget() {
   const L = CAMERA.look;
@@ -214,10 +238,16 @@ export function initInput() {
     if (handsOff) return;
     touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
-    // A finger is the gun and the throttle. A mouse says which button.
+    // A finger is the gun, the throttle and the helm. A mouse says which button.
     if (e.pointerType === 'mouse') syncMouseButtons(e);
-    else pointerDown = true;
-    if (e.pointerType === 'touch') pointerAim = normPos(e);
+    else if (e.pointerType !== 'touch') pointerDown = true;
+    // The first one down has her until it is lifted, and one that has come down
+    // on a button is pressing the button.
+    else if (finger.id < 0 && !(e.target.closest && e.target.closest('button'))) {
+      finger.id = e.pointerId; finger.x = e.clientX; finger.y = e.clientY;
+      pointerDown = true;
+      pointerAim = dragOf(e);
+    }
   });
 
   window.addEventListener('pointermove', e => {
@@ -227,7 +257,7 @@ export function initInput() {
     syncMouseButtons(e);
 
     if (e.pointerType === 'touch') {
-      if (pointerDown) pointerAim = normPos(e);
+      if (e.pointerId === finger.id) pointerAim = dragOf(e);
     } else if (S.view !== 'cockpit') {
       moveOrbit(e);
     } else {
@@ -241,14 +271,16 @@ export function initInput() {
   });
 
   window.addEventListener('pointerup', e => {
+    if (e.pointerType === 'touch') letGo(e);
     if (handsOff) return;
     touchActive = e.pointerType === 'touch';
     if (e.pointerType === 'mouse') syncMouseButtons(e);
-    else pointerDown = false;
+    else if (e.pointerType !== 'touch') pointerDown = false;
   });
 
   window.addEventListener('pointercancel', e => {
     touchActive = e.pointerType === 'touch';
+    if (touchActive) { letGo(e); return; }
     pointerDown = false;
     beamDown = false;
   });
@@ -272,6 +304,8 @@ export function initInput() {
 /** Drop every held input. Used on focus loss and when a leg ends. */
 export function releaseAll() {
   Object.keys(keys).forEach(k => { keys[k] = false; });
+  finger.id = -1;
+  pointerAim = null;
   pointerDown = false;
   beamDown = false;
   // Autofire is a held input like any other. It re-arms on the next touch.
@@ -313,9 +347,9 @@ export function readSteering() {
   // on: hold it over and she keeps coming round, which is what a pointer
   // ought to mean on a ship that can go anywhere.
   if (pointerAim && ax === 0 && ay === 0) {
-    const g = SHIP.pointerSteerGain;
-    ax = THREE.MathUtils.clamp(-pointerAim.x * g, -1, 1);
-    ay = THREE.MathUtils.clamp(pointerAim.y * g, -1, 1);
+    const F = SHIP.finger;
+    ax = -helmOf(pointerAim.x, F.dead, F.curve) * F.mostX;
+    ay = helmOf(pointerAim.y, F.dead, F.curve) * F.mostY;
   }
 
   // Written into a module scratch rather than returned fresh. This is read

@@ -14,9 +14,16 @@
  * it are simply the cells around it.
  *
  * EVERY PUFF IS ONE INSTANCE of a single square, all drawn in one call. A
- * tower is forty soft discs. Each is lit as a ball would be, each knows which
- * way it faces out of its tower, and each has its edge torn with noise, so
- * forty of them read as one heaped mass with a sunlit side and a shaded one.
+ * tower is forty ragged clumps (sky/puffs.js).
+ *
+ * THE HEAP IS LIT, NOT THE PUFF. Each used to be shaded as a ball of its own,
+ * and they are laid down in no particular order within a heap, so a dark puff
+ * from the back of it or the foot of it would land on top of a bright one and
+ * show as a brown disc. Now each carries where it sits in its heap, and every
+ * spot on it asks the same question: seen from here, where on the outside of
+ * the WHOLE HEAP is this? Two puffs that overlap get the same answer where
+ * they overlap, whichever was painted last, so the seams go and what is left
+ * is one mass with a sunlit side, a shaded side and a dark foot.
  *
  * NOTHING HERE MAY HIDE WHAT SHE HAS TO SEE. Inside `puff.clearRange` every
  * puff thins to a wash, so a rock or a drifter close enough to matter is never
@@ -26,17 +33,19 @@
 import * as THREE from 'three';
 import { SKY, PLACES, STATIONS } from '../../data.js';
 import { hash3, reseed, roll } from './noise.js';
+import { PUFF_TILES } from './puffs.js';
 import { origin } from '../../flight/places.js';
 import {
   shared, commonGLSL, shift, deckHeight, deckBelow, deckDensity, deckThreshold
 } from './field.js';
 
 /**
- * Floats per puff: position 3, size 1, facing 3, shade, turn, and one more,
- * which is the height of the deck it belongs to, or for a storm head which
- * storm it is part of.
+ * Floats per puff: position 3, size 1, where it sits in its heap 3 (nought is
+ * the middle and one the outside), one over the heap's reach and one over half
+ * its height, then the height of the deck it belongs to, or for a storm head
+ * which storm it is part of, and last its turn.
  */
-const STRIDE = 10;
+const STRIDE = 11;
 
 /**
  * How far past a deck she still has the one she has left behind, as a share
@@ -122,8 +131,8 @@ function makeLayer(cap, look, kind) {
   buffer.setUsage(THREE.DynamicDrawUsage);
   const geo = quad();
   geo.setAttribute('aPos', new THREE.InterleavedBufferAttribute(buffer, 4, 0));
-  geo.setAttribute('aFace', new THREE.InterleavedBufferAttribute(buffer, 3, 4));
-  geo.setAttribute('aMisc', new THREE.InterleavedBufferAttribute(buffer, 3, 7));
+  geo.setAttribute('aBody', new THREE.InterleavedBufferAttribute(buffer, 3, 4));
+  geo.setAttribute('aHeap', new THREE.InterleavedBufferAttribute(buffer, 4, 7));
   geo.instanceCount = 0;
 
   const P = SKY.puff;
@@ -132,6 +141,8 @@ function makeLayer(cap, look, kind) {
     defines: kind ? { [kind]: 1 } : {},
     uniforms: {
       uNoise: shared.uNoise,
+      uPuffs: shared.uPuffs,
+      uBolt: shared.uBolt,
       uKeepA: shared.uKeepA,
       uKeepB: shared.uKeepB,
       uShift: storm ? shared.uStill : shared.uShift,
@@ -145,7 +156,8 @@ function makeLayer(cap, look, kind) {
       /** how far off its deck is when a cloud starts to go, and is gone */
       uDecks: { value: new THREE.Vector2(SKY.cloudLayerGap, SKY.cloudLayerGap * (1 + SPARE)) },
       uClear: { value: new THREE.Vector2(P.clearRange, P.clearAlpha) },
-      uLook: { value: new THREE.Vector4(P.erode, P.bulk, P.rim, look.opacity) },
+      uLook: { value: new THREE.Vector4(P.erode, look.relief || P.relief, P.rim, look.opacity) },
+      uUnder: shared.uUnder,
       uLit: shared.uLit,
       uShade: shared.uShade,
       uFlash: { value: new THREE.Color(SKY.giant.flashColour) },
@@ -153,17 +165,21 @@ function makeLayer(cap, look, kind) {
     },
     vertexShader: /* glsl */`
       attribute vec4 aPos;
-      attribute vec3 aFace;
-      attribute vec3 aMisc;
+      attribute vec3 aBody;
+      attribute vec4 aHeap;
       uniform vec3 uShift;
       uniform vec2 uDecks;
+      uniform vec3 uFade;
+      uniform vec2 uOpen;
       varying vec2 vP;
+      varying vec2 vUv;
       varying vec2 vTurn;
-      varying vec3 vFace;
-      varying vec3 vMisc;
-      varying vec3 vDir;
-      varying float vDist;
+      varying vec3 vBody;
+      varying vec3 vHeap;
+      varying vec3 vRel;
       varying float vSize;
+      varying float vSeed;
+      varying float vWisp;
       varying float vKeep;
       ${commonGLSL()}
       void main() {
@@ -175,7 +191,7 @@ function makeLayer(cap, look, kind) {
           // What stands on a deck comes and goes with how far off that deck
           // is, so none of it is still there to be missed when she has gone
           // up or down far enough for it to be taken away.
-          float below = cameraPosition.y - uShift.y - aMisc.z;
+          float below = cameraPosition.y - uShift.y - aHeap.z;
           vKeep *= 1.0 - smoothstep(uDecks.x, uDecks.y, abs(below));
           #ifdef FAR
             // These lie on a floor. The same deck overhead shows none of
@@ -183,37 +199,66 @@ function makeLayer(cap, look, kind) {
             vKeep *= smoothstep(-${glsl(SKY.far.riseFrom)}, -${glsl(SKY.far.riseTo)}, below);
           #endif
         #endif
-        vec3 rel = centre - cameraPosition;
-        vDist = length(rel);
-        vDir = rel / max(vDist, 0.001);
+
+        // What cannot be seen is put behind the lens, here, before a single
+        // spot of it is painted: too far for this
+        // layer, too near for it, or not showing at all.
+        float away = distance(centre, cameraPosition);
+        if (vKeep < 0.004 || away - aPos.w > uFade.y || away + aPos.w < uOpen.x) {
+          gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+          return;
+        }
 
         // Faces the lens, and is turned in its own plane by its own amount,
         // so a thousand copies of one square do not all sit the same way up.
-        float turn = aMisc.y * 6.2831853;
+        float turn = aHeap.w * 6.2831853;
         vTurn = vec2(cos(turn), sin(turn));
         vec2 corner = vec2(
           position.x * vTurn.x - position.y * vTurn.y,
           position.x * vTurn.y + position.y * vTurn.x);
 
-        vec4 mv = viewMatrix * vec4(centre, 1.0);
+        // Known by how thin the heap is that it belongs to.
+        vWisp = step(${glsl(1 / (WISP * 1.5))}, aHeap.y);
         #ifdef FAR
-          // Broad and low, as a bank miles off looks: squashed toward the
-          // ground, which is not always the bottom of the glass.
-          vec2 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xy;
-          up /= max(length(up), 0.001);
-          corner = vec2(up.y, -up.x) * corner.x * 1.25 + up * corner.y * 0.62;
+          vec2 squash = vec2(1.25, 0.62);
+        #else
+          vec2 squash = mix(vec2(1.0), vec2(1.5, 0.42), vWisp);
         #endif
+        // Broad and low, as a bank miles off looks, or a wisp: squashed toward
+        // the ground, which is not always the bottom of the glass.
+        vec2 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xy;
+        float level = length(up);
+        up = level > 0.001 ? up / level : vec2(0.0, 1.0);
+        #ifndef STORM
+          corner = vec2(up.y, -up.x) * dot(corner, vec2(up.y, -up.x)) * squash.x
+            + up * dot(corner, up) * squash.y;
+        #endif
+        vec4 mv = viewMatrix * vec4(centre, 1.0);
         mv.xy += corner * aPos.w;
         gl_Position = projectionMatrix * mv;
 
+        // Where this corner of the puff is in its heap, as well as where its
+        // middle is. That is what makes the light run on from puff to puff.
+        vec3 out3 = vec3(corner, 0.0) * mat3(viewMatrix) * aPos.w;
+        vHeap = aHeap.xyx;
+        vBody = aBody + out3 * vHeap;
+        vRel = centre + out3 - cameraPosition;
+
         vP = position.xy * 2.0;
-        vFace = aFace;
-        vMisc = aMisc;
+        float tile = floor(fract(aHeap.w * 37.0) * ${glsl(PUFF_TILES * PUFF_TILES)});
+        vUv = (vec2(mod(tile, ${glsl(PUFF_TILES)}), floor(tile / ${glsl(PUFF_TILES)})) + position.xy + 0.5)
+          / ${glsl(PUFF_TILES)};
         vSize = aPos.w;
+        #ifdef STORM
+          vSeed = aHeap.z;
+        #else
+          vSeed = aHeap.w;
+        #endif
       }
     `,
     fragmentShader: /* glsl */`
       uniform sampler2D uNoise;
+      uniform sampler2D uPuffs;
       uniform vec3 uSunDir;
       uniform vec3 uHazeOut;
       uniform float uTime;
@@ -223,77 +268,105 @@ function makeLayer(cap, look, kind) {
       uniform vec4 uLook;
       uniform vec3 uLit;
       uniform vec3 uShade;
+      uniform vec3 uUnder;
       uniform vec3 uFlash;
       uniform float uFlashGain;
       varying vec2 vP;
+      varying vec2 vUv;
       varying vec2 vTurn;
-      varying vec3 vFace;
-      varying vec3 vMisc;
-      varying vec3 vDir;
-      varying float vDist;
+      varying vec3 vBody;
+      varying vec3 vHeap;
+      varying vec3 vRel;
       varying float vSize;
+      varying float vSeed;
+      varying float vWisp;
       varying float vKeep;
       ${commonGLSL()}
       void main() {
-        float r = length(vP);
-        if (r > 1.0 || vKeep < 0.004) discard;
+        vec4 puff = texture2D(uPuffs, vUv);
+        if (puff.r < 0.02) discard;
 
-        // The edge is torn, in the puff's own frame so the tear does not
-        // swim across it as she moves. Two scales: a ragged outline and a
-        // finer fray along it.
-        vec2 q = vP + vMisc.y * 17.0;
-        float torn = (texture2D(uNoise, q * 0.11).g - 0.5) * uLook.x
-                   + (texture2D(uNoise, q * 0.31).b - 0.5) * uLook.x * 0.55;
-        float a = 1.0 - smoothstep(0.30, 1.0, r + torn);
-        // However far out the tear reaches, gone by the rim of the disc, or
-        // the rim shows as a clean circle across the sky.
-        a *= 1.0 - smoothstep(0.72, 1.0, r);
-        if (a < 0.004) discard;
+        // The edge is eaten away with a finer noise, in the puff's own frame
+        // so the tear does not swim across it as she moves. It bites where
+        // the puff is thin and leaves the heart of it alone.
+        float torn = texture2D(uNoise, vP * 0.41 + vTurn * 3.0).b;
+        float a = smoothstep(0.05, 0.62, puff.r - torn * uLook.x * (1.0 - puff.r));
 
-        // Lit as a ball, pushed toward the way this puff faces out of its
-        // tower. The ball gives each one its own roundness, the facing makes
-        // the whole heap share a sunlit side.
-        vec2 n2 = vec2(vP.x * vTurn.x - vP.y * vTurn.y, vP.x * vTurn.y + vP.y * vTurn.x);
-        vec3 ball = vec3(n2, sqrt(max(1.0 - r * r, 0.0))) * mat3(viewMatrix);
-        vec3 normal = normalize(vFace * uLook.y + ball);
-        float lit = dot(normal, uSunDir) * 0.5 + 0.5;
-        // The foot of a cloud is in the shadow of the rest of it.
-        lit *= 0.62 + 0.38 * vMisc.x;
-        vec3 col = mix(uShade, uLit, smoothstep(0.12, 0.9, lit));
+        // Everything that thins it, before any of the light is worked out.
+        float dist = length(vRel);
+        float gone = smoothstep(uFade.x, uFade.y, dist);
+        a *= vKeep * uLook.w * (1.0 - 0.45 * vWisp) * (1.0 - gone) * smoothstep(uOpen.x, uOpen.y, dist);
+        // Thin near the ship, so nothing she must react to is hidden...
+        a *= mix(uClear.y, 1.0, smoothstep(uClear.x * 0.55, uClear.x * 1.3, dist));
+        // ...and gone before a single puff can fill the lens.
+        a *= smoothstep(vSize * 0.22, vSize * 0.75, dist);
+        if (a < 0.008) discard;
+        vec3 dir = vRel / dist;
+
+        // WHERE ON THE HEAP THIS IS. The heap is taken for a ball, squashed as
+        // it is squashed, and this line of sight goes in through its near
+        // side. How far off the line passes from the middle says which way
+        // that spot of the outside faces. How deep in the heap the puff itself
+        // is does not come into it, which is why no puff can be seen in it.
+        vec3 sight = normalize(dir * vHeap);
+        vec3 across = vBody - sight * dot(vBody, sight);
+        float off = dot(across, across);
+        // A puff hanging out past the edge of its heap is lit as the edge is,
+        // and never as if it faced clean away.
+        across *= min(1.0, 0.88 / sqrt(max(off, 0.01)));
+        vec3 skin = across - sight * sqrt(max(1.0 - off, 0.22));
+        vec3 normal = normalize(skin * vHeap);
+
+        // The lobes roughen it.
+        vec2 lean = (puff.gb - 0.5) * 2.0;
+        vec3 rough = vec3(lean.x * vTurn.x - lean.y * vTurn.y,
+                          lean.x * vTurn.y + lean.y * vTurn.x, 0.0) * mat3(viewMatrix);
+        normal = normalize(normal + rough * uLook.y);
+
+        // Up the heap, 0 at its foot and 1 at its crown. The foot stands in
+        // the shadow of all the rest.
+        float up = clamp(skin.y * 0.5 + 0.5, 0.0, 1.0);
+        float lit = (dot(normal, uSunDir) * 0.5 + 0.5) * (0.5 + 0.5 * up);
+        // A wisp is thin enough for the light to come right through it.
+        lit = mix(lit, 0.55 + 0.4 * lit, vWisp);
+        // Three colours, not two: a dark warm underside, a mid tone, and a
+        // sunlit face. The middle one is what gives a cloud any weight.
+        vec3 col = mix(uUnder, uShade, smoothstep(0.08, 0.42, lit));
+        col = mix(col, uLit, smoothstep(0.42, 0.98, lit));
 
         // Standing between her and the sun, cloud is lit THROUGH: the thin
         // edge glows and even the body of it lifts. Without this a tower seen
         // against the light is a brown column, which reads as smoke.
-        float through = pow(max(dot(vDir, uSunDir), 0.0), 5.0);
-        col = mix(col, uLit, clamp(through * uLook.z * (0.62 + 0.38 * (1.0 - a)), 0.0, 1.0));
+        float through = pow(max(dot(dir, uSunDir), 0.0), 5.0);
+        // The edge of the HEAP. By the edge of each puff, a bank against the
+        // sun was a tray of soap bubbles.
+        col = mix(col, uLit, clamp(through * uLook.z * (0.18 + 0.82 * smoothstep(0.25, 1.15, off)), 0.0, 1.0));
 
         #ifdef STORM
           // Lightning, deep in the tower. Slow and soft on purpose: a glow
           // that swells and fades in the lower half, never a flash.
-          float phase = fract(uTime * 0.045 + vMisc.z);
+          float phase = fract(uTime * 0.045 + vSeed);
           float pulse = smoothstep(0.0, 0.03, phase) * (1.0 - smoothstep(0.03, 0.16, phase));
-          col += uFlash * pulse * uFlashGain * (1.0 - vMisc.x) * (1.0 - r);
+          col += uFlash * pulse * uFlashGain * (1.0 - up) * puff.r;
         #endif
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
 
-        float thick = 1.0;
+        float haze = 1.0 - exp(-dist * uFade.z);
         #ifdef STORM
-          // The foot of a storm is down in the murk and its head is not.
-          thick = mix(2.2, 0.75, vMisc.x);
+          // The foot of a storm is down in the murk and its head is not. By
+          // the eye line and not by the storm's own height, so that it is
+          // wholly gone where the floor would otherwise cut it off square.
+          // And one that is fading out goes pale before it goes thin, or
+          // every puff in it can be seen through every other.
+          haze = mix(haze, 1.0, min(gone * 1.6, 1.0));
+          haze = max(haze, 1.0 - smoothstep(0.0, ${glsl(SKY.giant.footFade)}, dir.y));
         #endif
-        float haze = 1.0 - exp(-vDist * uFade.z * thick);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, farHaze(uHazeOut, vDir, vDist), haze);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, farHaze(uHazeOut, dir, dist), haze);
 
-        a *= uLook.w * (1.0 - smoothstep(uFade.x, uFade.y, vDist)) * smoothstep(uOpen.x, uOpen.y, vDist);
-        // Thin near the ship, so nothing she must react to is hidden...
-        a *= mix(uClear.y, 1.0, smoothstep(uClear.x * 0.55, uClear.x * 1.3, vDist));
-        // ...and gone before a single puff can fill the lens.
-        a *= smoothstep(vSize * 0.22, vSize * 0.75, vDist);
-
-        gl_FragColor.a = a * vKeep;
+        gl_FragColor.a = a;
       }
     `,
     transparent: true,
@@ -306,18 +379,33 @@ function makeLayer(cap, look, kind) {
   return { array, buffer, mesh, cap, count: 0, dropped: 0 };
 }
 
+/** The heap being piled up: its middle, and one over how far it reaches. */
+const pile = { x: 0, y: 0, z: 0, wide: 1, tall: 1 };
+
 /**
- * Add one puff to a layer.
+ * Start a heap. Every puff put down until the next is lit as part of it.
+ * @param {number} x @param {number} y @param {number} z its middle
+ * @param {number} reach how far out it goes @param {number} half half its height
+ */
+function heap(x, y, z, reach, half) {
+  pile.x = x; pile.y = y; pile.z = z;
+  pile.wide = 1 / reach; pile.tall = 1 / half;
+}
+
+/**
+ * Add one puff to a layer, on the heap last started.
  * @returns {boolean} false if the layer is full
  */
-function put(layer, x, y, z, size, fx, fy, fz, shade, group) {
+function put(layer, x, y, z, size, group) {
   if (layer.count >= layer.cap) { layer.dropped++; return false; }
   const a = layer.array;
   const i = layer.count * STRIDE;
-  const inv = 1 / Math.max(1e-4, Math.sqrt(fx * fx + fy * fy + fz * fz));
   a[i] = x; a[i + 1] = y; a[i + 2] = z; a[i + 3] = size;
-  a[i + 4] = fx * inv; a[i + 5] = fy * inv; a[i + 6] = fz * inv;
-  a[i + 7] = shade; a[i + 8] = roll(); a[i + 9] = group;
+  a[i + 4] = (x - pile.x) * pile.wide;
+  a[i + 5] = (y - pile.y) * pile.tall;
+  a[i + 6] = (z - pile.z) * pile.wide;
+  a[i + 7] = pile.wide; a[i + 8] = pile.tall;
+  a[i + 9] = group; a[i + 10] = roll();
   layer.count++;
   return true;
 }
@@ -326,22 +414,26 @@ function put(layer, x, y, z, size, fx, fy, fz, shade, group) {
 function bank(layer, x, y, z, scale, deckY) {
   const F = SKY.formation;
   const n = Math.round((F.bankPuffs[0] + roll() * (F.bankPuffs[1] - F.bankPuffs[0])) * scale);
-  const rx = F.bankRadius[0] + roll() * (F.bankRadius[1] - F.bankRadius[0]);
-  const rz = F.bankRadius[0] + roll() * (F.bankRadius[1] - F.bankRadius[0]);
+  // Long one way and narrow the other, lying whichever way it likes.
+  const long = F.bankRadius[0] + roll() * (F.bankRadius[1] - F.bankRadius[0]);
+  const wide = long * (0.45 + roll() * 0.45);
+  const turn = roll() * Math.PI, c = Math.cos(turn), s = Math.sin(turn);
   const ry = F.bankHeight[0] + roll() * (F.bankHeight[1] - F.bankHeight[0]);
+  heap(x, y, z, (long + wide) * 0.5 + 30, ry + 34);
   for (let i = 0; i < n; i++) {
-    // A direction and a cube rooted distance, which fills a ball evenly.
-    // Mostly the upper part of one: the rest would be down inside the deck.
-    const u = roll() * 1.4 - 0.4, t = roll() * Math.PI * 2, s = Math.sqrt(1 - u * u);
-    const d = Math.cbrt(roll());
-    const ox = s * Math.cos(t) * d, oy = u * d, oz = s * Math.sin(t) * d;
-    const size = (F.puffSize[0] + roll() * (F.puffSize[1] - F.puffSize[0])) * (1.15 - 0.45 * d);
+    // Crowded in the middle and heaped up there, and at the rim smaller and
+    // lying low. A pile of one size all through has the outline of whatever
+    // one of them is, and one spread evenly leaves loose ones round the edge,
+    // like dropped cotton wool.
+    const a = roll() * Math.PI * 2, d = Math.pow(roll(), 0.72);
+    const ox = Math.cos(a) * d * long, oz = Math.sin(a) * d * wide;
+    const size = (F.puffSize[0] + roll() * roll() * (F.puffSize[1] - F.puffSize[0])) * (1.25 - 0.45 * d);
     // Sunk by a share of its own size, so a big puff lies in the deck and
     // does not stand up out of it and hide the horizon.
-    put(layer, x + ox * rx, y + oy * ry - size * F.bankSunk, z + oz * rz, size,
-      ox, oy * 1.4 + 0.6, oz, oy * 0.5 + 0.5, deckY);
+    put(layer, x + ox * c - oz * s, y + (roll() * 1.3 - 0.2) * ry * (1 - d * d) - size * F.bankSunk,
+      z + ox * s + oz * c, size, deckY);
   }
-  return Math.max(rx, rz);
+  return long;
 }
 
 /** A column of cloud standing up off a deck toward the next one. */
@@ -353,29 +445,53 @@ function tower(layer, x, y, z, scale) {
   const r0 = F.towerRadius[0] + roll() * (F.towerRadius[1] - F.towerRadius[0]);
   // Leans a little, downwind, because nothing in a wind grows straight.
   const lean = (roll() - 0.3) * 0.35;
+  heap(x + lean * h * 0.4 * SKY.windHeading.x, y + h * 0.42, z + lean * h * 0.4 * SKY.windHeading.z,
+    r0 * 0.8 + 25, h * 0.6 + 20);
+  // Two or three heads at different heights, never one neat dome.
+  const heads = 2 + Math.floor(roll() * 2), first = roll() * Math.PI * 2;
   for (let i = 0; i < n; i++) {
-    const t = Math.pow(roll(), 0.85);
+    const which = i % heads, about = first + which * 2.4;
+    const top = 1 - which * 0.27, stand = which * 0.55 * r0;
+    const t = Math.pow(roll(), 0.8) * top;
     const a = roll() * Math.PI * 2;
-    // Narrows as it rises, then swells again into a head.
-    const rad = r0 * (1 - 0.6 * t + (t > 0.78 ? (t - 0.78) * 2.2 : 0)) * Math.sqrt(roll());
-    const size = (F.puffSize[0] + roll() * (F.puffSize[1] - F.puffSize[0])) * (1.05 - 0.3 * t);
+    const rad = r0 * (1 - 0.66 * t / top) * Math.sqrt(roll()) * (which ? 0.6 : 0.85);
+    const size = (F.puffSize[0] + roll() * (F.puffSize[1] - F.puffSize[0])) * (1.15 - 0.4 * t / top);
     put(layer,
-      x + Math.cos(a) * rad + lean * t * h * SKY.windHeading.x,
+      x + Math.cos(about) * stand + Math.cos(a) * rad + lean * t * h * SKY.windHeading.x,
       y + t * h,
-      z + Math.sin(a) * rad + lean * t * h * SKY.windHeading.z,
-      size, Math.cos(a), 0.25 + t * 1.1, Math.sin(a), t, y);
+      z + Math.sin(about) * stand + Math.sin(a) * rad + lean * t * h * SKY.windHeading.z,
+      size, y);
   }
   return Math.max(foot, h * 0.5);
 }
 
-/** A few small scraps adrift between two decks, close enough to pass. */
+/** Half the height of a wisp. Nothing else is within twice of it. */
+const WISP = 16;
+
+/**
+ * A wisp adrift between two decks, close enough to pass: one thin pale veil of
+ * vapour drawn out along the wind.
+ *
+ * It must never be taken for something to steer round or mine. A string of
+ * separate small clumps, dark on the side away from the sun, was exactly the
+ * size and colour of a string of ore. So the puffs are set at even paces and
+ * lie well over one another, the shader rolls them out flat, and they are
+ * neither shaded so dark nor laid on so thick as cloud with some weight to it.
+ */
 function stray(layer, x, y, z, deckY) {
   const F = SKY.formation;
-  const n = 3 + Math.floor(roll() * 4);
+  const n = 6 + Math.floor(roll() * 4);
+  const long = F.strayLength[0] + roll() * (F.strayLength[1] - F.strayLength[0]);
+  const tilt = (roll() - 0.5) * 0.24;
+  heap(x, y, z, long * 1.1, WISP);
   for (let i = 0; i < n; i++) {
-    const size = F.straySize[0] + roll() * (F.straySize[1] - F.straySize[0]);
-    const ox = (roll() - 0.5) * 2, oy = (roll() - 0.5) * 2, oz = (roll() - 0.5) * 2;
-    put(layer, x + ox * 26, y + oy * 9, z + oz * 26, size, ox, oy + 0.4, oz, 0.75, deckY);
+    const t = (i + 0.5 + (roll() - 0.5) * 0.4) / n * 2 - 1, w = (roll() - 0.5) * 12;
+    // Broadest in the middle, and as long as it takes to reach the next two.
+    const size = Math.max(F.straySize[0] + roll() * (F.straySize[1] - F.straySize[0]), long * 4 / n)
+      * (1.05 - 0.3 * t * t);
+    put(layer, x + t * long * SKY.windHeading.x - w * SKY.windHeading.z,
+      y + (roll() - 0.5) * 6 + t * long * tilt,
+      z + t * long * SKY.windHeading.z + w * SKY.windHeading.x, size, deckY);
   }
   return 30;
 }
@@ -438,14 +554,15 @@ function fillFar(cx, cz, k) {
   const long = R.length[0] + roll() * (R.length[1] - R.length[0]);
   const along = roll() * Math.PI, c = Math.cos(along), s = Math.sin(along);
   const n = Math.round((R.puffs[0] + roll() * (R.puffs[1] - R.puffs[0])) * far.scale);
+  // One heap as long as the bank, so the whole length of it is lit as one.
+  heap(x, y, z, long * 0.8, h * 0.55 + 90);
   for (let i = 0; i < n; i++) {
     const t = roll() * 2 - 1, w = (roll() * 2 - 1) * 0.35;
     const size = R.puffSize[0] + roll() * (R.puffSize[1] - R.puffSize[0]);
     // Highest in the middle of its length, and sunk so that only the tops
     // are out of the deck.
     const up = h * (1 - t * t) * (0.35 + 0.65 * roll());
-    put(far, x + (c * t - s * w) * long, y + up - size * 0.3, z + (s * t + c * w) * long, size,
-      c * t - s * w, 0.7, s * t + c * w, 0.35 + 0.65 * up / R.height[1], y);
+    put(far, x + (c * t - s * w) * long, y + up - size * 0.3, z + (s * t + c * w) * long, size, y);
   }
 }
 
@@ -472,26 +589,53 @@ function fillGiant(gx, gz) {
   const x = (gx + 0.2 + roll() * 0.6) * G.cell;
   const z = (gz + 0.2 + roll() * 0.6) * G.cell;
   if (!openGround(x, z)) return;
-  const h = G.height[0] + roll() * (G.height[1] - G.height[0]);
-  const r0 = G.radius[0] + roll() * (G.radius[1] - G.radius[0]);
+  // One in a few is a COLOSSUS, half as wide again and twice the height. The
+  // eye needs something in the sky to measure everything else against, and
+  // six of a size are only six clouds.
+  const great = roll() < G.greatChance;
+  const by = great ? G.great : 1;
+  const h = (G.height[0] + roll() * (G.height[1] - G.height[0])) * by;
+  const r0 = (G.radius[0] + roll() * (G.radius[1] - G.radius[0])) * (great ? 1.45 : 1);
   const group = roll();
   // Most have an anvil; some have not got that far yet and are only heaped.
-  const anvil = roll() < 0.65 ? 1 : 0;
+  const anvil = great || roll() < 0.6;
   const slant = roll() * Math.PI * 2;
-  const n = Math.round((G.puffs[0] + roll() * (G.puffs[1] - G.puffs[0])) * giants.scale);
-  for (let i = 0; i < n; i++) {
-    // More of it low down, where it is broad.
-    const t = Math.pow(roll(), 1.25);
-    const a = roll() * Math.PI * 2;
-    // One shoulder stands lower than the other, so no two sides match.
-    const side = Math.cos(a - slant);
-    const top = t > 0.82 && anvil;
-    const spread = top ? 1.0 + (t - 0.82) * 6 : 1.5 - 0.85 * t + side * 0.3 * (1 - t);
-    const rad = r0 * spread * Math.sqrt(roll());
-    const size = (G.puffSize[0] + roll() * (G.puffSize[1] - G.puffSize[0])) * (top ? 0.7 : 1.1 - 0.45 * t);
-    const up = top ? 0.82 + (t - 0.82) * 0.35 : t * (0.88 + side * 0.12);
-    put(giants, x + Math.cos(a) * rad, G.base + up * h, z + Math.sin(a) * rad, size,
-      Math.cos(a), top ? 0.9 : 0.25 + t * 0.7, Math.sin(a), t, group);
+  const n = Math.round((G.puffs[0] + roll() * (G.puffs[1] - G.puffs[0])) * giants.scale * (great ? 1.5 : 1));
+  const flat = anvil ? Math.round(n * 0.36) : 0;
+  const swell = great ? 1.35 : 1;
+
+  // The trunk is a crowd of turrets, tall in the middle and low round the
+  // foot, each with a lit side and a shaded side of its own. Lit as one
+  // smooth column it was a flat pale shape with nothing in it to give a size.
+  const turrets = G.turrets + (great ? 3 : 0);
+  for (let j = 0; j < turrets; j++) {
+    const a = slant + j * 2.4 + roll() * 0.7, d = j === 0 ? 0 : 0.35 + 0.75 * Math.sqrt(j / turrets);
+    const tall = h * (anvil ? 0.96 : 1) * (j === 0 ? 1 : (1.02 - 0.62 * d) * (0.7 + roll() * 0.35));
+    const r = r0 * (j === 0 ? 0.8 : 0.55 + roll() * 0.3);
+    const each = Math.ceil((n - flat) * (j === 0 ? 0.36 : 0.64 / (turrets - 1)));
+    const tx = x + Math.cos(a) * d * r0, tz = z + Math.sin(a) * d * r0;
+    heap(tx, G.base + tall * 0.56, tz, r * 1.25, tall * 0.56);
+    for (let i = 0; i < each; i++) {
+      const t = Math.pow(roll(), j === 0 && anvil ? 0.85 : 1.05), b = roll() * Math.PI * 2;
+      // Drawn in as it goes up, and under an anvil flaring out again to
+      // meet it, or the top floats over the neck like the cap of a mushroom.
+      const flare = j === 0 && anvil && t > 0.62 ? (t - 0.62) * 2.6 : 0;
+      const rad = r * (1.15 - 0.7 * t + flare) * Math.sqrt(roll());
+      const size = (G.puffSize[0] + roll() * (G.puffSize[1] - G.puffSize[0])) * (1.1 - 0.4 * t) * swell;
+      put(giants, tx + Math.cos(b) * rad, G.base + t * tall, tz + Math.sin(b) * rad, size, group);
+    }
+  }
+
+  // The anvil: where it hits the lid of the weather and can only go sideways.
+  // A plate, thin, blown out much further downwind than up. It is a heap of
+  // its own, so it has a bright top and a dark underside over the neck.
+  const out = r0 * G.anvil, ax = x + SKY.windHeading.x * out * 0.35, az = z + SKY.windHeading.z * out * 0.35;
+  heap(ax, G.base + h * 0.9, az, out * 1.1, h * 0.2);
+  for (let i = 0; i < flat; i++) {
+    const a = roll() * Math.PI * 2, d = Math.sqrt(roll());
+    const size = (G.puffSize[0] + roll() * (G.puffSize[1] - G.puffSize[0])) * (1.15 - 0.55 * d) * swell;
+    put(giants, ax + Math.cos(a) * d * out, G.base + h * (0.93 + (roll() - 0.5) * 0.15 * (1 - 0.6 * d) + d * 0.04),
+      az + Math.sin(a) * d * out, size, group);
   }
 }
 
@@ -513,8 +657,34 @@ function reverse(layer) {
   }
 }
 
+/** Room to sort the storm heads in, made once. */
+let order = null, depth = null, spare = null;
+
+/**
+ * Put a layer in order, farthest first, puff by puff.
+ *
+ * Only the storm heads get this. Their turrets are lit one by one, so one
+ * behind must not be painted over one in front, and they are dressed so
+ * seldom, once every five kilometres, that the sort is free.
+ */
+function sortFarFirst(layer, x, z) {
+  const a = layer.array, n = layer.count;
+  if (!order) {
+    order = new Uint16Array(layer.cap); depth = new Float32Array(layer.cap);
+    spare = new Float32Array(layer.cap * STRIDE);
+  }
+  for (let i = 0; i < n; i++) {
+    const dx = a[i * STRIDE] - x, dz = a[i * STRIDE + 2] - z;
+    order[i] = i; depth[i] = dx * dx + dz * dz;
+  }
+  order.subarray(0, n).sort((p, q) => depth[q] - depth[p]);
+  spare.set(a.subarray(0, n * STRIDE));
+  for (let i = 0; i < n; i++) {
+    for (let s = 0; s < STRIDE; s++) a[i * STRIDE + s] = spare[order[i] * STRIDE + s];
+  }
+}
+
 function commit(layer) {
-  reverse(layer);
   // Only what is in use goes to the card. The spare room is for deck crossings.
   layer.buffer.clearUpdateRanges();
   layer.buffer.addUpdateRange(0, layer.count * STRIDE);
@@ -549,7 +719,7 @@ export function buildFormations(tier) {
 
   const G = SKY.giant;
   giants = makeLayer(T.giantPuffs, {
-    fadeFrom: G.fadeFrom, fadeTo: G.fadeTo, hazeLength: G.hazeLength, opacity: G.opacity
+    fadeFrom: G.fadeFrom, fadeTo: G.fadeTo, hazeLength: G.hazeLength, opacity: G.opacity, relief: G.relief
   }, 'STORM');
   giants.scale = T.giantScale;
   giants.mesh.renderOrder = -8;
@@ -572,10 +742,12 @@ function moved(key, x, z, k, more) {
  *
  * @param {THREE.Vector3} eye world position
  * @param {boolean} reduceMotion no lightning for a player who asked for less
+ * @param {number} menace 0 to 1, how much livelier than usual the storms are
  */
-export function updateFormations(eye, reduceMotion) {
+export function updateFormations(eye, reduceMotion, menace) {
   if (!local) return;
-  giants.mesh.material.uniforms.uFlashGain.value = reduceMotion ? 0 : SKY.giant.flashGain;
+  giants.mesh.material.uniforms.uFlashGain.value = reduceMotion ? 0
+    : SKY.giant.flashGain * (1 + menace * SKY.menace.stormGain);
 
   // Where she is in the weather's own frame.
   const fx = eye.x - shift.x, fz = eye.z - shift.z, y = eye.y - shift.y;
@@ -598,6 +770,7 @@ export function updateFormations(eye, reduceMotion) {
       fillCell(cx + dx, cz + dz, k + 1, close, local.scale);
       if (more) fillCell(cx + dx, cz + dz, extra, false, local.scale);
     }
+    reverse(local);
     commit(local);
   }
 
@@ -610,6 +783,7 @@ export function updateFormations(eye, reduceMotion) {
       fillFar(rx + farOffsets[i], rz + farOffsets[i + 1], k);
       if (next) fillFar(rx + farOffsets[i], rz + farOffsets[i + 1], k + next);
     }
+    reverse(far);
     commit(far);
   }
 
@@ -621,6 +795,7 @@ export function updateFormations(eye, reduceMotion) {
     for (let i = 0; i < giantOffsets.length; i += 2) {
       fillGiant(gx + giantOffsets[i], gz + giantOffsets[i + 1]);
     }
+    sortFarFirst(giants, eye.x + origin.x, eye.z + origin.z);
     commit(giants);
   }
 }

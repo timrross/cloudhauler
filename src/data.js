@@ -154,6 +154,50 @@ export const DEEP = {
   fast: 2.5
 };
 
+/**
+ * TELLING HER ABOUT ALL THREE. See flight/air.js, which picks the words.
+ */
+export const AIR = {
+  /** where on the speed dial full ahead stands, as a share of its sweep. The
+      rest of it is the wind's, and COCKPIT.dialFaces.speed is painted to match. */
+  dialFull: 0.7,
+  /** where on the pressure bar plates start to go. Under it she is only creaking. */
+  barBites: 0.35,
+  /** a line that has waited this long for its turn is not worth saying, seconds */
+  newsKeeps: 5,
+  /** and going in and out of one wind is only remarked on this often, seconds */
+  windAgain: 15,
+
+  /**
+   * Whether a wind is worth telling her about for a trip. She is taken to make
+   * `share` of what the wind could give her, with `settle` seconds lost getting
+   * into it, and it has to save this many seconds and this much of the trip.
+   */
+  share: 0.85,
+  settle: 5,
+  worthSeconds: 12,
+  worthShare: 0.12,
+
+  /**
+   * BEING SHOWN THE WAY BY A WIND. Until she is within `join` of where to get
+   * in she is pointed at that place, and after that at the river `lead` points
+   * further on, so that the mark leads her round the bends. Further off it than
+   * `lost` and the way is worked out again from where she is.
+   */
+  join: 240,
+  lead: 4,
+  lost: 650,
+  /** and seconds out of a wind's hold before it is said to have let go */
+  slack: 2,
+
+  /** a dock lower than this has the deep near enough under it to be worth a word */
+  deepNear: -200,
+
+  /** what the pressure does to the cabin: how far it shakes at its worst, units, and how fast */
+  shake: 0.0035,
+  shakeRate: 31
+};
+
 /* ============================================================
    STARTING STATE
    ============================================================ */
@@ -357,8 +401,12 @@ export const CHART = {
   /** and one shorter than this has room for names and nothing else */
   terseBelow: 320,
   padTerse: { side: 48, top: 36, bottom: 34 },
-  /** how far apart the lumps of rock are strewn on it, units. Each is the ore she would find there. */
-  rockGap: 460,
+  /** how far apart the lumps of rock are strewn in drifter country, units. Each is the ore she would find there. */
+  rockGap: 230,
+  /** how far apart the arrow heads are along a wind, units */
+  arrowGap: 1100,
+  /** how far the dark spreads round a dock that stands just over the deep, units */
+  deepReach: 900,
   /** how far a dock's own ore colours the sky round it, units, and how strongly at the most */
   tintReach: 1700,
   tint: 0.85
@@ -664,8 +712,16 @@ export const SHIP = {
   /** screen to aim gain, so nobody has to drag to the very edge of the glass */
   pointerGainX: 1.35,
   pointerGainY: 1.6,
-  /** how hard the ship chases the pointer's aim point */
-  pointerSteerGain: 0.16,
+  /**
+   * How a finger turns into helm: by how far it has been dragged from where it
+   * came down, so a thumb may rest anywhere. `reach` is the drag that is full
+   * helm, as a share of the shorter side of the glass and never outside
+   * `reachMin` and `reachMax` pixels. The first `dead` of it is nothing, `curve`
+   * keeps the middle soft, for lining up on a rock, and `most` is the helm at
+   * the end of it, where 1 is a key held down. It was a flat 0.16, and a finger
+   * could not bring her round to a dock she had missed.
+   */
+  finger: { reach: 0.34, reachMin: 100, reachMax: 160, dead: 0.1, curve: 1.4, mostX: 1, mostY: 0.8 },
 
   /* ---------- damage model ---------- */
 
@@ -821,6 +877,34 @@ export const BEAM = {
   sizeSpan: [0.75, 1.25],
   shrink: 0.3,
   chipEvery: 0.16,
+  /**
+   * BY FINGER. A finger is the helm and the engines at once, and at full ahead
+   * she was past a rock before the beam was through it. So with a rock on the
+   * beam she eases to this share of full ahead, and the beam takes hold this
+   * much wider of it, because a finger covers what it is pointing at.
+   */
+  fingerWay: 0.15,
+  fingerPad: 1.2,
+  /**
+   * And her nose is drawn to a rock that is nearly under the cross: within
+   * `cone` radians of it and `range` units, by `pull` of helm for each radian
+   * and never more than `most`, which any real drag of the finger beats.
+   */
+  fingerHelp: { cone: 0.12, range: 130, pull: 5, most: 0.4 },
+  /**
+   * The gun runs by itself under a finger, and it broke up every rock the beam
+   * was on before any of it came aboard. So it holds its fire with a rock
+   * under the cross, unless a drifter is within this many radians of the cross
+   * and this many units of her.
+   */
+  fingerFoe: { cone: 0.3, range: 260 },
+  /**
+   * None of that while the finger is holding her within this many radians of
+   * her mark, or she is riding a wind: then she is going somewhere, and she
+   * used to stop for every rock on the way. Turned off to a rock, or with the
+   * finger lifted, she is mining.
+   */
+  fingerCourse: 0.06,
   /**
    * Where it leaves the hull, in her own frame: ahead of and below her
    * centre, units. Under the cabin's chin at the mouth of the gun slung
@@ -1855,13 +1939,15 @@ export const CAMERA = {
      * Set against the raised gas bag, whose crown now reaches about y 3.2.
      * The old 3.2 by 14 put the lens level with the top of the envelope and
      * close enough that the ship filled the frame.
+     * And up again from 5.4: whatever she was flying straight at, a wreck or a
+     * dock, was behind her own bag. From here it stands clear over the top.
      */
-    height: 5.4,
+    height: 7.4,
     distance: 21,
     /** look-at target, as a fraction of ship position, and how far ahead */
     aimX: 0.7,
     aimY: 0.7,
-    aimZ: -30
+    aimZ: -44
   },
 
   /**
@@ -2280,10 +2366,14 @@ export const COCKPIT = {
      * No red on the speedo. Full ahead is where a hauler pilot wants to be,
      * and a red band at the top would teach exactly the wrong lesson. The
      * dark band at the bottom is the standing start she has to work out of.
+     *
+     * Full ahead is not the end of it. The pale band past it is speed she can
+     * only be GIVEN, by a wind, and a pilot who has never found one can see
+     * that there is something to find. It starts at AIR.dialFull.
      */
     speed: {
-      bands: [[0, 0.12, '#3a3a3a'], [0.12, 1, '#2f5c46']],
-      marks: [[0, '0'], [0.5, null], [1, null]]
+      bands: [[0, 0.08, '#3a3a3a'], [0.08, 0.7, '#2f5c46'], [0.7, 1, '#7fb4cf']],
+      marks: [[0, '0'], [0.7, null], [1, null]]
     },
     /**
      * Neither end is a danger, so neither is red. Diving is amber only so the
@@ -3065,7 +3155,7 @@ export const SKY = {
    */
   ceiling: {
     height: 9000, along: 0.035, across: 0.21, wave: 0.3, soft: 0.16, amount: 0.7,
-    high: 0xecd2a0, low: 0xc98f4c, streak: 0x9c541f, deep: 0x431a0b
+    high: 0xecd2a0, low: 0xc98f4c, streak: 0x9c541f, deep: 0x4f2211
   },
 
   /**
@@ -3088,17 +3178,18 @@ export const SKY = {
    * her the near cloud is dressed, `puffs` and `giantPuffs` are the most that
    * may be drawn, `puffScale` thins each formation, and `motes` is the specks
    * at the lens. `farRange` is how far out the great banks lie on the floor.
-   * `sharp` is how well the deck pattern is read at a slant. Chosen once at boot in scene/setup.js; `?sky=lite` or
+   * `sharp` is how well the deck pattern is read at a slant, `riverStrands`
+   * how many streaks wide a river of fast air is. Chosen once at boot in scene/setup.js; `?sky=lite` or
    * `?sky=full` in the address overrides it.
    */
   tiers: {
     full: {
       range: 1450, puffs: 14000, puffScale: 1, farRange: 7500, farPuffs: 8600, farScale: 1,
-      giantPuffs: 4400, giantScale: 1, motes: 1600, sharp: 8
+      giantPuffs: 6600, giantScale: 1, motes: 1600, sharp: 8, riverStrands: 18
     },
     lite: {
       range: 900, puffs: 4600, puffScale: 0.6, farRange: 5000, farPuffs: 2100, farScale: 0.5,
-      giantPuffs: 1900, giantScale: 0.45, motes: 600, sharp: 2
+      giantPuffs: 3300, giantScale: 0.5, motes: 600, sharp: 2, riverStrands: 7
     }
   },
 
@@ -3166,12 +3257,15 @@ export const SKY = {
   },
 
   /**
-   * The three colours every cloud is shaded from: lit top, shaded side and
-   * underside. `litGain` pushes the lit colour past white before tone mapping,
+   * The colours every cloud is shaded from: lit top, shaded side and
+   * underside, and what lies far below. They are kept well apart. When the
+   * shade was nearly as pale as the light, a bank, the floor behind it and
+   * the haze behind that were all one cream and there was no depth in any of
+   * it. `litGain` pushes the lit colour past white before tone mapping,
    * which is what makes a sunlit cloud top glare the way one does and stops
    * the whole sky settling into one shade of amber.
    */
-  cloud: { lit: 0xfff4de, shade: 0xdba470, under: 0x9a6638, litGain: 1.4 },
+  cloud: { lit: 0xfff1d8, shade: 0xc98a58, under: 0x86492a, deep: 0x5a2212, litGain: 1.35 },
 
   /**
    * THE CLOUD DECKS.
@@ -3220,16 +3314,25 @@ export const SKY = {
      * How soft the edge of the cloud is. The density at which there IS cloud
      * goes by height: see `levels`.
      */
-    soft: 0.08,
+    soft: 0.1,
     /** how far toward the sun the relief is sampled, and how strongly it shades */
     lightStep: 34,
     relief: 7,
+    /**
+     * The close layer, worked into the pattern only near her: turns of the
+     * table a unit, how strongly it bites, and where it starts to go and is
+     * gone. Its lumps are a dozen units across.
+     */
+    fineScale: 1 / 170,
+    fine: 0.6,
+    fineFrom: 220,
+    fineTo: 650,
     /** where the holes in a floor start to close with distance, and are shut */
-    closeFrom: 700,
-    closeTo: 5000,
+    closeFrom: 1200,
+    closeTo: 6500,
     /** where a roof starts to dissolve into the light, and is gone */
-    roofFrom: 900,
-    roofTo: 3400,
+    roofFrom: 600,
+    roofTo: 2000,
     hazeLength: 5200,
     /** how many gaps off an outer deck can be and still show in full */
     outerFull: 1.25,
@@ -3237,7 +3340,12 @@ export const SKY = {
     nearFade: 46,
     /** how deep a deck is to fly through, for the veil */
     thickness: 34,
-    opacity: 0.9
+    opacity: 0.9,
+    /** how much of full sunlight the brightest of a floor gets: less than a bank */
+    brightest: 0.8,
+    /** how far under her a deck starts to sink into the dark, and has */
+    sinkFrom: 180,
+    sinkTo: 620
   },
 
   /**
@@ -3264,7 +3372,7 @@ export const SKY = {
    * over the deck's own cover threshold gives a low bank, a `towerAbove`
    * margin gives a tower `towerChance` of the time: few enough that there is
    * open sky between them, or she is in a fog bank and not on a planet. Where the deck is clear, a
-   * cell has `strayChance` of a few small scraps adrift between the decks,
+   * cell has `strayChance` of a thin wisp adrift between the decks,
    * which are the clouds she actually passes close to.
    *
    * Every pair is a [least, most].
@@ -3273,8 +3381,8 @@ export const SKY = {
     bankAbove: 0.03,
     towerAbove: 0.09,
     towerChance: 0.32,
-    strayChance: 0.3,
-    bankPuffs: [14, 26],
+    strayChance: 0.15,
+    bankPuffs: [14, 25],
     bankRadius: [70, 150],
     bankHeight: [14, 30],
     /**
@@ -3286,8 +3394,10 @@ export const SKY = {
     towerPuffs: [24, 40],
     towerHeight: [140, 280],
     towerRadius: [80, 150],
-    puffSize: [55, 115],
-    straySize: [16, 38]
+    puffSize: [58, 118],
+    straySize: [30, 52],
+    /** half the length a stray is drawn out to, along the wind */
+    strayLength: [45, 95]
   },
 
   puff: {
@@ -3301,8 +3411,8 @@ export const SKY = {
     clearAlpha: 0.22,
     /** how ragged the edge of a puff is torn */
     erode: 0.55,
-    /** how much a puff is lit by where it sits in its heap, against its own roundness */
-    bulk: 1.3,
+    /** how much the lobes of a puff roughen the light on the heap it is part of */
+    relief: 0.5,
     /** the bright rim on cloud standing between her and the sun */
     rim: 0.9,
     hazeLength: 3600,
@@ -3354,13 +3464,26 @@ export const SKY = {
     height: [1900, 3000],
     radius: [700, 1250],
     /**
+     * `greatChance` of them are a colossus, `great` times the height. `anvil`
+     * is how far the flat top spreads, in widths of the trunk.
+     */
+    /** how many turrets its trunk is made of */
+    turrets: 6,
+    greatChance: 0.3,
+    great: 1.9,
+    anvil: 1.5,
+    /** how much their lobes roughen the light: more than on cloud near by */
+    relief: 0.7,
+    /** how far over the eye line, as a slope, the foot is lost in the haze */
+    footFade: 0.17,
+    /**
      * Enough of them, and big enough, to close up into one solid mass. At
      * half this a storm head was a column of separate smudges with sky
      * showing through, which reads as smoke from a fire, not as weather.
      */
-    puffs: [130, 170],
+    puffs: [190, 240],
     puffSize: [650, 1150],
-    fadeFrom: 10500,
+    fadeFrom: 11500,
     fadeTo: 15000,
     hazeLength: 14000,
     opacity: 0.95,
@@ -3397,7 +3520,40 @@ export const SKY = {
    * what is beyond it, and `fogTint` how far the fog's COLOUR leans toward
    * `colour`. The fog's density does not move.
    */
-  veil: { rate: 2.2, opacity: 0.72, fogTint: 0.55, colour: 0xf0d2a6 },
+  veil: { rate: 2.2, opacity: 0.8, fogTint: 0.55, colour: 0xf0d2a6, billow: 210, uneven: 0.6, dark: 0.85 },
+
+  /**
+   * MENACE, 0 to 1, for drifter country: `setWeather` in scene/sky.js. All of
+   * these are at 1. `tint` is what every cloud and the dome are multiplied
+   * by, `fog` the colour the murk leans to and by how much, `sunLost` how
+   * much of the sun goes. Lightning far off comes every `boltEvery` seconds
+   * [least, most] and lasts `boltLast`, as two slow swells. Rarer than that
+   * when menace is less, and not at all under reduced motion.
+   */
+  menace: {
+    tint: 0x92706c, fog: 0x643628, fogShare: 0.5, sunLost: 0.75, rate: 0.7, stormGain: 2,
+    boltEvery: [1.2, 4.5], boltLast: 1.1, boltGain: 0.62, contrast: 0.85
+  },
+
+  /**
+   * WIND, 0 to 1, for fast air. `speed` is how fast the motes go by at 1, on
+   * top of her own way. `share` of them are torn out into streaks `stretch`
+   * times longer again.
+   */
+  gust: { speed: 150, share: 0.16, stretch: 3.6, rate: 1.6 },
+
+  /**
+   * RIVERS OF FAST AIR, as streaks of vapour. Whole at `seenFrom` units and
+   * gone at `seenTo`, and thin within `near` or so of the eye so that riding
+   * one hides nothing. `radius` is how far the strands lie from the middle,
+   * `width` how wide each is, `pattern` how far along before the streaks
+   * repeat, and `speed` how fast they run, which is for show. `maxSteps` is
+   * the room there is: one for every `pace` units of every strand.
+   */
+  rivers: {
+    seenFrom: 750, seenTo: 1500, near: 12, radius: 38, width: 2.6, pace: 45, taper: 220,
+    pattern: 900, speed: 190, opacity: 0.5, colour: 0xf6fff4, maxSteps: 24000
+  },
 
   /** the sun burning through the cloud deck, a single additive sprite */
   /**
@@ -3407,6 +3563,193 @@ export const SKY = {
   sunSize: 240,
   sunPos: { x: -320, y: 250, z: -400 },
   sunColour: 0xffd9a0
+};
+
+/* ============================================================
+   THINGS TO MEET ON THE WAY
+   ============================================================ */
+
+/**
+ * WHAT ELSE IS OUT THERE. See flight/sights.js for the rules and
+ * scene/sights.js for how it looks.
+ *
+ * Between the docks there are wrecks, ships in trouble, great rocks, other
+ * haulers and now and then an ore barge about its own business. Every one of
+ * them can be left alone and nothing is lost by it.
+ *
+ * Where they are is worked out from `seed` and the number of the trip and
+ * nothing else, so a thing stays where it is while she flies round it, and is
+ * somewhere else next trip. The planet is ruled into squares `cell` units
+ * across, and a square has something in it `chance` of the time, or `wild` in
+ * drifter country.
+ */
+export const SIGHTS = {
+  seed: 7041,
+  cell: 900,
+  /** how far beyond the outermost docks the squares go on */
+  margin: 900,
+  chance: 0.36,
+  wild: 0.8,
+  /** goes at finding a clear place in a square before it is left empty */
+  tries: 8,
+  /** how the squares are shared out */
+  weights: { wreck: 4, distress: 3, lode: 3 },
+
+  /* ---------- never in the way ---------- */
+  /** no nearer a dock than this, or each other, or the straight line between two docks, or the middle of a wind */
+  clearOfDock: 560,
+  apart: 600,
+  offLane: 160,
+  offWind: 140,
+  /** and how far off the clear height between two decks of cloud one may lie */
+  heightSpread: 55,
+  /** never lower than this, planet height, which is above where the pressure starts */
+  lowest: -360,
+
+  /* ---------- how far off it is seen ---------- */
+  /** its smoke, its flares or its glint, and the mark on it */
+  seen: 900,
+  /** smoke is begun this far off, too faint to see, so that it does not start all at once */
+  begin: 1150,
+  /** the thing itself is drawn from here in */
+  show: 520,
+  /** near enough to say what it is */
+  known: 330,
+  /** The air is thinner in front of these, as it is before a dock: each distance counts as this share of itself. */
+  thin: 0.42,
+  /** how big their ships are against hers. She flies a small one. */
+  hull: 2.2,
+  /** how near she can get to a hull before it shoulders her off, beyond her own radius */
+  berth: 1.5,
+
+  /** WRECK: a hauler that did not get home. */
+  wreck: {
+    /** crates adrift round her, and one more in drifter country */
+    crates: 4,
+    reach: [13, 24],
+    /** what is in them. The first is always a finished crate, the rest are one or the other. */
+    scrip: [10, 16],
+    ore: 3,
+    /** a crate comes aboard from this near, or from as far as the beam goes if the beam is on it */
+    take: 17,
+    grip: 4,
+    homeRate: 3.2,
+    /** how often one in drifter country is bait, how near she has to come, and what comes out */
+    trap: 0.55,
+    springs: 105,
+    trapSize: 2,
+    /** where they were hiding: this far beyond it from her */
+    behind: 42,
+    /** how she lies: over on her side, and down by the nose, radians */
+    list: 0.5,
+    nose: 0.2
+  },
+
+  /** DISTRESS: a hauler with drifters on it. */
+  distress: {
+    foes: 2,
+    foesWild: 3,
+    /** they circle it this wide, at this many turns a second, until she comes this near */
+    ring: [15, 24],
+    turn: 0.16,
+    rouse: 230,
+    /** one that gives up the chase is seen off, unless she is further from the ship than this, when it is she who has gone */
+    leave: 700,
+    pay: 64,
+    /** seconds between flares, and how high they burst */
+    flareEvery: 5,
+    flareUp: 46,
+    /** it goes on its way at this pace, and rocks this far from side to side to say thank you */
+    pace: 13,
+    wave: 0.38,
+    waveFor: 6
+  },
+
+  /** MOTHER LODE: a hold full in one place. */
+  lode: {
+    /** the great rock, its size against a chunk's one or two, what is in it and how much longer it takes to cut */
+    heart: 8.5,
+    heartYield: 8,
+    heartTough: 2.6,
+    /** slugs before the gun has broken it up for nothing */
+    heartHits: 40,
+    /** and the chunks round it */
+    chunks: 8,
+    reach: [15, 25],
+    /** they are laid down when she is this near */
+    lay: 225,
+    /** seconds between glints */
+    glintEvery: [0.5, 1.3]
+  },
+
+  /** OTHER HAULERS, on the lanes between docks. */
+  hauler: {
+    /** lanes longer than this are too long for them */
+    laneMost: 3000,
+    /** how often a lane has a ship on it. One from the dock she is leaving always has. */
+    chance: 0.6,
+    pace: 15,
+    /** how far to one side of the straight line they keep, and how far from a dock they turn about */
+    side: 78,
+    turnAt: 520,
+    /** their lamps are seen from here, and they are marked from here */
+    seen: 480,
+    lampEvery: 2.6,
+    /** near enough to call to her, seconds between one call and the next, and how long it stays up */
+    hail: 190,
+    hailGap: 12,
+    hailFor: 7,
+    /** they only talk of things this near */
+    lodeWithin: 2200,
+    callWithin: 1800,
+    windWithin: 700,
+    /** the colour each dock paints its ships */
+    colours: {
+      'Cinder Dock': 0xe0846a, 'Kettle Bay': 0x9fc4d8, 'Vaneport': 0xe8e2d0, 'Low Hollow': 0x8f86c0,
+      'Ochre Reach': 0xe2b04a, 'Brass Pillar': 0xd9a05a, 'Stormhook': 0x7fb8a0
+    }
+  },
+
+  /** AN ORE BARGE on its own road, from FOES.barge.fromRun deliveries. At most one barge a trip. */
+  barge: {
+    chance: 0.45,
+    /** how far to one side of her road it starts, how far along it, and how many seconds its own is clear of docks */
+    aside: [260, 620],
+    along: [0.3, 0.7],
+    clearFor: 300,
+    /** within this it is there to be fought */
+    meet: 300
+  },
+
+  /** SMOKE that is seen from a long way off. A puff every so often, and as many seconds of it already up when it comes in sight. */
+  smoke: { every: 0.8, past: 17, wreck: 0x2c2522, barge: 0x3a2a44 },
+  flare: 0xff5638,
+  thanks: 0xbfffd8,
+
+  /**
+   * THE MARKS. A small triangle, a word and how far, and only on what is on the
+   * glass and near the middle of it. She finds these by looking.
+   */
+  mark: {
+    /** no mark lower than this in the cabin, as a share of the glass under its middle, nor in
+        the bottom corners outside: how high they reach, and how wide the dials are, pixels */
+    dash: 0.02, corner: 190, dials: 430,
+    /** nor so high in the cabin, this near the middle, that it would be over the plate on the glass */
+    plate: 0.02, plateWide: 270,
+    most: 2,
+    colour: '#f3ecff',
+    edge: '#2b1a4a',
+    width: 185,
+    /** whole within this many degrees of the middle, gone by that */
+    full: 20, gone: 34,
+    opacity: 0.9,
+    inAFight: 0.3,
+    ease: 4,
+    /** it backs away from in front of the thing itself */
+    fadeFrom: 150, fadeTo: 60,
+    /** kept clear of the name of the dock she is bound for, pixels */
+    roomX: 170, roomY: 110
+  }
 };
 
 export const FX = {
@@ -3469,6 +3812,26 @@ export const FX = {
     /** What a wreck, or a dead engine, leaves behind it. One puff at a time. */
     trail: [
       { kind: 'smoke', n: 1, from: 0.4, speed: [0.5, 2], drag: 1.2, life: [1.6, 2.6], size: [1.6, 2.8], start: 0.25, fall: 1.4, spin: 0.7, heat: 0.55, colour: 0x2e2623, vary: 0.4, solid: 0.7 }
+    ],
+    /**
+     * What is seen of a wreck or a barge from the better part of a kilometre
+     * off. One puff at a time, small at the bottom and as wide as a house by
+     * the top. `far` is what lets it through the murk. See SIGHTS.smoke.
+     */
+    plume: [
+      { kind: 'smoke', n: 1, from: 1.5, speed: [3, 5], drag: 0.1, cone: 0.12, life: [16, 20], size: [21, 32], start: 0.07, fall: 1.7, spin: 0.09, heat: 0.2, colour: 'stone', vary: 0.25, solid: 0.62, far: true }
+    ],
+    /** A distress flare on its way up, and where it bursts and hangs. Slow, and seconds between them. */
+    flareUp: [
+      { kind: 'spark', n: 3, from: 0.2, speed: [50, 56], drag: 0.25, cone: 0.02, life: [0.95, 1.05], size: [0.3, 0.4], fall: -4, colour: 'colour', solid: 1 }
+    ],
+    flare: [
+      { kind: 'flash', n: 1, life: [4, 4], late: [0.95, 0.95], size: [15, 15], start: 0.75, fall: -0.5, colour: 'colour', solid: 2.2 },
+      { kind: 'spark', n: 8, speed: [5, 11], drag: 0.8, late: [0.95, 0.95], life: [1.4, 2.4], size: [0.12, 0.2], fall: -3, colour: 'colour', vary: 0.2 }
+    ],
+    /** The sun on a face of good ore, or a lamp on somebody's bow. */
+    glint: [
+      { kind: 'flash', n: 1, life: [0.55, 0.55], size: [5.5, 5.5], start: 0.6, colour: 'colour', solid: 1.2 }
     ],
     /** Her shot, home on a hull. */
     foeHit: [
@@ -3597,7 +3960,9 @@ export const TUTORIAL = {
    */
   expirySec: 14,
   /** how many times an unanswered instruction comes back before it is dropped */
-  maxTries: 2,
+  maxTries: 1,
+  /** and how often one may be put up in all, however it was sent away */
+  maxShows: 2,
   /** how long the well done line holds before the next instruction, seconds */
   rewardSec: 1.5,
   /** breath between one instruction clearing and the next arriving, seconds */
@@ -3607,6 +3972,10 @@ export const TUTORIAL = {
    * plus heights. High enough that reaching for a button does not count.
    */
   lookTravel: 0.5,
+  /** something met for the first time waits this long for the line about going in to be read, seconds */
+  firstWaitSec: 1.6,
+  /** and is not told with drifters any nearer than this, seconds */
+  firstQuiet: 6,
   /** the highlight ring re-measures its target this often, seconds */
   ringResyncSec: 0.5,
   /**
@@ -3986,6 +4355,20 @@ export const AUDIO = {
       glide: 0.3,
       secondRate: 0.71
     },
+    /**
+     * RIDING A WIND. The same band of air, louder and higher than her own way
+     * could ever make it, and coming in gusts so that it is a wind and not
+     * just more speed. The engine runs up a little with it, because the speed
+     * dial has gone past full ahead and the two must not disagree.
+     */
+    ride: { gain: 0.15, hz: 620, gust: 0.28, gustHz: 0.31, engineHz: 9, glide: 0.5 },
+    /**
+     * DRIFTER COUNTRY. Two low notes a half step apart that never settle, with
+     * the same pair an octave up and quieter, which is all of it a phone can
+     * play. Slow to come and slow to go, and well under the engine: it is
+     * meant to be noticed late.
+     */
+    dread: { hz: [73.4, 77.8, 146.8, 155.6], mix: [0.5, 0.5, 0.26, 0.26], gain: 0.085, swellHz: 0.11, swell: 0.35, glide: 1.3, epsilon: 0.002 },
     /** Time constants for strain rising and falling. Fast on, slow off. */
     strainAttack: 0.12,
     strainRelease: 0.7,
@@ -4293,7 +4676,12 @@ export const AUDIO = {
       gracedDurMul: 0.5, gracedGainMul: 0.4,
       bolt:  { hz: 620, drop: 180, dur: 0.12, gain: 0.1, bpHz: 900, bpQ: 4 },
       ram:   { hz: 340, ratio: 2.76, index: 4, dur: 0.7, gain: 0.12 },
-      grab:  { hz: 160, drop: 120, dur: 0.09, gain: 0.12, lowpassHz: 800 }
+      grab:  { hz: 160, drop: 120, dur: 0.09, gain: 0.12, lowpassHz: 800 },
+      /**
+       * A plate gone to the deep. Nothing hit her, so there is no thud and no
+       * gravel: a rivet lets go, tock, and the plate rings as it leaves.
+       */
+      plate: { hz: 210, drop: 120, dur: 0.12, gain: 0.2, ringHz: 415, ringRatio: 1.83, ringIndex: 3, ringDur: 0.8, ringGain: 0.11, ringDelay: 0.13 }
     },
 
     /**
@@ -4348,6 +4736,23 @@ export const AUDIO = {
      * G4 B4 D5, the home chord of the key. It was A major, a tone away from
      * everything else that rings.
      */
+    /** Getting into a wind, and being let go by it: a rush of air, up and then down. */
+    windIn: { hz: 240, to: 1500, q: 0.8, dur: 1.5, gain: 0.2, attack: 0.05, swell: 0.12, cooldown: 1 },
+    windOut: { hz: 900, to: 200, q: 0.8, dur: 1.1, gain: 0.1, attack: 0.08, cooldown: 1 },
+    /** Into drifter country: one low pair of notes, leaned on. */
+    countryIn: { hz: 98, second: 1.0595, dur: 2, attack: 0.5, hold: 0.6, gain: 0.08, lowpassHz: 520, overGain: 0.03, cooldown: 2 },
+    /**
+     * THE HULL UNDER PRESSURE. A groan is a bowed plank: a rough note through a
+     * narrow band that sags or climbs as it gives, with a few dry ticks in it
+     * where it slips. No two alike. `slow` and `fast` are the seconds between
+     * them at the top of the deep and at the bottom.
+     */
+    creak: {
+      hzLow: 62, hzHigh: 118, bend: 0.22, dur: 0.55, durMore: 0.6, gain: 0.3, gainMore: 0.22,
+      bandHz: 430, bandQ: 3.5, vibHz: 13, vibCents: 60,
+      ticks: 3, ticksMore: 3, tickHz: 1300, tickQ: 5, tickDur: 0.035, tickGain: 0.2,
+      slow: 4.2, fast: 0.9, scatter: 0.5
+    },
     heal: { notes: [392, 494, 587], dur: 0.18, gap: 0.09, gain: 0.07 },
 
     /**
@@ -4834,6 +5239,8 @@ export const WAYPOINT = {
   frame: 44000,
   labelWidth: 300,
   labelDrop: 4,
+  /** higher over the middle of the glass than this, pixels, the name goes underneath */
+  labelTop: 120,
   /** the chevrons that say it is above her or below */
   chevronSize: 26,
   pulseRate: 2.2,

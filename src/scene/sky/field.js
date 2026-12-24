@@ -110,6 +110,10 @@ export function deckThreshold(k) {
 export const shared = {
   /** the baked noise table */
   uNoise: { value: null },
+  /** the sheet of puffs every cloud is made of */
+  uPuffs: { value: null },
+  /** lightning a long way off: which way, and how bright it is just now */
+  uBolt: { value: new THREE.Vector4(0, 0, -1, 0) },
   /** world = field + this. See `placeWeather`. */
   uShift: { value: shift },
   /** the same for what does not go with the wind */
@@ -118,6 +122,8 @@ export const shared = {
   uLit: { value: new THREE.Color() },
   uShade: { value: new THREE.Color() },
   uUnder: { value: new THREE.Color() },
+  /** and what is a long way down goes to */
+  uDeep: { value: new THREE.Color() },
   uTint: { value: new THREE.Color(1, 1, 1) },
   /** where she is under the high ceiling, in heights of it */
   uUnderRoof: { value: new THREE.Vector2() },
@@ -303,11 +309,14 @@ export function commonGLSL() {
     }
     ${hazeGLSL(s, f)}
     uniform vec3 uHorizonOut;
+    uniform vec4 uBolt;
     vec3 farHaze(vec3 base, vec3 dir, float dist) {
       float band = exp(-abs(dir.y) * ${f(SKY.air.lineSharpness)}) * ${f(SKY.air.lineAmount)};
       float sun = pow(max(dot(dir, vec3(${f(s.x)}, ${f(s.y)}, ${f(s.z)})), 0.0), ${f(SKY.haze.sunPower)});
       vec3 pale = uHorizonOut * (1.0 + sun * ${f(SKY.air.lineSun)});
-      return mix(hazeTint(base, dir), pale, band * (1.0 - exp(-dist * ${f(1 / SKY.air.lineLength)})));
+      vec3 air = mix(hazeTint(base, dir), pale, band * (1.0 - exp(-dist * ${f(1 / SKY.air.lineLength)})));
+      // Lightning a long way off lights up the haze in front of it.
+      return air + vec3(1.0, 0.82, 0.70) * (uBolt.w * pow(max(dot(dir, uBolt.xyz), 0.0), 22.0));
     }
   `;
 }

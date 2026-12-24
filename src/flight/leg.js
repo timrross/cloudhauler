@@ -17,7 +17,8 @@ import { clearWorld, spawnFoe } from '../scene/entities.js';
 import { saveGame } from '../save.js';
 import { rollJobs, countDelivery, bestRound } from '../economy.js';
 import { oreTotal } from '../state.js';
-import { berthOf, setOrigin } from './places.js';
+import { berthOf, setOrigin, origin } from './places.js';
+import { windTo, followWind } from './air.js';
 import { shipPos, faceShip } from './pose.js';
 import { bearingOf } from './nav.js';
 
@@ -43,6 +44,8 @@ import { bearingOf } from './nav.js';
  * @property {number} pressure   0 where the deep starts to bite, 1 at its worst, below nought above it
  * @property {number} creak      seconds to the next plate the pressure takes
  * @property {boolean} hadBoss   has a barge come out this trip
+ * @property {boolean} bargeAbout is one in sight on a road of its own, see sights.js
+ * @property {string} raid       what brought these hostiles, if it was not the clock: trap | rescue | barge
  * @property {number} countdown  seconds to the next wave
  * @property {number} gap        the gap that countdown started from
  * @property {boolean} active    is a wave live
@@ -82,6 +85,9 @@ export function startLeg() {
     from: S.at,
     course: null,
     dest: null,
+    /** where to steer for just now: the dock, or the next bend of the wind that leads to it */
+    aim: null,
+    via: null,
     toGo: Infinity,
     startToGo: 0,
     near: S.at,
@@ -103,8 +109,11 @@ export function startLeg() {
     pressure: -1,
     creak: 0,
     hadBoss: false,
+    bargeAbout: false,
+    raid: '',
     /** have the wind, and the deep, been called out, so each is said once a visit */
     riding: false,
+    slack: 0,
     deep: false,
     countdown: LEG.firstWaveGap,
     gap: LEG.firstWaveGap,
@@ -128,8 +137,8 @@ export function startLeg() {
   };
   clearWorld();
   if (S.course === S.at) S.course = null;
-  setCourse(S.course);
-  if (leg.dest) faceShip(bearingOf(leg.dest.x, leg.dest.z));
+  setCourse(S.course, S.byWind);
+  if (leg.aim) faceShip(bearingOf(leg.aim.x, leg.aim.z));
   S.stats.legsFlown++;
   emit('leg:start', { mission: leadMission(), station: leg.course, from: leg.from });
 }
@@ -143,20 +152,50 @@ export function startLeg() {
  * @param {string|null} name
  * @returns {boolean} is that now the course
  */
-export function setCourse(name) {
+export function setCourse(name, byWind = false) {
   if (name && !PLACES[name]) return false;
   // Moored there already, so there is nothing to steer for.
   if (name && !leg && name === S.at) return false;
-  const changed = S.course !== (name || null);
+  const changed = S.course !== (name || null) || S.byWind !== !!(name && byWind);
   S.course = name || null;
+  S.byWind = !!(name && byWind);
   if (leg) {
     leg.course = S.course;
     leg.dest = name ? berthOf(name) : null;
     leg.toGo = leg.dest ? shipPos.distanceTo(leg.dest) : Infinity;
     leg.startToGo = leg.dest ? leg.toGo : 0;
+    leg.via = S.byWind ? wayByWind(name) : null;
+    aimLeg();
   }
   if (changed) emit('course:set', { station: S.course, flying: !!leg });
   return true;
+}
+
+/** The wind to be shown the way by, from where she is now. Null if none would help. */
+function wayByWind(name) {
+  const by = windTo({ x: shipPos.x + origin.x, y: shipPos.y + origin.y, z: shipPos.z + origin.z }, name);
+  return by && { name: by.name, points: by.points, at: 0, on: false };
+}
+
+const _bend = new Vector3();
+
+/** Work out where to steer for. Every frame, and whenever the course is changed. */
+export function aimLeg() {
+  leg.aim = leg.dest;
+  if (!leg.via || !leg.dest) return;
+  let to = followWind(leg.via, _bend.copy(shipPos).add(origin));
+  // Blown off it or gone to look at something. There may be another way in.
+  if (to === 'lost') {
+    leg.via = wayByWind(leg.course);
+    if (leg.via) to = leg.via.points[0];
+  }
+  if (typeof to === 'string') {
+    if (to === 'off') emit('wind:off', { station: leg.course });
+    leg.via = null;
+    S.byWind = false;
+    return;
+  }
+  leg.aim = _bend.copy(to).sub(origin);
 }
 
 /**
@@ -174,7 +213,7 @@ export function setCourse(name) {
  * @returns {boolean}
  */
 function bossWave() {
-  if (leg.hadBoss || leg.danger < 0.5) return false;
+  if (leg.hadBoss || leg.bargeAbout || leg.danger < 0.5) return false;
   if (S.runs < FOES.barge.fromRun) return false;
   // And only now and then. See FOES.barge.chance.
   if (Math.random() >= FOES.barge.chance) return false;
@@ -229,6 +268,24 @@ export function startWave() {
 }
 
 /**
+ * Hostiles that were already out there have turned on her. They are counted
+ * in with whatever wave is up, or are a wave of their own.
+ * @param {number} n how many
+ * @param {'trap'|'rescue'|'barge'} raid what she has walked into
+ */
+export function joinWave(n, raid) {
+  if (!leg || n <= 0) return;
+  if (leg.active) { leg.alive += n; leg.total += n; }
+  else {
+    leg.alive = leg.total = n;
+    leg.active = true;
+    leg.countdown = 0;
+    leg.raid = raid;
+  }
+  emit('wave:start', { wave: leg.wave, total: leg.total, boss: raid === 'barge', raid });
+}
+
+/**
  * Called whenever the live hostile count reaches zero.
  * Guarded, because several code paths can be the one that finishes a wave.
  */
@@ -236,6 +293,7 @@ export function waveCleared() {
   if (!leg || !leg.active) return;
   leg.active = false;
   leg.alive = 0;
+  leg.raid = '';
   leg.boss = null;
   leg.bossReady = false;
 
@@ -374,6 +432,7 @@ export function endLeg(crashed) {
   };
 
   S.course = nextCourse();
+  S.byWind = false;
 
   // The scene is staged round the berth she is at now.
   setOrigin(S.at);

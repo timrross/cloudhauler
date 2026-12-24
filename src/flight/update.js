@@ -28,7 +28,7 @@
 
 import * as THREE from 'three';
 import {
-  LEG, WIND, DEEP, SHIP, GUN, BEAM, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA
+  LEG, WIND, DEEP, SHIP, GUN, BEAM, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA, AIR
 } from '../data.js';
 import { S, holdFree } from '../state.js';
 import { stealableGood } from '../economy.js';
@@ -43,10 +43,11 @@ import { burst, stepFx } from '../scene/fx.js';
 import { ship, flyShip, setHelm } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, eyePosition, resetLook } from '../scene/camera.js';
 import { updateCockpit } from '../scene/cockpit.js';
-import { leg, startWave, waveCleared } from './leg.js';
-import { readSteering, readFire, readBeam, readBeamHeld, readLook, readThrottle } from './input.js';
+import { leg, startWave, waveCleared, aimLeg } from './leg.js';
+import { readSteering, readFire, readBeam, readBeamHeld, readLook, readThrottle, touchActive } from './input.js';
 import { shipPos, shipQuat, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip, levelShip } from './pose.js';
 import { updateNav, bearingOf, wrapPi } from './nav.js';
+import { stepSights } from './sights.js';
 import { nearestTo, oreAt, dangerAt, windAt, pressureAt, heightOf } from './places.js';
 
 /**
@@ -150,7 +151,8 @@ export function stepFlight(dt, t) {
   if (sound(dt)) return;
   // Heading, height and the bearing to steer for, worked out once here so the
   // flat HUD and the brass in the cabin read the same figures.
-  updateNav(leg.dest, speed);
+  aimLeg();
+  updateNav(leg.aim, speed);
 
   takeAim();
   fire(dt);
@@ -162,12 +164,14 @@ export function stepFlight(dt, t) {
   if (updateFoes(dt, t)) return;
   updateSlugs(dt);
   if (updateBolts(dt)) return;
+  // After the hostiles, so that it can count which of them are left.
+  stepSights(leg, dt, t, beam);
   stepFx(dt);
   updateShards(dt);
 
   // This module owns the airspeed, so it hands it straight to the instruments
   // rather than having them import it back and make a cycle of it.
-  updateCockpit(t, leg, vx, throttleFrac());
+  updateCockpit(t, leg, vx, groundSpeed() / LEG.forwardSpeed);
 
   // The leg ends when she is at the dock, the sky is clear, and the player has
   // had their few seconds of quiet run in. Without that tail the frame that
@@ -231,8 +235,10 @@ export function callTow() {
  * @param {number} dt
  */
 function updateThrottle(dt) {
-  const want = readThrottle();
+  let want = readThrottle();
   const top = LEG.forwardSpeed;
+  // Easing by a rock the finger has the beam on. See BEAM.fingerWay.
+  if (want > 0 && beamHold > 0 && fingerMines() && !beam.full && speed > top * BEAM.fingerWay) want = -1;
 
   if (want > 0) {
     speed = Math.min(top, speed + (top / LEG.spoolUpSeconds) * dt);
@@ -258,9 +264,9 @@ function updateThrottle(dt) {
  * @returns {number} radians above the horizon
  */
 function trim() {
-  if (leg.riding && leg.toGo > WIND.shelter * 2) return Math.asin(windAt(shipPos).way.y) * Math.sign(shipFwd.dot(windAt(shipPos).way));
-  if (!leg.dest) return 0;
-  const dx = leg.dest.x - shipPos.x, dy = leg.dest.y - shipPos.y, dz = leg.dest.z - shipPos.z;
+  if (leg.riding && !leg.via && leg.toGo > WIND.shelter * 2) return Math.asin(windAt(shipPos).way.y) * Math.sign(shipFwd.dot(windAt(shipPos).way));
+  if (!leg.aim) return 0;
+  const dx = leg.aim.x - shipPos.x, dy = leg.aim.y - shipPos.y, dz = leg.aim.z - shipPos.z;
   if (Math.abs(wrapPi(bearingOf(dx, dz) - bearingOf(shipFwd.x, shipFwd.z))) > SHIP.trimAhead) return 0;
   const line = Math.atan2(dy, Math.max(1, Math.hypot(dx, dz)));
   return Math.max(-SHIP.trimMost, Math.min(SHIP.trimMost, line));
@@ -291,7 +297,6 @@ export function groundSpeed() { return speed + carried; }
  */
 function ride(dt) {
   const w = windAt(shipPos);
-  const was = leg.wind;
   const under = throttleFrac();
   leg.wind = 0;
   leg.river = w.name;
@@ -304,10 +309,11 @@ function ride(dt) {
     carried = WIND.push * take;
     leg.wind = w.strength * share;
   }
-  // Said on the way in and the way out, with a gap between the two levels so
-  // that a ship on the edge of it does not chatter.
+  // Said on the way in and the way out, with a gap between the two levels and a
+  // wait before the second, so that a ship on the edge of it does not chatter.
+  leg.slack = leg.wind < 0.15 ? leg.slack + dt : 0;
   if (!leg.riding && leg.wind > 0.5) { leg.riding = true; emit('wind:in', { river: w.name }); }
-  else if (leg.riding && leg.wind < 0.15 && was >= leg.wind) { leg.riding = false; emit('wind:out', { river: w.name }); }
+  else if (leg.riding && leg.slack > AIR.slack) { leg.riding = false; emit('wind:out', { river: w.name }); }
 }
 
 /**
@@ -452,10 +458,44 @@ export function damage(n, source, pos) {
    PLAYER
    ============================================================ */
 
+/** Is she being flown by finger, and at the rocks and not at her mark. See BEAM.fingerCourse. */
+function fingerMines() {
+  if (!touchActive || leg.riding) return false;
+  if (readThrottle() <= 0 || !leg.dest || !leg.aim) return true;
+  _v.copy(leg.aim).sub(shipPos);
+  return _v.dot(shipFwd) < Math.cos(BEAM.fingerCourse) * _v.length();
+}
+
+const _pull = { x: 0, y: 0 };
+
+/**
+ * The little helm that brings her nose onto a rock it is nearly on, for a
+ * finger, which cannot be put down as finely as a key can be tapped.
+ * @returns {{x:number,y:number}|null} helm to add, shared, or null for no rock
+ */
+function drawToRock() {
+  const H = BEAM.fingerHelp;
+  let best = null, least = H.cone;
+  for (let i = 0; i < rocks.length; i++) {
+    _v.copy(rocks[i].position).sub(_sightFrom);
+    const far = _v.length();
+    if (far > H.range || far < 1) continue;
+    const off = Math.acos(Math.max(-1, Math.min(1, _v.dot(_aim) / far)));
+    if (off < least) { least = off; best = rocks[i]; }
+  }
+  if (!best) return null;
+  _v.copy(best.position).sub(_sightFrom).normalize().sub(_aim);
+  _pull.x = Math.max(-H.most, Math.min(H.most, -_v.dot(shipRight) * H.pull));
+  _pull.y = Math.max(-H.most, Math.min(H.most, _v.dot(shipUp) * H.pull));
+  return _pull;
+}
+
 function steer(dt, t) {
-  const { ax, ay } = readSteering();
+  let { ax, ay } = readSteering();
+  const drawn = readThrottle() > 0 && fingerMines() && drawToRock();
+  if (drawn) { ax = Math.max(-1, Math.min(1, ax + drawn.x)); ay = Math.max(-1, Math.min(1, ay + drawn.y)); }
   // Whether she is being asked to climb or dive, for the levelling above.
-  pitchHeld = Math.abs(ay) > SHIP.levelPitchBelow;
+  pitchHeld = !!drawn || Math.abs(ay) > SHIP.levelPitchBelow;
   setHelm(ax, ay);
   const look = readLook(dt);
 
@@ -595,7 +635,7 @@ function mineBeam(dt, t) {
     const along = _v.dot(_aim);
     if (along <= 0 || along >= bestAlong) continue;
     const off2 = _v.lengthSq() - along * along;
-    const grip = r.scale.x * BEAM.grip + BEAM.pad;
+    const grip = r.scale.x * BEAM.grip + BEAM.pad + (touchActive ? BEAM.fingerPad : 0);
     if (off2 < grip * grip) { best = j; bestAlong = along; }
   }
 
@@ -625,7 +665,7 @@ function mineBeam(dt, t) {
   const level = Math.max(1, Math.min(BEAM.maxLevel, S.beamLevel || 1));
   const big = (u.size - ROCKS.radiusMin) / Math.max(1e-6, ROCKS.radiusMax - ROCKS.radiusMin);
   const need = BEAM.mineSeconds[level - 1]
-    * (BEAM.sizeSpan[0] + (BEAM.sizeSpan[1] - BEAM.sizeSpan[0]) * Math.max(0, Math.min(1, big)));
+    * (BEAM.sizeSpan[0] + (BEAM.sizeSpan[1] - BEAM.sizeSpan[0]) * Math.max(0, Math.min(1, big))) * (u.tough || 1);
   u.cut += dt;
   beam.progress = Math.min(1, u.cut / need);
   rock.scale.setScalar(u.size * (1 - BEAM.shrink * beam.progress));
@@ -654,9 +694,21 @@ function mineBeam(dt, t) {
   }
 }
 
+/** Is there a drifter near enough the cross for a finger's gun to be wanted. */
+function foeAhead() {
+  const F = BEAM.fingerFoe;
+  for (let i = 0; i < foes.length; i++) {
+    _v.copy(foes[i].position).sub(_sightFrom);
+    const far = _v.length();
+    if (far < F.range && _v.dot(_aim) > Math.cos(F.cone) * far) return true;
+  }
+  return false;
+}
+
 function fire(dt) {
   fireCool -= dt;
   if (!readFire() || fireCool > 0) return;
+  if (fingerMines() && (beam.hit || drawToRock()) && !foeAhead()) return;
 
   let rate = Math.max(
     GUN.minCooldown,
@@ -826,6 +878,8 @@ function updateRocks(dt, t) {
     // Out of the world she is in. Dropped in ANY direction, because there is
     // no longer a behind for things to fall off the back of.
     if (range > ROCKS.cullRadius) {
+      // Left behind and not used up, so a mother lode has it again when she is back.
+      u.behind = true;
       despawn(o); rocks.splice(i, 1);
       continue;
     }
@@ -836,11 +890,23 @@ function updateRocks(dt, t) {
     const closing = _rel.dot(shipFwd);
     const offLine = Math.sqrt(Math.max(0, range * range - closing * closing));
     const onLine = closing > 0 && closing < ROCKS.warnRange && offLine < u.warnR;
-    setRockDanger(o, onLine);
+    if (!u.heart) setRockDanger(o, onLine);
 
-    if (onLine && !leg.rockWarned) {
+    if (onLine && !u.heart && !leg.rockWarned) {
       leg.rockWarned = true;
       emit('rock:near', { ore: u.ore, pos: o.position.clone() });
+    }
+
+    if (u.heart && range < u.hitR) {
+      // The great rock of a mother lode does not break up on her bow. It
+      // throws her off, with a clang and no harm done.
+      if (range > 1e-3) shipPos.addScaledVector(_rel, -(u.hitR - range) / range);
+      if (leg.rockGrace > 0) continue;
+      leg.rockGrace = ROCKS.crashGrace;
+      _hitPos.copy(shipPos).addScaledVector(_rel, SHIP.hitRadius / Math.max(range, 1e-3));
+      burst('rockHit', _hitPos, { colour: ORE[u.ore].col, stone: FX.dust[u.ore], dir: _back.copy(_rel).negate().normalize() });
+      emit('rock:crash', { ore: u.ore, pos: _hitPos.clone(), damaged: false });
+      continue;
     }
 
     if (range < u.hitR) {

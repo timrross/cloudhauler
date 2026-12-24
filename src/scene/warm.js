@@ -27,6 +27,7 @@ import { rockGeos, bitGeos, rockMats, rockDangerMats } from './ore.js';
 import {
   spawnFoe, spawnSlug, spawnBolt, setFoeAiming, setGrabberLatched, killBargePod, clearWorld
 } from './entities.js';
+import { showpieces, shelve } from './sights.js';
 import { warmPost } from './post.js';
 
 const AHEAD = new THREE.Vector3(0, 0, -1);
@@ -63,10 +64,14 @@ function everything() {
     () => foe('barge'), () => foe('barge', g => { setFoeAiming(g, true); killBargePod(g, 0); }),
     () => spawnSlug(0, 0, 0, AHEAD),
     () => spawnBolt(camera, AHEAD, 0),
+    ...showpieces().map(piece => () => { const o = piece(); shelved.add(o); return o; }),
     () => { warmPost(); return null; }
   );
   return jobs;
 }
+
+/** Things that have to go back on a shelf when they have been shown. */
+const shelved = new Set();
 
 /** @type {Array<() => THREE.Object3D|null>|null} */
 let jobs = null;
@@ -123,6 +128,7 @@ function finish() {
     if (held.parent === world) {
       world.remove(held);
       clearWorld();
+      if (shelved.delete(held)) { held.visible = true; shelve(held); }
     }
   }
   held = null;

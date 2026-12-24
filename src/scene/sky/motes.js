@@ -35,6 +35,8 @@ let mesh = null;
 
 const eyeInBox = new THREE.Vector3();
 const velocity = new THREE.Vector3();
+/** How far fast air has carried them, folded into one box. */
+const blown = new THREE.Vector3();
 
 /** Fold a coordinate into one box length, never negative. */
 function wrap(v, box) {
@@ -69,6 +71,8 @@ export function buildMotes(tier) {
       uEyeInBox: { value: eyeInBox },
       uVelocity: { value: velocity },
       uBox: { value: M.box },
+      /** how much longer than the rest the few long streaks are, in a wind */
+      uGust: { value: 0 },
       /** size, shutter seconds, near fade, opacity */
       uLook: { value: new THREE.Vector4(M.size, M.shutter, M.near, M.opacity) },
       uColour: { value: new THREE.Color(M.colour) }
@@ -78,6 +82,7 @@ export function buildMotes(tier) {
       uniform vec3 uEyeInBox;
       uniform vec3 uVelocity;
       uniform float uBox;
+      uniform float uGust;
       uniform vec4 uLook;
       varying vec2 vP;
       varying float vAlpha;
@@ -95,6 +100,9 @@ export function buildMotes(tier) {
         vec3 smear = -(mat3(viewMatrix) * uVelocity) * uLook.y;
         float len = length(smear);
         vec3 along = len > 0.0001 ? smear / len : vec3(0.0, 1.0, 0.0);
+        // In fast air a few of them are torn out into long streaks.
+        float torn = uGust * step(${1 - SKY.gust.share}, aSeed.w);
+        len *= 1.0 + torn;
         // In this order, or the square comes out facing away from the lens
         // and is culled: every mote was there, and none was drawn.
         vec3 across = cross(normalize(centre), along);
@@ -114,7 +122,7 @@ export function buildMotes(tier) {
         float close = smoothstep(uLook.z, uLook.z * 4.0, dist);
         // A streak is the same light spread over more glass, so it is fainter
         // per pixel. Without this the field gets brighter the faster she goes.
-        float spread = 1.0 / (1.0 + 0.07 * len / w);
+        float spread = 1.0 / (1.0 + 0.07 * len / w / (1.0 + torn));
         vAlpha = uLook.w * edge * close * spread * (0.45 + aSeed.w * 0.55);
       }
     `,
@@ -156,19 +164,24 @@ export function buildMotes(tier) {
  * @param {THREE.Vector3} vel how the eye is moving through the air, units a second
  * @param {number} veil 0 to 1, how deep in cloud she is
  * @param {boolean} reduceMotion no smear for a player who asked for less
+ * @param {{wind:number, blow:THREE.Vector3}} mood fast air, from sky/weather.js
+ * @param {number} dt seconds
  */
-export function updateMotes(eye, vel, veil, reduceMotion) {
+export function updateMotes(eye, vel, veil, reduceMotion, mood, dt) {
   if (!mesh) return;
   const M = SKY.motes;
+  blown.set(wrap(blown.x + mood.blow.x * dt, M.box), wrap(blown.y + mood.blow.y * dt, M.box),
+    wrap(blown.z + mood.blow.z * dt, M.box));
   // They ride the wind, a little, so the air is alive at a dead stop. Taking
   // the drift off the eye is the same as adding it to every mote. From where
   // she is on the planet, so mooring does not shuffle them.
   eyeInBox.set(
-    wrap(eye.x + origin.x - drift.x * M.windShare, M.box),
-    wrap(eye.y + origin.y, M.box),
-    wrap(eye.z + origin.z - drift.y * M.windShare, M.box)
+    wrap(eye.x + origin.x - drift.x * M.windShare - blown.x, M.box),
+    wrap(eye.y + origin.y - blown.y, M.box),
+    wrap(eye.z + origin.z - drift.y * M.windShare - blown.z, M.box)
   );
-  if (reduceMotion) velocity.set(0, 0, 0); else velocity.copy(vel);
+  if (reduceMotion) velocity.set(0, 0, 0); else velocity.copy(vel).sub(mood.blow);
+  mesh.material.uniforms.uGust.value = reduceMotion ? 0 : mood.wind * SKY.gust.stretch;
   // Thicker and brighter inside cloud: that is what cloud is made of.
   mesh.material.uniforms.uLook.value.w =
     M.opacity * (reduceMotion ? M.reducedShare : 1) * (1 + veil * M.veilBoost);

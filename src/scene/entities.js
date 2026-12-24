@@ -708,6 +708,17 @@ export function spawnFoe(type, from) {
   return g;
 }
 
+/**
+ * A stinger to look at and nothing more: it is on no list and does nothing.
+ * For the ones that are busy with somebody else. See scene/sights.js.
+ * @returns {THREE.Group}
+ */
+export function stingerShape() {
+  const g = new THREE.Group();
+  buildStinger(g);
+  return g;
+}
+
 /** @param {THREE.Group} g */
 function buildStinger(g) {
   // Nose at -z, which is the way it flies and the way it shoots.

@@ -471,9 +471,9 @@ function renderCastOff() {
   btn.dataset.focus = 'castoff';
   const after = stopAfter();
   btn.textContent = S.course ? 'CAST OFF FOR ' + S.course.toUpperCase() : 'CAST OFF AND EXPLORE';
-  if (after) {
+  if (after || S.byWind) {
     const then = el('small', 'then');
-    then.textContent = 'then ' + after;
+    then.textContent = [S.byWind && 'by the wind', after && 'then ' + after].filter(Boolean).join(', ');
     btn.appendChild(then);
   }
   btn.onclick = () => { if (castOffHandler && performance.now() - shownAt > CLICK_GUARD_SEC * 1000) castOffHandler(); };

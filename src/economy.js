@@ -284,6 +284,7 @@ function steerForNext() {
   const next = bestRound(plannedStops()).order[0] || null;
   if (next === S.course) return;
   S.course = next;
+  S.byWind = false;
   emit('course:set', { station: next, flying: false });
 }
 

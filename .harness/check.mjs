@@ -367,13 +367,14 @@ group('A logbook from before there was a map');
   }
 
   resetState();
-  S.at = 'Low Hollow'; S.course = 'Stormhook'; S.visited = ['Cinder Dock', 'Low Hollow'];
+  S.at = 'Low Hollow'; S.course = 'Stormhook'; S.visited = ['Cinder Dock', 'Low Hollow']; S.met = ['wind', 'deep'];
   ECON.countDelivery('Low Hollow'); ECON.countDelivery('Low Hollow'); ECON.countDelivery('Low Hollow');
   SAVE.writeSave();
   resetState();
   reload();
   ok('where she is moored, bound and has been all come back',
     S.at === 'Low Hollow' && S.course === 'Stormhook' && S.visited.length === 2, { at: S.at, course: S.course, visited: S.visited });
+  ok('and what she has been told about once is not told again', S.met.join() === 'wind,deep', S.met);
   ok('and so do the stars', S.deliveries['Low Hollow'] === 3 && ECON.starsAt('Low Hollow') === 2 && ECON.starsAt('Stormhook') === 0, S.deliveries);
 
   for (const bad of ['banana', null, [1, 2], { 'Low Hollow': -4, Vaneport: 'x', Nowhere: 9, 'Kettle Bay': 1e99 }]) {

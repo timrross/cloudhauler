@@ -20,6 +20,7 @@ for (let i = 0; i < N; i++) {
   const r = flyLeg({
     at, to,
     seed: 1000 + i,
+    trip: i,
     dtMode: dtModes[i % 3],
     runs: i % 4 === 0 ? 0 : 3,
     hullMax: 30 + (i % 3) * 10,

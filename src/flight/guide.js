@@ -11,7 +11,8 @@
  * units above or below each other. She trims herself for the one she is bound
  * for (SHIP.trimMost), so most of the time its height is only a thing to know.
  * When it is too steep for that, CLIMB or DIVE says so, and when it is behind
- * her, whatever its height, the word is to turn round.
+ * her, whatever its height, the word is to turn round. While the deep is taking
+ * plates off her there is only one thing to do, and it is not about the dock.
  *
  * A LEAF, like the pose and the nav.
  */
@@ -31,7 +32,7 @@ import { nav, bearingOf, wrapPi } from './nav.js';
  * `behind` is whether it is behind her, and `lit` whether `words` is a thing to
  * do now and not only a thing to know.
  */
-export const guide = { flying: false, bound: false, name: '', gap: 0, up: 0, behind: false, lit: false, words: '' };
+export const guide = { flying: false, bound: false, name: '', gap: 0, up: 0, behind: false, lit: false, words: '', mark: '', markGap: 0 };
 
 /**
  * Take the figures from a leg.
@@ -43,13 +44,19 @@ export function readGuide(leg) {
   guide.name = !leg ? S.at : (guide.bound ? leg.course : leg.near);
   guide.gap = !leg ? 0 : (guide.bound ? leg.toGo : leg.nearGap);
   const p = PLACES[guide.name];
-  guide.up = leg && p ? p.y - origin.y - shipPos.y : 0;
+  // What the mark in the sky is on: the dock, or the way there by a wind.
+  const via = guide.bound && leg.aim !== leg.dest ? leg.via : null;
+  guide.mark = !via ? guide.name : via.on ? 'FOLLOW THE WIND' : via.name;
+  guide.markGap = via && !via.on ? shipPos.distanceTo(leg.aim) : guide.gap;
+  guide.up = guide.bound ? leg.aim.y - shipPos.y : leg && p ? p.y - origin.y - shipPos.y : 0;
   const up = Math.abs(guide.up);
   const steep = up >= WAYPOINT.levelWithin
-    && up > Math.tan(SHIP.trimMost) * Math.sqrt(Math.max(0, guide.gap * guide.gap - up * up));
+    && up > Math.tan(SHIP.trimMost) * (guide.bound ? Math.hypot(leg.aim.x - shipPos.x, leg.aim.z - shipPos.z) : guide.gap);
   guide.behind = guide.bound && Math.abs(nav.dockOff) > WAYPOINT.behind;
-  guide.lit = guide.behind || (guide.bound && steep);
-  if (guide.behind) guide.words = nav.dockOff < 0 ? '\u25C0 TURN ROUND' : 'TURN ROUND \u25B6';
+  const crushed = !!leg && leg.pressure > 0;
+  guide.lit = crushed || guide.behind || (guide.bound && steep);
+  if (crushed) guide.words = '\u25B2 CLIMB OUT';
+  else if (guide.behind) guide.words = nav.dockOff < 0 ? '\u25C0 TURN ROUND' : 'TURN ROUND \u25B6';
   else guide.words = climbWords(guide.up, guide.lit);
   return guide;
 }

@@ -229,6 +229,8 @@ export function flyLeg(o) {
   if (o.goods) for (const k of Object.keys(o.goods)) S.goods[k] = o.goods[k];
   // Moored at `at`, bound for `to`. With `to` null she is out for a look round.
   S.at = o.at || D.START.at;
+  // Which trip this is, which decides what there is to meet on it.
+  S.stats.legsFlown = o.trip || 0;
   const to = o.to === undefined ? (o.mission ? o.mission.station : 'Vaneport') : o.to;
   S.missions = o.missions || (o.mission ? [o.mission] : to ? [{ good: 'valve', qty: 1, station: to, pay: 50 }] : []);
   S.course = to;
@@ -298,6 +300,12 @@ export * as YARD from '../src/scene/yard.js';
 export const L = await import('../src/flight/leg.js');
 export function setEnd(fn) { U.setLegEndHandler(fn); }
 export const KEYS = I.keys;
+
+/** A finger on the glass, the way the browser would say it. `on` is what it came down on. */
+export function touch(type, x = 0, y = 0, on = null) {
+  const e = { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y, buttons: 0, target: { closest: () => on } };
+  for (const f of listeners[type] || []) f(e);
+}
 export const HANDS = I;
 
 /**
@@ -311,6 +319,9 @@ export const HANDS = I;
  *  drives. Importing pose.js separately gets a second copy whose ship never
  *  moves, which quietly invalidates every measurement taken from it. */
 export const POSE = P;
+/** What there is to meet on the way, and how it is drawn. */
+export const SIGHT = await import('../src/flight/sights.js');
+export const LOOKS = await import('../src/scene/sights.js');
 /** Where the stations are, and the scene's zero, from the same instance. */
 export const PLACE = PL;
 export const CHART = await import('../src/ui/chart.js');
@@ -318,6 +329,8 @@ export const CHART = await import('../src/ui/chart.js');
 export const NAVMOD = await import('../src/flight/nav.js');
 /** What the marker, the plate and the flat HUD say about the way there. */
 export const GUIDE = await import('../src/flight/guide.js');
+/** What is said about the winds, drifter country and the deep. */
+export const AIRMOD = await import('../src/flight/air.js');
 
 export const SAVE = await import('../src/save.js');
 export const ECON = await import('../src/economy.js');
