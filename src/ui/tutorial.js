@@ -70,11 +70,14 @@ const LESSONS = [
   {
     id: 'takejob',
     where: 'dock',
-    text: 'Take a job. It says what to build and where to fly it.',
+    text: 'Take a job, or pick any dock on the chart.',
     anchor: 'card_jobs',
     gate: () => !S.mission,
-    doneOn: ['ui:job'],
-    reward: 'Contract signed.'
+    // Either is an answer. She may cast off with a job, with a course, or with
+    // neither, so nothing after this may count on there being a contract.
+    doneOn: ['ui:job', 'course:set'],
+    doneWhen: p => !!S.mission || !!p.station,
+    reward: ctx => ctx.event === 'ui:job' ? 'Contract signed. It has set your course.' : 'Course set.'
   },
   {
     id: 'craft',
@@ -91,7 +94,7 @@ const LESSONS = [
   {
     id: 'needore',
     where: 'dock',
-    text: 'No ore for that yet. Cast off and mine some on the way.',
+    text: 'No ore for that yet. Cast off and mine some.',
     anchor: 'd_castoff',
     gate: () => !!S.mission && !missionReady() && !missionCraftable(),
     doneOn: ['mode'],
@@ -100,11 +103,23 @@ const LESSONS = [
   {
     id: 'castoff',
     where: 'dock',
-    text: () => 'Cargo is aboard. Cast off for ' + (S.mission ? S.mission.station : 'the dock') + '.',
+    text: () => S.course ? 'Cast off for ' + S.course + ' when you are ready.' : 'Cast off and see what is out there.',
     anchor: 'd_castoff',
-    gate: () => !!S.mission && missionReady(),
-    doneOn: ['mode'],
+    gate: () => !S.mission || (missionReady() && !atContractDock()),
+    // The chart is under `doneOn` so the line is rewritten if she changes her
+    // mind. Only leaving answers it.
+    doneOn: ['mode', 'course:set'],
     doneWhen: p => !!p && p.to === 'flight'
+  },
+  {
+    id: 'handover',
+    where: 'dock',
+    text: 'This is the dock that wants your cargo. Hand it over.',
+    anchor: 'card_jobs',
+    gate: () => missionReady() && atContractDock(),
+    doneOn: ['deliver'],
+    reward: 'Signed for and paid. That is the whole job.',
+    finishes: true
   },
 
   /* ---------- the teaching leg ---------- */
@@ -141,11 +156,16 @@ const LESSONS = [
       : 'Ore in the hold. Never ram a rock, it dents the hull.'
   },
   {
-    id: 'hull',
+    id: 'chart',
     where: 'flight',
-    text: 'Hull dial, bottom left. Keep it out of the red.',
-    anchor: 'hullgauge',
-    advisory: true
+    text: 'Press M for the chart. You can change course any time.',
+    touch: 'Tap CHART. You can change course any time.',
+    keys: ['M'],
+    anchor: 'chartbtn',
+    // On the way out of it, because the card waits while the chart is up.
+    doneOn: ['chart:toggle'],
+    doneWhen: p => !p.open,
+    reward: 'Go where you like.'
   },
   {
     id: 'look',
@@ -207,7 +227,7 @@ const LESSONS = [
     armOnly: true,
     armOn: ['wave:clear'],
     armWhen: p => !!(p && p.last),
-    text: 'Skies clear. Run it in to the dock.',
+    text: () => 'Skies clear. ' + (S.course ? 'Run it in to ' + S.course + '.' : 'Any dock will take you in.'),
     advisory: true
   },
 
@@ -285,6 +305,11 @@ function craftLine() {
 /** Was that craft the one the contract asked for. */
 function isMissionCraft(p) {
   return !!S.mission && !!p && p.id === S.mission.good;
+}
+
+/** Is she already moored where the contract is bound. */
+function atContractDock() {
+  return !!S.mission && S.mission.station === S.at;
 }
 
 /** Can the accepted contract's good be crafted with the ore aboard. */
@@ -397,6 +422,9 @@ let phase = 'idle';
 
 /** The one and only lesson timer. Set by hold(), cleared by hold() and stop(). */
 let stepTimer = null;
+/** What that timer is counting down to, and the same again while the chart is up. */
+let holding = null;
+let waiting = null;
 
 let mode = 'title';
 let wired = false;
@@ -496,6 +524,7 @@ export function init() {
   // The flat gauge rule outlives the training, so it is wired for the page.
   permanentOff.push(on('view:toggle', scheduleGaugeSync));
   permanentOff.push(on('leg:start', scheduleGaugeSync));
+  permanentOff.push(on('chart:toggle', onChart));
   syncGauges();
 }
 
@@ -650,6 +679,24 @@ function subscribeLesson(lesson) {
 
 function onDeliver() { delivered = true; }
 
+/**
+ * The flight holds still while the chart is up, so the lesson does too. Its
+ * card is put away and its clock stopped, and both start again afterwards.
+ * Otherwise a slow reader comes back to find a lesson has given up on them.
+ */
+function onChart(p) {
+  if (dom.root) dom.root.classList.toggle('waiting', p.open);
+  if (p.open) {
+    waiting = stepTimer === null ? null : holding;
+    clearTimeout(stepTimer);
+    stepTimer = null;
+  } else if (waiting) {
+    const w = waiting;
+    waiting = null;
+    hold(w.lesson, w.sec, w.fn);
+  }
+}
+
 function onMode(p) {
   const to = p && typeof p.to === 'string' ? p.to : null;
   if (!to) return;
@@ -659,9 +706,11 @@ function onMode(p) {
 
   // The payoff lesson is the last one. Leaving the ledger ends the training
   // whether or not the player sat and read it.
-  const finishing = !!(current && current.finishes);
+  const finishing = !!(current && current.finishes && (current.advisory || phase === 'reward'));
   mode = to;
   if (finishing) { finish(); return; }
+  // Paid on the deck, and then off again. The next ledger is about that trip.
+  if (to === 'flight') delivered = false;
 
   if (teaching()) wireTeaching(); else unwireTeaching();
   start(to);
@@ -829,7 +878,7 @@ function expire(lesson) {
 
   if (advisory || n > TUTORIAL.maxTries) {
     seen.add(lesson.id);
-    if (lesson.finishes) { finish(); return; }
+    if (advisory && lesson.finishes) { finish(); return; }
   } else {
     tries.set(lesson.id, n);
     if (queue.indexOf(lesson) < 0) queue.push(lesson);
@@ -870,6 +919,7 @@ function finish() {
  */
 function hold(lesson, sec, fn) {
   clearTimeout(stepTimer);
+  holding = { lesson, sec, fn };
   stepTimer = setTimeout(() => {
     stepTimer = null;
     if (lesson && current !== lesson) return;
@@ -881,6 +931,7 @@ function hold(lesson, sec, fn) {
 function stop() {
   clearTimeout(stepTimer);
   stepTimer = null;
+  waiting = null;
   current = null;
   currentCtx = emptyCtx();
   phase = 'idle';

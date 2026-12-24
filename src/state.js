@@ -40,6 +40,9 @@ import { ORE_KEYS, GOOD_KEYS, START } from './data.js';
  * @property {Job[]} jobs
  * @property {Job|null} mission
  * @property {number} runs
+ * @property {string} at           the station she is moored at, or last left
+ * @property {string|null} course  the station she is steering for, or nowhere in particular
+ * @property {string[]} visited    stations she has moored at, for the chart
  * @property {Stats} stats
  * @property {'cockpit'|'close'|'chase'} view  camera mode, a player preference, persisted
  * @property {boolean} muted           audio preference, persisted
@@ -70,6 +73,9 @@ export function freshState() {
     jobs: [],
     mission: null,
     runs: 0,
+    at: START.at,
+    course: null,
+    visited: [START.at],
     stats: freshStats(),
     view: START.view,
     muted: false,

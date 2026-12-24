@@ -15,11 +15,13 @@
  *   ores    is one of each, side by side
  *   cabin   from the pilot's eye: yaw is where they look, positive to the left, and
  *           pitch up. dist leans back from there, x y z move the eye. hull=0.3 is
- *           how much hull is left, work=1 lights the benches
+ *           how much hull is left, work=1 lights the benches, name=Vaneport a course for
+ *           there and course=none open sky
  *   station yaw 0 is the side she arrives on. name=Kettle Bay, t is the moment in
  *           seconds, moor=1 puts the lines across, off=1 hides it to count what it costs.
  *           at=150 flies up to it from that far out in the player's own view, given as
  *           view=chase, close or cockpit, and view=moored is the arrival screen's.
+ *           from=90 comes at it from the east instead, up=80 from above. yaw goes with her.
  */
 import * as THREE from 'three';
 import { initScene, renderer, scene, camera, bounceLight } from '../src/scene/setup.js';
@@ -34,7 +36,8 @@ import { spawnFoe, killBargePod, takeBargeCargo, setFoeAiming, setGrabberLatched
 import { buildStation, updateStation, station } from '../src/scene/station.js';
 import { setView, updateFlightCamera, updateIdleCamera } from '../src/scene/camera.js';
 import { startLeg, currentLeg } from '../src/flight/leg.js';
-import { shipPos } from '../src/flight/pose.js';
+import { shipPos, faceShip } from '../src/flight/pose.js';
+import { berthOf } from '../src/flight/places.js';
 import { flyShip, idleFloat } from '../src/scene/ship.js';
 import { emit } from '../src/bus.js';
 
@@ -88,22 +91,28 @@ function oldBurst(kind, pos, ore, sec) {
 let look = new THREE.Vector3(0, 0.6, 0);
 const seat = q.get('view'), moment = num('t', 1.3);
 if (what === 'station') {
-  // By the game's own road: a leg is started and the ship put near its end.
+  // By the game's own road: a trip is started from there, she is taken a long
+  // way off, and then put where she would be as she comes in.
   buildStation();
-  S.mission = { station: q.get('name') || 'Stormhook' };
+  S.at = q.get('name') || 'Stormhook';
+  S.course = null;
   startLeg();
   S.mode = 'flight';
-  const leg = currentLeg(), out = num('at', num('dist', 75));
-  leg.dest.set(0, 0, 0);
-  leg.toGo = Math.min(out, DOCK.approachDistance);
-  shipPos.set(0, 0, out);
-  updateStation(moment);
-  // Wherever it stands off from the berth, stand it on the spot asked for.
-  if (seat !== 'moored') { leg.dest.sub(station.position); updateStation(moment); }
+  const leg = currentLeg(), from = num('from', 180) * Math.PI / 180;
+  // `at` is measured to the dock itself, which stands beyond the berth.
+  const off = num('at', num('dist', 75)) - DOCK.holdOff;
+  const put = gap => {
+    // Never on the berth itself: which side she is on is what turns the dock.
+    shipPos.set(Math.sin(from) * gap, num('up', 0), -Math.cos(from) * gap);
+    leg.nearGap = shipPos.length();
+    updateStation(moment);
+  };
+  put(DOCK.approachDistance + 60);
+  put(Math.max(20, off));
+  put(off);
+  faceShip(from + Math.PI);
   if (seat === 'moored' || q.get('moor')) {
-    // The game leaves her place in the world at the far end of the leg, so this does too.
-    shipPos.set(0, 0, -2652);
-    emit('leg:end', { station: S.mission.station });
+    emit('leg:end', { station: S.at });
     S.mode = 'arrival';
     updateStation(moment);
   }
@@ -164,8 +173,12 @@ if (what === 'station') {
 if (what === 'station') look.add(new THREE.Vector3(num('x', 0), num('y', 8), num('z', 0)));
 else look.set(num('x', look.x), num('y', look.y), num('z', look.z));
 
-const yaw = num('yaw', what === 'cabin' ? 0 : 35) * Math.PI / 180, pitch = num('pitch', what === 'cabin' ? 0 : 12) * Math.PI / 180;
+const yaw = num('yaw', what === 'cabin' ? 0 : 35) * Math.PI / 180 + (what === 'station' && S.mode === 'flight' ? Math.PI - num('from', 180) * Math.PI / 180 : 0), pitch = num('pitch', what === 'cabin' ? 0 : 12) * Math.PI / 180;
 const dist = num('dist', what === 'ship' ? 11 : what === 'barge' ? 32 : what === 'ores' ? 11 : what === 'fx' ? 55 : what === 'station' ? 75 : 7);
+// A trip part way flown, for the instruments to read.
+const bound = q.get('course') !== 'none' ? q.get('name') || 'Vaneport' : null;
+const trip = { t: 20, course: bound, dest: bound ? berthOf(bound) : null, toGo: bound ? 1400 : Infinity,
+  startToGo: bound ? 2600 : 0, near: 'Kettle Bay', nearGap: 870 };
 let last = performance.now(), frames = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000);
@@ -187,13 +200,13 @@ renderer.setAnimationLoop(() => {
       E.y + num('y', 0) - Math.sin(pitch) * back,
       E.z + num('z', 0) + Math.cos(yaw) * Math.cos(pitch) * back);
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
-    updateCockpit(now / 1000, { t: 20, dist: 900, toGo: 1400, startToGo: 2600 }, 0, 0.7);
+    updateCockpit(now / 1000, trip, 0, 0.7);
   } else camera.lookAt(look);
   if (what === 'station') {
     if (!q.get('off')) updateStation(moment);
     if (seat === 'moored') { idleFloat(moment); updateIdleCamera(moment); }
     // Ten seconds at once, so whatever eases into its place is in it.
-    else if (seat) { flyShip(0, 0, moment); updateFlightCamera(10, moment, 0, 0, { yaw: 0, pitch: 0 }, 0); }
+    else if (seat) { flyShip(0, 0, moment); updateFlightCamera(10, moment, 0, 0, { yaw: 0, pitch: 0, orbitYaw: 0, orbitPitch: 0 }, 0); }
   }
   camera.updateProjectionMatrix();
   updateSky(dt, false, 0);

@@ -94,6 +94,27 @@ const STEER_KEYS = {
   arrowup: 1, arrowdown: 1, arrowleft: 1, arrowright: 1
 };
 
+/** Are the hands off her, because the chart is up. See `holdHands`. */
+let handsOff = false;
+
+/** Is anything the hands do meant for the ship right now. */
+function flying() { return S.mode === 'flight' && !handsOff; }
+
+/**
+ * Take the hands off her, or give her back.
+ *
+ * While they are off nothing is heard, and whatever was held is let go. The
+ * mouse is forgotten both ways, so that wherever it went in between does not
+ * come out as one great swing of the camera.
+ * @param {boolean} off
+ */
+export function holdHands(off) {
+  handsOff = off;
+  releaseAll();
+  pointerAim = null;
+  mouse.over = false;
+}
+
 /**
  * Convert a pointer event to a normalised position, with a little gain so the
  * player does not have to drag to the very edge of the screen.
@@ -162,6 +183,7 @@ function lookAhead() {
 export function initInput() {
   window.addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
+    if (handsOff) return;
     keys[k] = true;
     if (e.key === ' ') e.preventDefault();
     if (k === 'c' || k === 'v') emit('view:toggle');
@@ -189,6 +211,7 @@ export function initInput() {
   window.addEventListener('mouseout', e => { if (!e.relatedTarget) mouse.over = false; });
 
   window.addEventListener('pointerdown', e => {
+    if (handsOff) return;
     touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
     // A finger is the gun and the throttle. A mouse says which button.
@@ -198,6 +221,7 @@ export function initInput() {
   });
 
   window.addEventListener('pointermove', e => {
+    if (handsOff) return;
     touchActive = e.pointerType === 'touch';
     if (S.mode !== 'flight') return;
     syncMouseButtons(e);
@@ -217,6 +241,7 @@ export function initInput() {
   });
 
   window.addEventListener('pointerup', e => {
+    if (handsOff) return;
     touchActive = e.pointerType === 'touch';
     if (e.pointerType === 'mouse') syncMouseButtons(e);
     else pointerDown = false;
@@ -240,7 +265,7 @@ export function initInput() {
   });
 
   window.addEventListener('touchmove', e => {
-    if (S.mode === 'flight') e.preventDefault();
+    if (flying()) e.preventDefault();
   }, { passive: false });
 }
 

@@ -9,6 +9,8 @@
 import { LEG, ORE_KEYS, COCKPIT, NAV } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { nav } from '../flight/nav.js';
+import { readGuide, distanceWords, climbWords } from '../flight/guide.js';
+import { viewBlend } from '../scene/camera.js';
 import { $ } from './screens.js';
 
 /**
@@ -51,7 +53,8 @@ function setClass(id, cls, on) {
 const last = {
   hull: -1, hold: -1, speed: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1,
   legfill: -1, calm: null, damage: null,
-  heading: -1, dockPos: -999, dockSide: null, alt: null, climbDeg: -999
+  heading: -1, dockPos: -999, dockSide: null, alt: null, climbDeg: -999,
+  bound: null, way: null, climb: null, steep: null, stowed: null
 };
 
 const DEG = 180 / Math.PI;
@@ -121,6 +124,12 @@ function syncNav() {
   // edge and turns into an arrow, so it always says which way to come round.
   const half = NAV.compassSpan * 0.47;
   const off = nav.dockOff * DEG;
+  if (nav.hasDest !== last.bound) {
+    // No course, no pip, and no bar to fill either.
+    last.bound = nav.hasDest;
+    setStyle('compassdock', 'display', nav.hasDest ? '' : 'none');
+    setStyle('legline', 'visibility', nav.hasDest ? '' : 'hidden');
+  }
   const side = off < -half ? 'port' : (off > half ? 'stbd' : '');
   const pos = Math.round(Math.max(-half, Math.min(half, off)) * 4) / 4;
   if (pos !== last.dockPos) {
@@ -148,6 +157,60 @@ function syncNav() {
   if (climbDeg !== last.climbDeg) {
     last.climbDeg = climbDeg;
     setStyle('altneedle', 'transform', 'rotate(' + climbDeg + 'deg)');
+  }
+}
+
+/**
+ * Where she is going, in a line under the flat compass: the dock, how far, and
+ * whether to climb or dive for it. The outside views had none of that but the
+ * mark in the sky, and with the mark off the glass, nothing.
+ *
+ * Built and styled here for the same reason as the damage line below.
+ * @type {{line:HTMLElement, way:HTMLElement, climb:HTMLElement}|null}
+ */
+let course = null;
+
+/** @returns {typeof course} */
+function courseNodes() {
+  if (course) return course;
+  const host = node('hud');
+  if (!host) return null;
+  const line = document.createElement('div');
+  line.id = 'courseline';
+  line.setAttribute('aria-hidden', 'true');
+  line.style.cssText =
+    'position:absolute;top:120px;left:50%;transform:translateX(-50%);white-space:nowrap;' +
+    'padding:4px 12px;border-radius:3px;background:rgba(11,13,14,.62);' +
+    'font-size:14px;letter-spacing:.06em;color:#bdf5d8;transition:opacity .28s ease';
+  const way = document.createElement('span'), climb = document.createElement('span');
+  climb.style.cssText = 'margin-left:12px;padding:1px 6px;border-radius:2px';
+  line.append(way, climb);
+  host.appendChild(line);
+  return (course = { line, way, climb });
+}
+
+/** @param {import('../flight/leg.js').Leg} leg */
+function syncCourse(leg) {
+  const n = courseNodes();
+  if (!n) return;
+  // The cabin has its own, on the glass, as it has its own compass.
+  const stowed = viewBlend() >= 0.85;
+  if (stowed !== last.stowed) { last.stowed = stowed; n.line.style.opacity = stowed ? '0' : '1'; }
+
+  const to = readGuide(leg);
+  const way = (to.bound ? '' : 'OPEN SKY, NEAREST ') + to.name.toUpperCase() + ' ' + distanceWords(to.gap);
+  const climb = climbWords(to.up);
+  if (way !== last.way) { last.way = way; n.way.textContent = way; }
+  if (climb !== last.climb) {
+    last.climb = climb;
+    n.climb.textContent = climb;
+    n.climb.style.display = climb ? '' : 'none';
+  }
+  if (to.steep !== last.steep) {
+    // Lit up solid when flying on level would miss the place altogether.
+    last.steep = to.steep;
+    n.climb.style.color = to.steep ? '#1b1406' : '#ffd36b';
+    n.climb.style.background = to.steep ? '#ffd36b' : 'none';
   }
 }
 
@@ -242,6 +305,7 @@ export function syncHUD(leg, speedFrac) {
   syncNav();
 
   if (!leg) return;
+  syncCourse(leg);
 
   /* ---------- what is broken ---------- */
   // One line, one fault at a time, counting itself down so the player can see
@@ -276,7 +340,7 @@ export function syncHUD(leg, speedFrac) {
   } else if (leg.wave >= leg.maxWaves) {
     calm = true;
     lab = 'CLEAR SKIES';
-    val = 'RUN IT IN';
+    val = leg.dest ? 'RUN IT IN' : 'MINE AND BUILD';
     fill = 0;
   } else if (leg.countdown > LEG.waveAlertAt) {
     // Most of a leg is this. It is time to mine and build in, and the bar
@@ -331,4 +395,9 @@ export function resetHUD() {
   last.dockSide = null;
   last.alt = null;
   last.climbDeg = -999;
+  last.bound = null;
+  last.way = null;
+  last.climb = null;
+  last.steep = null;
+  last.stowed = null;
 }

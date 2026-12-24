@@ -28,6 +28,8 @@
 
   <button id="viewbtn" class="btn ghost mini plate" type="button">VIEW</button>
 
+  <button id="chartbtn" class="btn ghost mini plate" type="button" tabindex="-1"><kbd>M</kbd>CHART</button>
+
   <div class="gauges" id="gauges">
     <div class="gauge plate" id="hullgauge">
       <div class="cap">HULL</div>
@@ -84,7 +86,7 @@
     <ol class="loop" role="list" aria-label="The run">
       <li><span class="loopnum">1</span><span class="loopname">MINE</span><span class="loopwhat">Cut ore out of the rocks</span></li>
       <li><span class="loopnum">2</span><span class="loopname">MAKE</span><span class="loopwhat">Bash ore into cargo</span></li>
-      <li><span class="loopnum">3</span><span class="loopname">HAUL</span><span class="loopwhat">Fight the run to the dock</span></li>
+      <li><span class="loopnum">3</span><span class="loopname">HAUL</span><span class="loopwhat">Pick a dock and fly it there</span></li>
       <li><span class="loopnum">4</span><span class="loopname">PAID</span><span class="loopwhat">Buy a bigger ship</span></li>
     </ol>
 
@@ -125,7 +127,11 @@
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap" data-key="m">M</span></div>
-          <div class="keylab">mute the sound</div>
+          <div class="keylab">open the chart</div>
+        </div>
+        <div class="keygroup">
+          <div class="keyrow"><span class="cap" data-key="n">N</span></div>
+          <div class="keylab">sound on and off</div>
         </div>
         <div class="keygroup">
           <div class="keyrow"><span class="cap mouse" data-key="mouse" aria-label="mouse"></span></div>
@@ -134,7 +140,7 @@
       </div>
 
       <div class="touchmap">
-        <div class="keylab">Hold a finger on the glass for ahead, and drag to steer. The gun and the mining beam work by themselves. Tap VIEW to swap the camera. Tap WORKSHOP to build cargo and patch the hull.</div>
+        <div class="keylab">Hold a finger on the glass for ahead, and drag to steer. The gun and the mining beam work by themselves. Tap VIEW to swap the camera. Tap CHART to pick where to go. Tap WORKSHOP to build cargo and patch the hull.</div>
       </div>
     </div>
 
@@ -147,16 +153,22 @@
 <div id="s_dock" class="screen">
   <div class="wrap">
     <div class="hero deckhero">
-      <div class="eyebrow">MOORED AT HOME BUOY</div>
+      <div class="eyebrow" id="d_eyebrow">MOORED</div>
       <h1 class="display">THE DECK</h1>
       <div class="big" id="d_scrip">0 scrip</div>
       <div class="note" id="d_resume"></div>
       <div class="note" id="d_savenote">Progress will not be saved in this window.</div>
     </div>
 
+    <div class="card plate" id="card_chart">
+      <h2>WHERE TO?</h2>
+      <div class="sub">Pick any dock, and the marker in the sky will show you the way.</div>
+      <div id="d_chart"></div>
+    </div>
+
     <div class="card plate" id="card_jobs">
       <h2>JOB BOARD</h2>
-      <div class="sub">One contract at a time. It names the cargo and the dock.</div>
+      <div class="sub">One contract at a time. Take one and it sets your course.</div>
       <div id="d_jobs"></div>
     </div>
 
@@ -193,11 +205,34 @@
       <div class="eyebrow" id="a_eyebrow">MOORING LINES ACROSS</div>
       <h1 class="display" id="a_title">ARRIVED</h1>
     </div>
+    <div id="a_fresh" class="plate" hidden></div>
     <div class="card plate">
       <h2>DOCK LEDGER</h2>
       <div id="a_ledger"></div>
     </div>
     <button class="btn big" id="a_back" type="button">BACK TO THE DECK</button>
+  </div>
+</div>
+
+<!-- THE CHART, over the flight. The one on the deck is a card, and both are
+     drawn by ui/chart.js. The flight holds still while this is up. -->
+<div id="chart" role="dialog" aria-modal="true" aria-labelledby="chart_title" tabindex="-1">
+  <div id="chart_panel" class="plate">
+    <div id="chart_head">
+      <h2 id="chart_title">WHERE TO?</h2>
+      <span>She is holding still while you look.</span>
+      <button id="chart_close" class="btn ghost mini" type="button"><kbd>M</kbd>CLOSE</button>
+    </div>
+    <div id="chart_body"></div>
+    <div id="chart_foot">
+      <button id="chart_tow" class="btn ghost" type="button">CALL A TOW</button>
+      <button id="chart_go" class="btn" type="button">FLY ON</button>
+    </div>
+    <div id="chart_ask" role="group" aria-labelledby="chart_asktext" hidden>
+      <p id="chart_asktext"></p>
+      <button id="chart_towno" class="btn ghost" type="button">NO, KEEP FLYING</button>
+      <button id="chart_towyes" class="btn" type="button">YES, TOW HER BACK</button>
+    </div>
   </div>
 </div>
 

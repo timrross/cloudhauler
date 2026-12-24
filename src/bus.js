@@ -157,6 +157,12 @@ const EMPTY = Object.freeze({});
  *   ui:job              { job }                          contract accepted
  *   ui:jobreturn        { job }                          contract handed back
  *   ui:buy              { what, cost }
+ *   course:set          { station, flying }              she is steering for
+ *                       somewhere else now. station is null for nowhere in
+ *                       particular.
+ *   chart:toggle        { open }                         the chart was opened
+ *                       or shut over the flight, which is held still while it
+ *                       is up. The card on the deck does not send this.
  *   workshop:toggle     { open }                         the workshop panel was
  *                       opened or shut, by E, by its chip, by Escape or by the
  *                       leg ending. A fact about the screen, not a request: to
@@ -180,7 +186,7 @@ export const EVENTS = Object.freeze([
   'foe:spawn', 'foe:hit', 'foe:die', 'foe:escape', 'foe:aim', 'bolt:fire',
   'grabber:latch', 'grabber:steal', 'grabber:shakeoff', 'barge:pod',
   'ui:click', 'ui:deny', 'ui:craft', 'ui:sell', 'ui:job', 'ui:jobreturn', 'ui:buy',
-  'view:toggle', 'workshop:toggle',
+  'view:toggle', 'course:set', 'chart:toggle', 'workshop:toggle',
   'deliver', 'toast',
   'tutorial:add', 'tutorial:step', 'tutorial:reward', 'tutorial:done'
 ]);

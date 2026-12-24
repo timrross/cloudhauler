@@ -1,18 +1,22 @@
 /**
- * The floating dock at the far end of the leg.
+ * The floating dock she is nearest, whichever of them that is.
  *
- * The player flies at this place for over a minute and, until now, never saw
- * it: the ledger screen simply appeared over empty sky. That is the biggest
- * missed beat in the loop.
+ * Seven stations stand at fixed places (PLACES in data.js) and no two of them
+ * are ever in sight at once, so there is one model, and it stands at the
+ * nearest, with that name on its board. It makes no odds whether she has set a
+ * course for it: a dock she comes upon while looking round is as much there as
+ * one she was sent to.
  *
- * So the dock is a real object. It is put into the world for the last stretch
- * of the leg and comes at the ship at exactly the speed everything else in the
- * world does, which means it emerges from the fog on its own, gets bigger, and
- * ends up parked dead ahead with the mooring lines across. The arrival ledger
- * then reads over the moored view.
+ * She may come from anywhere, so it is TURNED TO FACE THE WAY SHE COMES as she
+ * gets within range of it, while it is still lost in the murk, and then holds
+ * still. Leaving is the same thing backwards. She casts off with it astern of
+ * her, and it falls away into the fog behind.
  *
- * The leg lifecycle lives in flight/leg.js, which this module does not own, so
- * everything here is driven from the leg's own clock and the bus.
+ * It is a real object at a real place. It is put into the world for the last
+ * stretch and she flies up to it, so it comes out of the fog on its own and
+ * gets bigger with no code to grow it. Moored, the deck and the ledger are
+ * staged back at the world's zero, and the dock is stood where that camera can
+ * see it.
  */
 
 import * as THREE from 'three';
@@ -21,10 +25,13 @@ import { scene, camera, renderer } from './setup.js';
 import { dress } from './surface.js';
 import { modelPiece } from './models.js';
 import { ship } from './ship.js';
-import { shipPos } from '../flight/pose.js';
+import { shipPos, shipFwd } from '../flight/pose.js';
 import { S } from '../state.js';
 import { on, emit } from '../bus.js';
 import { currentLeg } from '../flight/leg.js';
+import { berthOf } from '../flight/places.js';
+import { whereWords } from '../flight/guide.js';
+import { renderPost } from './post.js';
 
 /** @type {THREE.Group|null} */
 export let station = null;
@@ -33,8 +40,8 @@ export let station = null;
 const parts = { beacon: null, halo: null, glows: null, lines: null, boardCtx: null, boardTex: null };
 
 /**
- * 'away' the dock is not in the world, 'run' it is closing, 'moor' it is
- * parked and the ledger is up.
+ * 'away' the dock is not in the world, 'run' she is flying within range of it,
+ * 'moor' she is alongside, on the deck or at the ledger.
  * @type {'away'|'run'|'moor'}
  */
 let phase = 'away';
@@ -42,7 +49,13 @@ let phase = 'away';
 /** Name currently painted on the board, so it is repainted only on a change. */
 let boardName = '';
 
-/** Has the pilot been told the dock is in sight, this leg. */
+/** The station it is standing at. */
+let standing = '';
+
+/** That station's berth, and which way from the dock it lies, level. */
+const berth = new THREE.Vector3(), out = new THREE.Vector3(0, 0, 1);
+
+/** Has the pilot been told this one is in sight, since it came into range. */
 let hailed = false;
 
 /** Has the graphics card been shown what it is made of. Once is enough. */
@@ -209,6 +222,10 @@ export function buildStation() {
   station.add(parts.lines);
 
   scene.add(station);
+  // Its paint is mixed while the title is up, on another thread where there is
+  // one, and it is not shown on the deck until that is done.
+  const done = () => { warmed = true; };
+  renderer.compileAsync(station, camera, scene).then(done, done);
   return station;
 }
 
@@ -431,10 +448,7 @@ function drawBoard(name) {
    ============================================================ */
 
 /**
- * Bring the dock in, park it, and put it away again.
- *
- * Reads the leg's own clock rather than waiting to be told, so no new event is
- * needed in flight/leg.js. Safe to call in every mode.
+ * Bring the dock in, park it, and put it away again. Safe to call in every mode.
  *
  * @param {number} t elapsed seconds
  */
@@ -444,21 +458,22 @@ export function updateStation(t) {
   if (S.mode === 'flight') {
     const leg = currentLeg();
     if (leg) runIn(leg);
-  } else if (S.mode !== 'arrival' && phase !== 'away') {
-    // Back on the deck. Put it away.
-    phase = 'away';
-    station.visible = false;
-  }
+  } else if (S.mode === 'dock') {
+    // Moored at a place is being AT it, so it is out there behind the deck.
+    if (phase !== 'moor' || standing !== S.at) moorAt(S.at);
+    station.visible = warmed && camera.aspect > 1;
+    if (station.visible) showByDeck(t);
+  } else if (S.mode === 'title' && phase !== 'away') putAway();
 
   if (!station.visible) return;
 
   // The beacon sweeps, the lamps breathe. Both are decoration, so both stop
   // for a player who asked for less movement.
-  if (phase === 'moor') station.position.y = DOCK.moor.y + DOCK.tallLift * THREE.MathUtils.clamp((1 - camera.aspect) / 0.5, 0, 1);
+  if (phase === 'moor' && S.mode !== 'dock') station.position.y = DOCK.moor.y + DOCK.tallLift * THREE.MathUtils.clamp((1 - camera.aspect) / 0.5, 0, 1);
   if (!reduceMotion) {
     parts.beacon.rotation.y = t * DOCK.beaconRate;
     air.time.value = t;
-    if (phase === 'moor') {
+    if (phase === 'moor' && S.mode !== 'dock') {
       station.position.y += Math.sin(t * DOCK.driftRate) * DOCK.driftAmp;
       station.rotation.y = Math.sin(t * DOCK.driftRate * 0.6) * DOCK.driftYaw;
     }
@@ -469,14 +484,9 @@ export function updateStation(t) {
   // has swallowed the structure but not the light, then fades out again once
   // the dock itself is doing the work.
   if (parts.halo) {
-    // How far off she actually is. This used to read the dock's own world z,
-    // which was the range back when the dock came down a rail at a ship that
-    // never moved. Now the dock is a fixed place a leg's length away, so that
-    // figure sat at about 2652 for the whole run: the halo never lit and the
-    // hail below never went out.
-    //
-    // Once she is moored it is measured from the origin, because that is where
-    // the arrival screen has her. Her place in the world is still a leg away.
+    // How far off she actually is. Once she is moored it is measured from the
+    // world's zero, because that is where the deck and the ledger have her.
+    // Her place in the world is still wherever the trip left it.
     const d = phase === 'moor' ? station.position.length() : station.position.distanceTo(shipPos);
     const k = 1 - Math.abs(d - DOCK.haloPeak) / DOCK.haloFalloff;
     // Not once she is alongside, or the arrival screen is seen through it.
@@ -496,49 +506,154 @@ export function updateStation(t) {
     // the dock is still a rumour four hundred units off in the fog.
     if (!hailed && phase === 'run' && d <= DOCK.hailDistance) {
       hailed = true;
-      emit('toast', { msg: 'THE DOCK, DEAD AHEAD', tone: 'good' });
+      emit('toast', { msg: standing.toUpperCase() + ', ' + whereWords(berth), tone: 'good' });
     }
   }
 }
 
+const _look = new THREE.Vector3(), _to = new THREE.Vector3();
+
 /**
- * Place the dock for a frame of the run in.
+ * Is the nearest dock near enough to be in the world, and if so, where.
  *
- * Measured in GROUND LEFT, not time left. Everything else about a leg has
- * been measured that way since she got a throttle, and a dock that went on
- * reading the clock appeared on schedule for a pilot who was still miles
- * away, then sat parked at the berth while the marker in the sky insisted
- * the place was a kilometre off.
+ * Measured in GROUND, never in time: a pilot can dawdle, stop, turn round or
+ * never go there at all.
  *
- * @param {{dist:number}} leg
+ * @param {import('../flight/leg.js').Leg} leg
  */
 function runIn(leg) {
-  const left = leg.toGo;
-  if (left > DOCK.approachDistance) {
-    if (phase !== 'away') { phase = 'away'; station.visible = false; }
+  // Lettered as soon as it becomes the nearest, which is a thousand units off
+  // and more. The board is a big picture to paint and send to the card, and in
+  // the frame it came into sight it would have been felt.
+  if (leg.near !== boardName) {
+    drawBoard(leg.near);
+    renderer.initTexture(parts.boardTex);
+  }
+
+  if (leg.nearGap > DOCK.approachDistance) {
+    if (phase !== 'away') putAway();
     return;
   }
 
-  if (phase === 'away') {
+  if (phase === 'away' || standing !== leg.near) {
     phase = 'run';
     hailed = false;
     station.visible = true;
     parts.lines.visible = false;
-    station.rotation.set(0, 0, 0);
-    const name = S.mission ? S.mission.station : 'Dock';
-    if (name !== boardName) drawBoard(name);
-    emit('dock:approach', { station: name });
+    standAt(leg.near);
+    emit('dock:approach', { station: leg.near });
+    return;
   }
 
-  // It IS somewhere. The dock stands at the place this leg is aimed at and she
-  // flies up to it, so it grows on the approach with no code to grow it, and
-  // coming at it from an angle looks like coming at it from an angle.
-  //
-  // And it stands a little way BEYOND that place. The berth is the clear air in
-  // front of the ring. With the dock right on it, a ship still carrying way
-  // when she arrived finished up inside the tower.
-  station.position.copy(leg.dest);
-  station.position.z -= DOCK.holdOff;
+  // Gone right round behind it, and not looking. See DOCK.turnBeyond.
+  if (leg.nearGap < DOCK.turnClear) return;
+  _to.subVectors(shipPos, berth).setY(0);
+  if (_to.dot(out) > DOCK.turnBeyond * _to.length()) return;
+  _look.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  _to.subVectors(station.position, camera.position);
+  if (_to.dot(_look) < DOCK.unseen * _to.length()) standAt(leg.near);
+}
+
+/** Out of the world. */
+function putAway() {
+  phase = 'away';
+  standing = '';
+  station.visible = false;
+  parts.lines.visible = false;
+}
+
+/**
+ * Stand the dock at a station, behind its berth as seen from where she is.
+ *
+ * The berth stays exactly where the chart has it. What turns is the dock,
+ * about the berth, so she always has clear air in front of her and the name
+ * board facing her, whatever quarter she comes from.
+ *
+ * @param {string} name
+ */
+function standAt(name) {
+  standing = name;
+  berthOf(name, berth);
+  out.subVectors(shipPos, berth).setY(0);
+  // Coming straight down on it, or up at it, or sat on the berth: there is no
+  // side she is on, so it goes ahead of her, the way she is pointing.
+  if (out.lengthSq() < 144) out.copy(shipFwd).setY(0).negate();
+  if (out.lengthSq() < 1e-4) out.set(0, 0, 1);
+  setOut();
+}
+
+/** Put the model where `berth` and `out` say. */
+function setOut() {
+  out.normalize();
+  station.position.copy(berth).addScaledVector(out, -DOCK.holdOff);
+  station.rotation.set(0, Math.atan2(out.x, out.z), 0);
+}
+
+/**
+ * Lay her alongside, for the deck and for the ledger. Both are staged at the
+ * world's zero, with a camera that looks north, so the dock is stood there.
+ * @param {string} name
+ */
+function moorAt(name) {
+  phase = 'moor';
+  standing = name;
+  if (name !== boardName) drawBoard(name);
+  station.position.set(DOCK.moor.x, DOCK.moor.y, DOCK.moor.z);
+  station.rotation.set(0, 0, 0);
+  parts.lines.visible = true;
+}
+
+/**
+ * Stand it where the deck screen leaves room to see it, turned to the lens.
+ * The lines are left off: nobody can see the other end of them from there.
+ * @param {number} t elapsed seconds
+ */
+function showByDeck(t) {
+  const D = DOCK.deck, high = Math.tan(camera.fov * Math.PI / 360) * D.away;
+  _to.set(D.x * high * camera.aspect, D.y * high, -D.away).applyQuaternion(camera.quaternion).add(camera.position);
+  const face = Math.atan2(camera.position.x - _to.x, camera.position.z - _to.z);
+  station.position.set(_to.x, _to.y - DOCK.boardY, _to.z);
+  if (!reduceMotion) station.position.y += Math.sin(t * DOCK.driftRate) * DOCK.driftAmp * 0.4;
+  station.rotation.set(0, face, 0);
+  parts.lines.visible = false;
+}
+
+/* ============================================================
+   THE LAST OF THE FLIGHT
+   ============================================================ */
+
+/** @type {HTMLCanvasElement|null} */
+let still = null;
+
+/**
+ * Melt the flight into the mooring.
+ *
+ * The ledger is seen from another place altogether, so in one frame the pilot
+ * went from their own seat to a view of the ship from astern, and it read as
+ * the game being cut off rather than as getting there. The view they had is
+ * drawn once more, kept as a still over the new one, and faded.
+ */
+function dissolve() {
+  const view = renderer.domElement;
+  if (!still) {
+    still = document.createElement('canvas');
+    still.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;display:none';
+    view.after(still);
+    still.addEventListener('transitionend', () => { still.style.display = 'none'; });
+  }
+  still.width = view.width; still.height = view.height;
+  const g = still.getContext('2d');
+  if (!g) return;
+  renderer.render(scene, camera);
+  renderPost();
+  // In the same breath as it was drawn, or the browser may have cleared it.
+  g.drawImage(view, 0, 0);
+  still.style.transition = 'none';
+  still.style.opacity = '1';
+  still.style.display = 'block';
+  still.getBoundingClientRect();
+  still.style.transition = 'opacity ' + DOCK.dissolve + 's ease-in-out';
+  still.style.opacity = '0';
 }
 
 /* ============================================================
@@ -546,37 +661,33 @@ function runIn(leg) {
    ============================================================ */
 
 /**
- * Moor, or clear away. A crashed leg never reaches the dock, so it gets no
- * mooring view and the ledger falls back to plain sky.
+ * Moor. However a trip ends she is alongside somewhere: at the berth she
+ * reached, or back at the one she left if she was towed or limped home. The
+ * bell is only for having got there.
  */
 on('leg:end', result => {
   if (!station) return;
-
-  if (result && result.crashed) {
-    phase = 'away';
-    station.visible = false;
-    return;
-  }
-
-  phase = 'moor';
+  dissolve();
+  moorAt(S.at);
   station.visible = true;
-  // The arrival screen is staged back at the origin, with the ship on it, a
-  // whole leg from where she flew to. So the dock is brought to her: left
-  // where it was, the ledger went up over empty sky.
-  station.position.set(DOCK.moor.x, DOCK.moor.y, DOCK.moor.z);
-  station.rotation.set(0, 0, 0);
-  parts.lines.visible = true;
-  emit('dock:moor', { station: result && result.station ? result.station : boardName });
+  if (!result || !result.crashed) emit('dock:moor', { station: S.at });
 });
 
-/** A fresh leg always starts with the dock a long way off. */
+/**
+ * Cast off. The dock she is leaving stands ASTERN of her, whichever way she is
+ * headed, and nobody calls it out: she knows it is there.
+ */
 on('leg:start', () => {
   if (!station) return;
-  phase = 'away';
-  station.visible = false;
-  if (parts.lines) parts.lines.visible = false;
-  // Made ready while nothing is happening, or the graphics card meets every
-  // material it is made of in the one frame that it first comes into sight.
+  phase = 'run';
+  hailed = true;
+  station.visible = true;
+  parts.lines.visible = false;
+  standing = S.at;
+  if (S.at !== boardName) drawBoard(S.at);
+  berthOf(S.at, berth);
+  out.copy(shipFwd).setY(0);
+  setOut();
   if (!warmed) { warmed = true; renderer.compile(station, camera, scene); }
 });
 

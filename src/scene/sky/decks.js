@@ -5,7 +5,7 @@
  * is flying down a corridor with a floor and a roof. That corridor is most of
  * what was missing from this sky. A floor that slides back under the keel is
  * a ground speed. Its far edge, dropping below the eye line, is a horizon.
- * Tilt the ship and the two sheets tilt the other way, so a turn and a climb
+ * Tilt the ship and the sheets tilt the other way, so a turn and a climb
  * can both be read off the window with nothing else in view.
  *
  * Each deck is one large sheet that travels with the eye, so there is always
@@ -14,35 +14,42 @@
  * and the cloud on it does not, the same way a torch beam goes with you and
  * the floor it lights stays put.
  *
- * Only the two nearest decks are drawn, the one below the eye and the one
- * above. The stack goes on for ever in both directions; as she climbs through
- * a deck the pair is simply moved up one.
+ * FOUR ARE DRAWN: the floor and roof of the corridor she is in, and one more
+ * beyond each. The outer pair are what is seen through the holes, another
+ * whole country of cloud a long way down, and they are what makes a climb
+ * through a deck seamless. The stack goes on for ever, so as she passes
+ * through a deck all four move up one, and the outer pair have faded to
+ * nothing by the height at which that happens.
  */
 
 import * as THREE from 'three';
 import { SKY } from '../../data.js';
-import { shared, commonGLSL, deckHeight, deckBelow } from './field.js';
+import { shared, commonGLSL, deckHeight, deckBelow, deckThreshold } from './field.js';
+import { origin } from '../../flight/places.js';
 
-/** The two sheets, floor first. @type {THREE.Mesh[]} */
+/** The sheets, in the order of WHICH. @type {THREE.Mesh[]} */
 const sheets = [];
 
+/** Which deck each sheet is, counted from the one under her. */
+const WHICH = [0, 1, -1, 2];
+
 /** Which deck each sheet is being at the moment. */
-const showing = [0, 1];
+const showing = [0, 1, -1, 2];
 
 /**
  * A disc drawn as rings, finer near the middle.
  *
- * It needs real vertices all the way out, because the curve of the world is
- * applied per vertex and a single huge quad has nowhere to bend. The rings
- * crowd toward the centre, where a facet would be close enough to see, and
- * stretch toward the rim, where it would not.
+ * One huge square would be just as flat, but a triangle forty kilometres long
+ * passing under the lens is hard on the graphics card's arithmetic, and the
+ * pattern on it shivers. The rings crowd toward the centre and stretch toward
+ * the rim.
  */
 function discGeometry(radius, rings, spokes) {
   const pos = new Float32Array((rings * spokes + 1) * 3);
   const index = [];
   // Vertex 0 is the centre; the rest are ring by ring.
   for (let r = 0; r < rings; r++) {
-    const rad = radius * Math.pow((r + 1) / rings, 1.9);
+    const rad = radius * Math.pow((r + 1) / rings, 4);
     for (let s = 0; s < spokes; s++) {
       const a = s / spokes * Math.PI * 2;
       const i = (1 + r * spokes + s) * 3;
@@ -67,7 +74,7 @@ function discGeometry(radius, rings, spokes) {
 }
 
 /**
- * Build the two sheets.
+ * Build the sheets.
  * @param {string} tier 'full' or 'lite'
  * @returns {THREE.Mesh[]}
  */
@@ -75,55 +82,54 @@ export function buildDecks(tier) {
   const D = SKY.deck;
   const geo = discGeometry(D.radius, D.rings, D.spokes);
 
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < WHICH.length; i++) {
     const material = new THREE.ShaderMaterial({
       name: 'SkyDeck',
       defines: tier === 'lite' ? { LITE: 1 } : {},
       uniforms: {
         uNoise: shared.uNoise,
-        uInvTwoR: shared.uInvTwoR,
         uKeepA: shared.uKeepA,
         uKeepB: shared.uKeepB,
-        uDrift: shared.uDrift,
+        uShift: shared.uShift,
         uSunDir: shared.uSunDir,
         uHazeOut: shared.uHazeOut,
+        uHorizonOut: shared.uHorizonOut,
         uDeckY: { value: 0 },
         uDeckK: { value: 0 },
         uShape: { value: new THREE.Vector4(D.scale, D.detail, D.varyScale, D.vary) },
         uSecond: { value: D.second },
-        uCover: { value: new THREE.Vector2(D.cover, D.soft) },
+        /** the threshold, how soft, and how strongly this sheet shows */
+        uCover: { value: new THREE.Vector3(0.4, D.soft, 1) },
         uRelief: { value: new THREE.Vector2(D.lightStep, D.relief) },
-        uFade: { value: new THREE.Vector4(D.fadeFrom, D.fadeTo, 1 / D.hazeLength, D.nearFade) },
+        uRoof: { value: new THREE.Vector2(D.roofFrom, D.roofTo) },
+        uFade: { value: new THREE.Vector4(D.closeFrom, D.closeTo, 1 / D.hazeLength, D.nearFade) },
         uOpacity: { value: D.opacity },
-        uLit: { value: new THREE.Color(SKY.cloud.lit).multiplyScalar(SKY.cloud.litGain) },
-        uShade: { value: new THREE.Color(SKY.cloud.shade) },
-        uUnder: { value: new THREE.Color(SKY.cloud.under) }
+        uLit: shared.uLit,
+        uShade: shared.uShade,
+        uUnder: shared.uUnder
       },
       vertexShader: /* glsl */`
         uniform float uDeckY;
         varying vec3 vWorld;
-        varying float vDist;
-        ${commonGLSL()}
         void main() {
           // The sheet rides with the eye. Where a vertex IS in the world is
           // what the pattern is looked up from, so the cloud stays put.
           vec3 world = vec3(cameraPosition.x + position.x, uDeckY, cameraPosition.z + position.z);
           vWorld = world;
-          vec4 mv = viewMatrix * vec4(skyCurve(world), 1.0);
-          vDist = length(mv.xyz);
-          gl_Position = projectionMatrix * mv;
+          gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
         }
       `,
       fragmentShader: /* glsl */`
         uniform sampler2D uNoise;
-        uniform vec2 uDrift;
+        uniform vec3 uShift;
         uniform vec3 uSunDir;
         uniform vec3 uHazeOut;
         uniform float uDeckY;
         uniform float uDeckK;
         uniform vec4 uShape;
         uniform float uSecond;
-        uniform vec2 uCover;
+        uniform vec3 uCover;
+        uniform vec2 uRoof;
         uniform vec2 uRelief;
         uniform vec4 uFade;
         uniform float uOpacity;
@@ -131,7 +137,6 @@ export function buildDecks(tier) {
         uniform vec3 uShade;
         uniform vec3 uUnder;
         varying vec3 vWorld;
-        varying float vDist;
         ${commonGLSL()}
 
         // MUST MIRROR deckDensity IN sky/field.js. Same taps, same weights.
@@ -148,9 +153,26 @@ export function buildDecks(tier) {
         }
 
         void main() {
-          vec2 f = vWorld.xz - uDrift;
+          vec3 rel = vWorld - cameraPosition;
+          float dist = length(rel);
+          float fromAbove = step(uDeckY, cameraPosition.y);
+
+          // How strongly this sheet shows here at all. A floor runs to the
+          // horizon. A roof does not: it dissolves into the light well before
+          // that, or floor and roof would close on each other like a letter
+          // box and there would be no open sky for the storm heads to stand
+          // in. The two agree wherever they swap, because she is then level
+          // with the sheet and the far part of it is thinner than a pixel.
+          float show = uCover.z * mix(1.0 - smoothstep(uRoof.x, uRoof.y, dist), 1.0, fromAbove);
+          if (show < 0.004) discard;
+
+          vec2 f = vWorld.xz - uShift.xz;
           float dens = deckDensity(f);
           float a = smoothstep(uCover.x, uCover.x + uCover.y, dens);
+          // Real cloud has thickness, so a floor full of holes closes up as
+          // it runs away: at a slant one heap hides the gap behind it.
+          float shut = smoothstep(uFade.x, uFade.y, dist) * fromAbove;
+          a = mix(a, 1.0, shut);
           if (a < 0.004) discard;
 
           // Relief. The sheet is flat, but thicker cloud stands taller, so a
@@ -166,7 +188,6 @@ export function buildDecks(tier) {
           // Seen from above it is sunlit cloud top. Seen from below it is the
           // underside, which is in its own shade and lit only by the glow
           // coming up from the depths.
-          float fromAbove = step(uDeckY, cameraPosition.y);
           // Thick cloud is bright cloud. The middle of a bank stands in full
           // sun; its thin edge is mostly the shade showing through.
           float thick = smoothstep(uCover.x, uCover.x + uCover.y * 2.5, dens);
@@ -176,19 +197,19 @@ export function buildDecks(tier) {
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
 
-          // Air between here and there. It goes the colour of the haze, and
-          // then it goes altogether, so the deck has no edge to find.
-          vec3 dir = normalize(vWorld - cameraPosition);
-          float haze = 1.0 - exp(-vDist * uFade.z);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, hazeTint(uHazeOut, dir), haze);
-          a *= uOpacity * (1.0 - smoothstep(uFade.x, uFade.y, vDist));
+          // Air between here and there. It goes the colour of the haze, which
+          // is the colour of the dome along the horizon, so by the time the
+          // sheet ends there is nothing left of it to have an edge.
+          float haze = 1.0 - exp(-dist * uFade.z);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, farHaze(uHazeOut, rel / dist, dist), haze);
+          a *= mix(uOpacity, 1.0, shut) * show;
 
           // A sheet has no thickness, so flying through it would be flying
           // through a sheet of paper. The part of it near her thins away as
           // she comes up to its height and the veil takes over; the far part
           // stays, because that is still her horizon.
           float clear = smoothstep(0.0, uFade.w, abs(cameraPosition.y - uDeckY));
-          a *= max(clear, smoothstep(uFade.w * 4.0, uFade.w * 10.0, vDist));
+          a *= max(clear, smoothstep(uFade.w * 4.0, uFade.w * 10.0, dist));
 
           gl_FragColor.a = a;
         }
@@ -201,28 +222,38 @@ export function buildDecks(tier) {
 
     const mesh = new THREE.Mesh(geo, material);
     mesh.frustumCulled = false;
-    mesh.renderOrder = -6;
+    // The outer pair first, because the inner pair are in front of them.
+    mesh.renderOrder = i < 2 ? -6 : -7;
     sheets.push(mesh);
   }
   return sheets;
 }
 
 /**
- * Put the pair either side of the eye.
- * @param {THREE.Vector3} eye
+ * Put the sheets either side of the eye.
+ * @param {THREE.Vector3} eye world position
  */
 export function updateDecks(eye) {
-  const floor = deckBelow(eye.y);
+  const D = SKY.deck, gap = SKY.cloudLayerGap;
+  const y = eye.y + origin.y;
+  const floor = deckBelow(y);
   for (let i = 0; i < sheets.length; i++) {
-    const k = floor + i;
+    const k = floor + WHICH[i];
     showing[i] = k;
     const u = sheets[i].material.uniforms;
-    u.uDeckY.value = deckHeight(k);
+    u.uDeckY.value = deckHeight(k) - origin.y;
     // Folded down, so a deck a thousand layers up still has a small number to
     // offset its pattern by and the offset survives single precision.
     u.uDeckK.value = ((k % 64) + 64) % 64;
+    u.uCover.value.x = deckThreshold(k);
+    // Gone by two gaps off, which is how far off an outer one is when the
+    // four of them move up or down.
+    const off = Math.abs(deckHeight(k) - y) / gap;
+    const t = Math.max(0, Math.min(1, (2 - off) / (2 - D.outerFull)));
+    u.uCover.value.z = t * t * (3 - 2 * t);
+    sheets[i].visible = u.uCover.value.z > 0.004;
   }
 }
 
-/** @returns {number[]} which decks are being drawn, floor first */
+/** @returns {number[]} which decks are being drawn, floor and roof first */
 export function decksShowing() { return showing; }

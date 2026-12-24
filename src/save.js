@@ -136,6 +136,9 @@ export function writeSave() {
       jobs: S.jobs,
       mission: S.mission,
       runs: S.runs,
+      at: S.at,
+      course: S.course,
+      visited: S.visited,
       stats: S.stats,
       view: S.view,
       muted: S.muted,
@@ -207,6 +210,18 @@ export function loadGame() {
 
   S.jobs    = Array.isArray(d.jobs) ? d.jobs.filter(validJob).slice(0, JOBS.count) : [];
   S.mission = validJob(d.mission) ? d.mission : null;
+
+  // A logbook from before the stations stood anywhere says nothing about where
+  // she is. She is put at the first dock, or, if her contract is bound for
+  // that one, at the next, so that there is a trip in it.
+  const known = n => STATIONS.indexOf(n) >= 0;
+  S.at = known(d.at) ? d.at
+    : S.mission && S.mission.station === START.at ? STATIONS.find(n => n !== START.at) : START.at;
+  S.course = known(d.course) && d.course !== S.at ? d.course
+    : !d.at && S.mission ? S.mission.station : null;
+  S.visited = Array.isArray(d.visited) ? STATIONS.filter(n => d.visited.indexOf(n) >= 0) : [];
+  if (S.visited.indexOf(S.at) < 0) S.visited.push(S.at);
+  if (!d.at) S.jobs = S.jobs.filter(j => j.station !== S.at);
 
   const st = freshStats();
   if (d.stats && typeof d.stats === 'object') {

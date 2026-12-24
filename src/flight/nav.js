@@ -6,11 +6,8 @@
  * It is worked out once a frame here so the flat HUD and the brass in the
  * cabin are reading the same figures and cannot disagree with each other.
  *
- * NORTH IS -Z. That is the way she faces at cast off and the way the dock
- * lies from the buoy, so a pilot who has touched nothing reads 000 on the
- * compass with the dock dead ahead, and any other number is a measure of how
- * far she has been turned off the run. East is +X, so headings climb as she
- * comes round to starboard, the way they do on a real card.
+ * NORTH IS -Z, on the chart and in the scene alike. East is +X, so headings
+ * climb as she comes round to starboard, the way they do on a real card.
  *
  * Like the pose, this is a LEAF: it reads the pose and the tuning table and
  * nothing else, so anything may import it.
@@ -18,6 +15,7 @@
 
 import { NAV } from '../data.js';
 import { shipPos, shipFwd } from './pose.js';
+import { origin } from './places.js';
 
 const TAU = Math.PI * 2;
 
@@ -26,13 +24,14 @@ const TAU = Math.PI * 2;
  *
  * `heading` and `dockBearing` are radians clockwise from north, 0 to 2 pi.
  * `dockOff` is how far round the dock is from the nose, -pi to pi, positive
- * to starboard. `altitude` is in units above the datum, `climb` in units per
+ * to starboard, and nought with no course set, when `hasDest` is false. `altitude` is in units above the datum, `climb` in units per
  * second, positive going up.
  */
 export const nav = {
   heading: 0,
   dockBearing: 0,
   dockOff: 0,
+  hasDest: false,
   altitude: NAV.altitudeDatum,
   climb: 0
 };
@@ -83,8 +82,9 @@ export function updateNav(dest, speed) {
     // reason. It keeps pointing where it last pointed.
     if (dx * dx + dz * dz > 1) nav.dockBearing = bearingOf(dx, dz);
   }
-  nav.dockOff = wrapPi(nav.dockBearing - nav.heading);
+  nav.hasDest = !!dest;
+  nav.dockOff = dest ? wrapPi(nav.dockBearing - nav.heading) : 0;
 
-  nav.altitude = NAV.altitudeDatum + shipPos.y;
+  nav.altitude = NAV.altitudeDatum + origin.y + shipPos.y;
   nav.climb = (speed || 0) * shipFwd.y;
 }

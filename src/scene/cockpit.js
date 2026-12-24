@@ -31,6 +31,7 @@
 import * as THREE from 'three';
 import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES, FLIGHT_WORK } from '../data.js';
 import { nav } from '../flight/nav.js';
+import { readGuide, distanceWords, climbWords } from '../flight/guide.js';
 import { ship } from './ship.js';
 import { dress } from './surface.js';
 import { modelPiece } from './models.js';
@@ -687,7 +688,8 @@ function drawDialFace(g, caption, faceKey, labels) {
 
 /**
  * A glass projection floating just inside the canopy, showing where you are
- * going and how far is left to run. Drawn to a canvas and laid on the glass by
+ * going, how far is left to run, and whether to climb or dive for it. With no
+ * course set it says so, and names the nearest dock instead. Drawn to a canvas and laid on the glass by
  * `glassMaterial`, which has the why of how it is blended.
  */
 function buildHud() {
@@ -706,24 +708,31 @@ function buildHud() {
   hud.ctx = ctx;
   hud.tex = tex;
   hud.mesh = mesh;
-  drawHud('HOME BUOY', 0, 0);
+  updateHud(null);
   repaints.push(() => { hud.lastText = ''; updateHud(null); });
 }
 
 /**
  * Repaint the projection.
- * @param {string} station  where we are bound
- * @param {number} remaining metres left to run
- * @param {number} progress  0 to 1 along the leg
+ * @param {typeof guide} to   what she is steering for, or the nearest dock
+ * @param {string} range      how far off that is, in words
+ * @param {string} climb      what to do about her height, or nothing
+ * @param {number} progress   0 to 1 of the way there
  */
-function drawHud(station, remaining, progress) {
+function drawHud(to, range, climb, progress) {
   const g = hud.ctx;
   if (!g) return;
 
   g.clearRect(0, 0, 512, 128);
+
+  // A breath of dark behind the writing. It is pale green and so, half the
+  // time, is the cloud behind it.
+  g.shadowBlur = 0;
+  g.fillStyle = GLASS_BACK;
+  g.beginPath(); g.roundRect(10, 8, 492, to.bound ? 112 : 92, 10); g.fill();
   shade(g, 5);
 
-  const GLASS = GLASS_GREEN, DIM = GLASS_DIM;
+  const GLASS = GLASS_GREEN, DIM = 'rgba(178,246,212,0.85)';
 
   /*
    * SMALL. This is a readout, not a headline.
@@ -734,16 +743,16 @@ function drawHud(station, remaining, progress) {
    * with it, so the whole plate reads as etched into the canopy rather than
    * projected onto it.
    */
-  g.font = '600 14px ' + MONO;
+  g.font = '600 15px ' + MONO;
   g.fillStyle = DIM;
   g.textBaseline = 'alphabetic';
-  g.fillText('DESTINATION', 50, 30);
+  g.fillText(!to.flying ? 'MOORED AT' : to.bound ? 'DESTINATION' : 'NO COURSE SET', 50, 30);
 
-  // The lit destination lamp.
+  // The lamp by it, lit only when there is somewhere she is bound for.
   g.beginPath();
   g.arc(30, 24, 7, 0, Math.PI * 2);
   g.fillStyle = GLASS;
-  g.fill();
+  if (to.bound) g.fill();
   g.beginPath();
   g.arc(30, 24, 11, 0, Math.PI * 2);
   g.strokeStyle = DIM;
@@ -752,64 +761,78 @@ function drawHud(station, remaining, progress) {
 
   g.font = '400 25px ' + STENCIL;
   g.fillStyle = GLASS;
-  g.fillText(String(station).toUpperCase(), 48, 66);
+  g.fillText(to.flying && !to.bound ? 'OPEN SKY' : to.name.toUpperCase(), 48, 60);
 
-  // Distance to run, right aligned.
-  g.textAlign = 'right';
-  g.font = '600 14px ' + MONO;
-  g.fillStyle = DIM;
-  g.fillText('TO RUN', 496, 30);
+  if (to.flying) {
+    // How far, or with no course which dock is nearest, right aligned.
+    g.textAlign = 'right';
+    g.font = '600 15px ' + MONO;
+    g.fillStyle = DIM;
+    g.fillText(to.bound ? 'TO RUN' : 'NEAREST DOCK', 490, 30);
+    g.font = '400 25px ' + STENCIL;
+    g.fillStyle = GLASS;
+    g.fillText(to.bound ? range : to.name.toUpperCase(), 490, 60);
 
-  g.font = '400 25px ' + STENCIL;
-  g.fillStyle = GLASS;
-  g.fillText(formatDistance(remaining), 496, 66);
-  g.textAlign = 'left';
+    // Up or down. Amber, because it is the one thing here that is asking her
+    // to do something, and nothing if she is at the right height already.
+    g.font = '600 20px ' + MONO;
+    const wide = climb ? g.measureText(climb).width : 0;
+    if (climb) {
+      if (to.steep) {
+        // Lit up solid. Flying on level she will miss the place altogether.
+        g.shadowBlur = 0;
+        g.fillStyle = '#ffd36b';
+        g.fillRect(490 - wide - 8, 67, wide + 16, 25);
+        g.fillStyle = '#1b1406';
+        g.fillText(climb, 490, 86);
+        shade(g, 5);
+      } else {
+        g.fillStyle = '#ffd36b';
+        g.fillText(climb, 490, 86);
+      }
+    }
+    if (!to.bound) {
+      g.fillStyle = GLASS;
+      g.fillText(range, 490 - (climb ? wide + 22 : 0), 86);
+    }
+    g.textAlign = 'left';
+  }
 
   // Progress rule along the bottom.
-  g.fillStyle = DIM;
-  g.fillRect(30, 100, 452, 3);
-  g.fillStyle = GLASS;
-  g.fillRect(30, 98, Math.max(2, 452 * progress), 7);
+  if (to.bound) {
+    g.fillStyle = 'rgba(143,240,189,0.45)';
+    g.fillRect(30, 104, 452, 3);
+    g.fillStyle = GLASS;
+    g.fillRect(30, 102, Math.max(2, 452 * progress), 7);
+  }
 
   hud.tex.needsUpdate = true;
-}
-
-/**
- * @param {number} m metres
- * @returns {string}
- */
-function formatDistance(m) {
-  if (m >= 1000) return (m / 1000).toFixed(1) + ' km';
-  return Math.max(0, Math.round(m / 10) * 10) + ' m';
 }
 
 /**
  * Repaint the projection only when the words would actually change.
  * A canvas upload every frame is the kind of thing that quietly costs you
  * ten frames a second on a phone.
- * @param {{t:number,dist:number}|null} leg
+ *
+ * HOW FAR THE DOCK IS, not how much ground is left to cover. It counts UP when
+ * she turns away from it: a destination readout on a ship that can go anywhere
+ * has to be able to tell her that she is making things worse.
+ *
+ * @param {import('../flight/leg.js').Leg|null} leg
  */
 function updateHud(leg) {
   if (!hud.ctx) return;
-
-  const station = S.mission ? S.mission.station : 'HOME BUOY';
-  /*
-   * HOW FAR THE DOCK IS. Not how much ground is left to cover.
-   *
-   * The dock is a place, so this is the distance between two points, and it
-   * counts UP when she turns away from it. That is the whole point of a
-   * destination readout on a ship that can go anywhere: it has to be able to
-   * tell you that you are making things worse.
-   */
-  const remaining = leg ? leg.toGo : 0;
-  const progress = leg && leg.startToGo > 0
-    ? Math.max(0, Math.min(1, 1 - leg.toGo / leg.startToGo))
-    : 0;
-
-  const text = station + '|' + formatDistance(remaining);
+  const to = readGuide(leg);
+  const range = distanceWords(to.gap), climb = climbWords(to.up);
+  const text = (to.flying ? to.bound ? 'C' : 'O' : 'M') + to.name + '|' + range + '|' + climb + (to.steep ? '!' : '');
   if (text === hud.lastText) return;
   hud.lastText = text;
-  drawHud(station, remaining, progress);
+  drawHud(to, range, climb, legProgress(leg));
+}
+
+/** How much of the way to her course she has made, 0 to 1, and nought with none. */
+function legProgress(leg) {
+  return leg && leg.dest && leg.startToGo > 0 ? Math.max(0, Math.min(1, 1 - leg.toGo / leg.startToGo)) : 0;
 }
 
 /* ============================================================
@@ -818,6 +841,7 @@ function updateHud(leg) {
 
 const GLASS_GREEN = '#8ff0bd';
 const GLASS_DIM = 'rgba(143,240,189,0.62)';
+const GLASS_BACK = 'rgba(6,20,16,0.34)';
 
 /** A soft dark edge to whatever is drawn next, so it stands off a pale cloud. */
 function shade(g, blur) {
@@ -919,6 +943,9 @@ function buildCompass() {
  */
 function drawCompassCard(g, W, H) {
   g.clearRect(0, 0, W, H);
+  // The same breath of dark as the plate above has, for the same reason.
+  g.fillStyle = GLASS_BACK;
+  g.fillRect(0, 0, W, H);
   shade(g, 8);
   g.textAlign = 'center';
   g.textBaseline = 'alphabetic';
@@ -962,6 +989,8 @@ function updateCompass(flying) {
   compass.tex.offset.x = nav.heading / (Math.PI * 2) - compass.tex.repeat.x / 2;
 
   const half = span * 0.47;
+  // Nothing to point at with no course set, so nothing points.
+  compass.pip.visible = flying && nav.hasDest;
   const off = Math.max(-half, Math.min(half, nav.dockOff));
   compass.pip.position.x = off / span * K.width;
   compass.pip.rotation.z = nav.dockOff > half ? -Math.PI / 2
@@ -977,6 +1006,9 @@ function updateCompass(flying) {
   const g = compass.readCtx;
   if (!g) return;
   g.clearRect(0, 0, K.read.w, K.read.h);
+  g.shadowBlur = 0;
+  g.fillStyle = GLASS_BACK;
+  g.beginPath(); g.roundRect(18, 4, K.read.w - 36, K.read.h - 8, 8); g.fill();
   shade(g, 5);
   g.font = '600 26px ' + MONO;
   g.textAlign = 'center';
@@ -1729,8 +1761,7 @@ export function updateCockpit(t, leg, vx, speedFrac) {
   }
 
   // Leg progress.
-  const prog = leg && leg.startToGo > 0
-    ? Math.max(0.001, Math.min(1, 1 - leg.toGo / leg.startToGo)) : 0.001;
+  const prog = Math.max(0.001, legProgress(leg));
   const bar = COCKPIT.board.barWidth;
   inst.legBar.scale.x = prog * bar;
   inst.legBar.position.x = (prog - 1) * bar / 2;

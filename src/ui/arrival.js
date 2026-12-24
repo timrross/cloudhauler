@@ -6,10 +6,12 @@
  *
  * When the ship actually made it, the dock is right there behind the glass, so
  * the screen lifts its own backdrop off the top of the view and lets the player
- * see the place they flew to. On an aborted run there is nothing out there but
- * cloud, and the screen goes back to its solid plate.
+ * see the place they flew to. After a wreck or a tow she is back at the dock she
+ * left, which is nothing to look at, and the screen keeps its solid plate.
  */
 
+import { STATIONS } from '../data.js';
+import { S } from '../state.js';
 import { $, show } from './screens.js';
 import { isMoored } from '../scene/station.js';
 
@@ -25,26 +27,25 @@ const MOORED_BG =
   'rgba(8,10,11,0.93) 58%)';
 
 /**
- * @param {{crashed:boolean, rows:Array<[string,string]>, delivered:boolean, station:string|null}} result
+ * @param {{crashed:boolean, rows:Array<[string,string]>, delivered:boolean,
+ *   towed:boolean, station:string, fresh:boolean, oreAboard:number}} result `station` is
+ *   where she is moored now, and `fresh` that she had never been there before
  */
 export function renderArrival(result) {
-  const moored = 'MOORED AT ' + (result.station ? result.station.toUpperCase() : 'DOCK');
+  const at = result.station.toUpperCase();
+  // Never dressed as a new dock found if she was dragged there.
+  const fresh = result.fresh && !result.crashed;
+  $('a_eyebrow').textContent = (result.crashed ? 'BACK AT ' : 'MOORED AT ') + at;
 
-  if (result.turnedBack) {
-    /*
-     * Ran out of daylight. Not a wreck, and it must not be dressed as one:
-     * the hold and the hull both came home, and the only thing lost is the
-     * delivery.
-     */
-    $('a_title').textContent = 'TURNED BACK';
-    $('a_eyebrow').textContent = 'NEVER REACHED '
-      + (result.station ? result.station.toUpperCase() : 'THE BERTH');
+  if (result.towed) {
+    // Not a wreck, and it must not be dressed as one. Everything came home.
+    $('a_title').textContent = 'TOWED IN';
   } else if (result.crashed) {
     $('a_title').textContent = 'LIMPED HOME';
-    $('a_eyebrow').textContent = 'EMERGENCY BALLAST DROP';
   } else if (result.delivered) {
     $('a_title').textContent = 'CARGO SIGNED FOR';
-    $('a_eyebrow').textContent = moored;
+  } else if (fresh) {
+    $('a_title').textContent = 'A NEW DOCK';
   } else {
     /*
      * EMPTY MEANS EMPTY. Missing the contract crate is not the same as coming
@@ -54,15 +55,32 @@ export function renderArrival(result) {
      * not be told they have.
      */
     $('a_title').textContent = result.oreAboard > 0 ? 'ORE ABOARD' : 'ARRIVED EMPTY';
-    $('a_eyebrow').textContent = moored;
   }
 
   $('a_ledger').innerHTML = result.rows.map(
     r => '<div class="ledger"><span>' + r[0] + '</span><span>' + r[1] + '</span></div>'
   ).join('');
 
+  renderFresh(fresh);
   dressScreen(!result.crashed && isMoored());
   show('s_arrival');
+}
+
+/**
+ * The first time she ties up somewhere is worth a small fuss: the name of the
+ * place, and a lamp lit for it in a row with one for every dock there is.
+ * @param {boolean} fresh
+ */
+function renderFresh(fresh) {
+  const box = $('a_fresh');
+  box.hidden = !fresh;
+  if (!fresh) return;
+  const been = S.visited.length, left = STATIONS.length - been;
+  box.innerHTML = '<b>FIRST TIME AT ' + S.at.toUpperCase() + '</b><div class="freshpips" aria-hidden="true">'
+    + STATIONS.map((n, i) => '<i class="' + (i < been - 1 ? 'been' : i < been ? 'now' : '') + '"></i>').join('')
+    + '</div><small>' + (left
+      ? been + ' of ' + STATIONS.length + ' docks on your chart. ' + left + ' still to find.'
+      : 'That is every dock on the planet. Well flown.') + '</small>';
 }
 
 /**

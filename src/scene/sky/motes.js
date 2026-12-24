@@ -28,6 +28,7 @@ import * as THREE from 'three';
 import { SKY } from '../../data.js';
 import { mulberry32 } from './noise.js';
 import { drift } from './field.js';
+import { origin } from '../../flight/places.js';
 
 /** @type {THREE.Mesh|null} */
 let mesh = null;
@@ -160,11 +161,12 @@ export function updateMotes(eye, vel, veil, reduceMotion) {
   if (!mesh) return;
   const M = SKY.motes;
   // They ride the wind, a little, so the air is alive at a dead stop. Taking
-  // the drift off the eye is the same as adding it to every mote.
+  // the drift off the eye is the same as adding it to every mote. From where
+  // she is on the planet, so mooring does not shuffle them.
   eyeInBox.set(
-    wrap(eye.x - drift.x * M.windShare, M.box),
-    wrap(eye.y, M.box),
-    wrap(eye.z - drift.y * M.windShare, M.box)
+    wrap(eye.x + origin.x - drift.x * M.windShare, M.box),
+    wrap(eye.y + origin.y, M.box),
+    wrap(eye.z + origin.z - drift.y * M.windShare, M.box)
   );
   if (reduceMotion) velocity.set(0, 0, 0); else velocity.copy(vel);
   // Thicker and brighter inside cloud: that is what cloud is made of.

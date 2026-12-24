@@ -2410,7 +2410,7 @@ let muteBtn = null;
 function applyMute() {
   if (muteBtn) {
     muteBtn.setAttribute('aria-pressed', S.muted ? 'true' : 'false');
-    muteBtn.title = S.muted ? 'Sound off. Press M to turn it on.' : 'Sound on. Press M to turn it off.';
+    muteBtn.title = S.muted ? 'Sound off. Press N to turn it on.' : 'Sound on. Press N to turn it off.';
     muteBtn.classList.toggle('off', S.muted);
     // The visible words are the accessible name, so no aria-label: an
     // aria-label would override them and voice control could no longer
@@ -2484,7 +2484,7 @@ function flashButton() {
  * It lives in the top left, the one corner the HUD does not use, and it is
  * there on every screen. A speaker with a cross through it and the words
  * SOUND OFF, because a ten year old should not have to work out what a
- * crossed speaker means on its own. Reachable by tab, and by the M key.
+ * crossed speaker means on its own. Reachable by tab, and by the N key.
  */
 function buildMuteButton() {
   if (typeof document === 'undefined' || muteBtn) return;
@@ -2516,7 +2516,7 @@ function buildMuteButton() {
     '#ch-mute:active{transform:translateY(2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 1px 0 #0e1113}',
     '#ch-mute:focus-visible{outline:3px solid var(--glass);outline-offset:2px}',
     // Off is not merely dim, it is warning coloured. A child who muted the
-    // game by mashing M on the title screen has to be able to spot the reason.
+    // game by mashing N on the title screen has to be able to spot the reason.
     '#ch-mute.off{color:var(--hot);border-color:var(--hot)}',
     '#ch-mute svg{display:block;flex:none}',
     '#ch-mute.flash{animation:chmuteflash ' + M.flashMs + 'ms ease-out 2}',
@@ -2612,8 +2612,8 @@ function wireGestures() {
     const k = (e.key || '').toLowerCase();
     keyState[k] = true;
     onGesture();
-    // M for mute. Modified presses belong to the browser, not to us.
-    if (k === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(e.target)) {
+    // N for no noise. M is the chart. Modified presses belong to the browser, not to us.
+    if (k === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(e.target)) {
       e.preventDefault();
       toggleMute();
     }
@@ -2655,7 +2655,7 @@ function wireGestures() {
 
 /**
  * Is the player typing into something. There are no text fields in the game
- * today, but a future one must not eat the M key.
+ * today, but a future one must not eat the N key.
  * @param {*} el
  * @returns {boolean}
  */

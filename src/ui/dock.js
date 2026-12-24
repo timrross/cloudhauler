@@ -1,5 +1,5 @@
 /**
- * The deck. Hold summary, workshop, job board, engineering.
+ * The deck. The chart, hold summary, workshop, job board, engineering.
  *
  * The deck is a place, not a menu. Copy is short, concrete and in the world's
  * voice, and every control keeps a visible keyboard focus ring.
@@ -27,7 +27,10 @@ import {
   sellPrice, sellPriceFresh, sellableCount, sellGood, cratesSoldThisVisit,
   buy, upgradeCost, upgradeUseful, fullyKitted
 } from '../economy.js';
-import { saveAvailable } from '../save.js';
+import { saveAvailable, saveGame } from '../save.js';
+import { deliverHere } from '../flight/leg.js';
+import { on } from '../bus.js';
+import { createChart, farText } from './chart.js';
 import { $ } from './screens.js';
 
 /** Set by main so the deck can start a leg. @type {Function} */
@@ -35,6 +38,13 @@ let castOffHandler = null;
 
 /** @param {Function} fn */
 export function setCastOffHandler(fn) { castOffHandler = fn; }
+
+/** Built the first time the deck is drawn. @type {{draw:Function}|null} */
+let chart = null;
+
+/** What was last signed for on this deck, until she casts off. */
+let paid = null;
+on('leg:start', () => { paid = null; });
 
 export function renderDock() {
   // The deck is the one screen every path leads back to, so it is the right
@@ -44,7 +54,10 @@ export function renderDock() {
   const key = focusKey();
 
   $('d_scrip').textContent = S.scrip + ' scrip';
+  $('d_eyebrow').textContent = 'MOORED AT ' + S.at.toUpperCase();
 
+  if (!chart) chart = createChart($('d_chart'), renderDock);
+  chart.draw();
   renderHold();
   renderCraft();
   renderJobs();
@@ -122,7 +135,7 @@ function renderCraft() {
 
   if (cratesSoldThisVisit() > 0) {
     const glut = el('div', 'sub');
-    glut.textContent = 'The buoy is filling up. Each spare crate you sell fetches a little less.';
+    glut.textContent = 'This dock is filling up. Each spare crate you sell fetches a little less.';
     root.appendChild(glut);
   }
 
@@ -219,28 +232,65 @@ function renderJobs() {
   const root = $('d_jobs');
   root.innerHTML = '';
 
+  if (paid) {
+    const note = el('div', 'paidnote');
+    note.setAttribute('role', 'status');
+    note.textContent = 'Signed for. ' + paid.station + ' paid you ' + paid.pay + ' scrip for '
+      + paid.qty + ' × ' + GOOD_NAME[paid.good] + '.';
+    root.appendChild(note);
+  }
+
   if (S.mission) {
     const m = S.mission;
     const have = S.goods[m.good];
     const ready = have >= m.qty;
+    // Already where the crates are wanted, so this is a counter and not a trip.
+    const here = m.station === S.at;
 
     const row = el('div', 'item accepted' + (ready ? ' ready' : ''));
     row.innerHTML = '<div><div class="t">ACCEPTED. ' + m.qty + ' × ' + GOOD_NAME[m.good] + '</div>'
-      + '<div class="d">Bound for ' + m.station + '. In the hold: ' + have + ' of ' + m.qty
-      + (ready ? '. Ready to fly.' : '. Make ' + missionShortfall() + ' more.') + '</div></div>'
+      + '<div class="d">' + (here ? 'This is the dock that wants it' : 'Bound for ' + m.station + ', ' + farText(m.station))
+      + '. In the hold: ' + have + ' of ' + m.qty
+      + (ready ? (here ? '. Ready to hand over.' : '. Ready to fly.') : '. Make ' + missionShortfall() + ' more.') + '</div></div>'
       + '<div class="price">' + m.pay + '</div>';
     root.appendChild(row);
 
+    if (ready && here) {
+      const hand = el('button', 'btn handover');
+      hand.type = 'button';
+      hand.dataset.focus = 'handover';
+      hand.textContent = 'HAND IT OVER FOR ' + m.pay + ' SCRIP';
+      hand.addEventListener('click', () => {
+        const done = deliverHere();
+        if (!done) return;
+        paid = done;
+        saveGame();
+        renderDock();
+      });
+      root.appendChild(hand);
+      return;
+    }
+
+    if (!here && S.course !== m.station) {
+      const astray = el('div', 'sub');
+      astray.textContent = S.course
+        ? 'You are steering for ' + S.course + ' first. The contract will wait.'
+        : 'You have no course set. The contract will wait.';
+      root.appendChild(astray);
+    }
+
     if (!ready) {
       const hint = el('div', 'sub');
-      hint.textContent = 'Cast off anyway if you like. She carries a workshop, so you can mine on the way and make it in the air.';
+      hint.textContent = here
+        ? 'Make it in the workshop and hand it over right here. Short of ore? Cast off, mine some and come back.'
+        : 'Cast off anyway if you like. She carries a workshop, so you can mine on the way and make it in the air.';
       root.appendChild(hint);
     }
 
     const canBack = canReturnJob();
     if (!canBack) {
       const why = el('div', 'sub');
-      why.textContent = 'You have crates aboard for this run, so it is yours now. Fly it out.';
+      why.textContent = 'You have crates aboard for this one, so it is yours now.';
       root.appendChild(why);
     }
 
@@ -261,7 +311,7 @@ function renderJobs() {
     const info = el('div');
     info.style.flex = '1';
     info.innerHTML = '<div class="t">' + job.qty + ' × ' + GOOD_NAME[job.good] + '</div>'
-      + '<div class="d">Deliver to ' + job.station + '. ' + jobOreLine(job) + '</div>';
+      + '<div class="d">Deliver to ' + job.station + ', ' + farText(job.station) + '. ' + jobOreLine(job) + '</div>';
     row.appendChild(info);
 
     const btn = el('button', 'btn mini');
@@ -362,10 +412,9 @@ function renderUpgrades() {
 function renderCastOff() {
   const btn = $('d_castoff');
   btn.dataset.focus = 'castoff';
-  btn.textContent = S.mission
-    ? 'CAST OFF FOR ' + S.mission.station.toUpperCase()
-    : 'TAKE A JOB TO CAST OFF';
-  btn.disabled = !S.mission;
+  btn.textContent = S.course
+    ? 'CAST OFF FOR ' + S.course.toUpperCase()
+    : 'CAST OFF AND EXPLORE';
   btn.onclick = () => { if (castOffHandler) castOffHandler(); };
 }
 

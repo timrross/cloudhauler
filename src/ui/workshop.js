@@ -167,7 +167,7 @@ function pressed(e) {
  * Our own listener, because flight/input.js only reports what the hands are
  * doing and these are not flight controls. None of them is a key it reads:
  * the helm is W A S D, the engine room is the arrows and shift, the gun is
- * space, and C and V swap the view. M belongs to the audio.
+ * space, C and V swap the view, M is the chart and N the sound.
  *
  * The numbers only mean anything while the panel is up. With it shut they do
  * nothing at all, so a stray hand on the top row cannot spend the hold.

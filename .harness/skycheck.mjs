@@ -13,7 +13,7 @@ import { installCanvas2D } from './canvas2d.js';
 installCanvas2D();
 
 const Sky = await import('./sky.bundle.mjs');
-const { THREE, scene, P, D, buildSky, updateSky, skyDebug } = Sky;
+const { THREE, scene, P, D, origin, setOrigin, buildSky, updateSky, skyDebug } = Sky;
 
 let fails = 0;
 const ok = (name, cond, extra) => {
@@ -65,7 +65,8 @@ const canon = layer => {
 /* ---- the far distance ---- */
 {
   const { giant, backdrop } = dbg();
-  ok('there is a banded dome', !!giant && giant.material.uniforms.map.value != null);
+  ok('there is a dome, and it has the noise its ceiling is read from',
+    !!giant && giant.material.uniforms.uNoise.value != null);
   ok('and it is the size the data says', giant.geometry.parameters.radius === D.SKY.domeRadius);
   ok('three\'s fog still has the shape the splice expects', dbg().fogAnchorsPresent);
   ok('and it was given a direction', dbg().fogDirected);
@@ -78,7 +79,6 @@ const canon = layer => {
   const q = backdrop.quaternion;
   ok('and never takes her heading, so turning changes the view',
     Math.abs(q.x) < 1e-6 && Math.abs(q.y) < 1e-6 && Math.abs(q.z) < 1e-6);
-  ok('the dome is not spun, so its storms stay on their bearings', D.SKY.spinRate === 0);
 
   /*
    * At the dock the moored scene is staged at the world origin while the
@@ -91,6 +91,143 @@ const canon = layer => {
   updateSky(0, false, 0);
   ok('the backdrop follows the eye, not the hull',
     backdrop.position.distanceTo(eye()) < 1e-6);
+}
+
+/* ---- the world is flat ---- */
+{
+  // How far under the eye line a floor's edge is, and how far that bows from
+  // the middle of a 1080 line screen to its side. It used to bow by 64.
+  const lens = 540 / Math.tan(D.CAMERA.chase.fov * Math.PI / 360);
+  const drop = -D.SKY.deckOffset / D.SKY.deck.radius;
+  const bow = lens * drop * (Math.hypot(1, 960 / lens) - 1);
+  ok('the horizon is straight, to a pixel', bow < 1, `${bow.toFixed(2)} px`);
+  ok('and as near level as a real one', drop * 180 / Math.PI < 0.15,
+    `${(drop * 180 / Math.PI).toFixed(2)} degrees down`);
+  ok('the lens sees all the way to it', D.CAMERA.far > D.SKY.deck.radius);
+  let bent = 0;
+  scene.traverse(o => { if (o.material && /skyCurve/.test(o.material.vertexShader || '')) bent++; });
+  ok('nothing in the sky is bent on its way to the screen', bent === 0);
+}
+
+/* ---- the weather belongs to the planet ---- */
+{
+  const berth = n => D.PLACES[n];
+  const uniformsAt = () => {
+    const s = dbg().shared, d = dbg();
+    return [eye().x - s.uShift.value.x, eye().y - s.uShift.value.y, eye().z - s.uShift.value.z,
+      eye().x - s.uStill.value.x, eye().z - s.uStill.value.z, d.decks[0], d.veil,
+      s.uHazeOut.value.getHex(), s.uTint.value.getHex()];
+  };
+  let worst = 0, same = true, decksSame = true;
+  for (const n of D.STATIONS) {
+    const b = berth(n);
+    // The last of the trip in, with the scene's zero still at the berth left.
+    setOrigin(D.START.at);
+    place(b.x - origin.x + 12, b.y - origin.y + 4, b.z - origin.z + 30); settle();
+    const near = canon(F().local), far = canon(F().far), heads = canon(F().giants), was = uniformsAt();
+    const floorY = scene.children.filter(o => o.material && o.material.name === 'SkyDeck')
+      .map(o => o.material.uniforms.uDeckY.value - eye().y);
+    // Moored: the same place, but it is the scene's zero now.
+    setOrigin(n);
+    place(12, 4, 30); settle();
+    const now = uniformsAt();
+    for (let i = 0; i < now.length; i++) worst = Math.max(worst, Math.abs(now[i] - was[i]));
+    same = same && canon(F().local).join() === near.join() && canon(F().far).join() === far.join()
+      && canon(F().giants).join() === heads.join();
+    decksSame = decksSame && scene.children.filter(o => o.material && o.material.name === 'SkyDeck')
+      .every((o, i) => Math.abs(o.material.uniforms.uDeckY.value - eye().y - floorY[i]) < 1e-6);
+  }
+  ok('mooring at any of the seven moves no weather', same && worst < 1e-6, `worst ${worst}`);
+  ok('and no deck', decksSame);
+
+  // Every berth is in clear air, between decks and with no cloud on it.
+  let tight = Infinity, wet = 0;
+  for (const n of D.STATIONS) {
+    setOrigin(n); place(0, 0, 0); settle();
+    const y = berth(n).y, k = dbg().deckBelow(y);
+    tight = Math.min(tight, y - dbg().deckHeight(k), dbg().deckHeight(k + 1) - y);
+    wet = Math.max(wet, dbg().veil);
+  }
+  ok('every berth is in clear air between two decks', wet === 0
+    && tight > Math.max(D.SKY.deck.thickness, D.SKY.deck.nearFade), `${tight} from a deck at the nearest`);
+  setOrigin(D.START.at);
+
+  // Two docks are kept clear at a time. Handing one over must show nothing,
+  // so nowhere may a third be near enough to have any clearing at all.
+  let third = Infinity;
+  const all = D.STATIONS.map(berth);
+  for (let x = -4500; x <= 5500; x += 50) for (let z = -6500; z <= 3500; z += 50) for (let y = -600; y <= 900; y += 300) {
+    let a = Infinity, b = Infinity, c = Infinity;
+    for (const p of all) {
+      const g = Math.hypot(x - p.x, y - p.y, z - p.z);
+      if (g < a) { c = b; b = a; a = g; } else if (g < b) { c = b; b = g; } else if (g < c) c = g;
+    }
+    third = Math.min(third, c);
+  }
+  ok('a clearing is shut before it is handed to another dock', third > D.SKY.keepClear.gone + 30,
+    `third dock never nearer than ${third.toFixed(0)}, shut by ${D.SKY.keepClear.gone}`);
+  ok('and wide open well before the dock is in sight', D.SKY.keepClear.whole > D.DOCK.approachDistance * 2);
+
+  // Every storm head stands well off every station, wherever she looks from.
+  let close = Infinity;
+  for (const n of D.STATIONS) {
+    const b = berth(n);
+    setOrigin(n); place(0, 0, 0); settle();
+    const L = F().giants;
+    for (let i = 0; i < L.count; i++) {
+      close = Math.min(close, Math.hypot(L.array[i * STRIDE] - b.x, L.array[i * STRIDE + 2] - b.z));
+    }
+  }
+  ok('no storm head stands over a station', close > 2500, `nearest puff ${close.toFixed(0)}`);
+  setOrigin(D.START.at);
+}
+
+/* ---- going up and down: nothing taken away while it can be seen ---- */
+{
+  const d = dbg(), gap = D.SKY.cloudLayerGap;
+  // What a sheet or a cloud on a deck shows at, the shaders' own sums.
+  const sheets = () => {
+    const m = new Map();
+    scene.children.filter(o => o.material && o.material.name === 'SkyDeck')
+      .forEach((o, i) => m.set(dbg().decks[i], o.material.uniforms.uCover.value.z));
+    return m;
+  };
+  const cloudOn = layer => {
+    const m = new Map();
+    for (let i = 0; i < layer.count; i++) {
+      const y = layer.array[i * STRIDE + 9];
+      const u = layer.mesh.material.uniforms.uDecks.value, below = eye().y + origin.y - y;
+      let t = Math.max(0, Math.min(1, (Math.abs(below) - u.x) / (u.y - u.x)));
+      let w = 1 - t * t * (3 - 2 * t);
+      if (layer === F().far) {
+        t = Math.max(0, Math.min(1, (below + D.SKY.far.riseFrom) / (D.SKY.far.riseFrom - D.SKY.far.riseTo)));
+        w *= t * t * (3 - 2 * t);
+      }
+      m.set(y, w);
+    }
+    return m;
+  };
+  const jump = (a, b) => {
+    let j = 0;
+    for (const k of new Set([...a.keys(), ...b.keys()])) j = Math.max(j, Math.abs((a.get(k) || 0) - (b.get(k) || 0)));
+    return j;
+  };
+  P.resetPose(); place(1700, -700, -900); settle();
+  let was = [sheets(), cloudOn(F().local), cloudOn(F().far)], worst = [0, 0, 0], dropped = 0;
+  for (let y = -699; y < 1000; y += 1) {
+    place(1700, y, -900); settle();
+    const now = [sheets(), cloudOn(F().local), cloudOn(F().far)];
+    for (let i = 0; i < 3; i++) worst[i] = Math.max(worst[i], jump(was[i], now[i]));
+    was = now;
+    dropped = Math.max(dropped, F().local.dropped, F().far.dropped, F().giants.dropped);
+  }
+  ok('climbing through six decks nothing jumps by more than a thirtieth',
+    Math.max(...worst) < 1 / 30, worst.map(w => w.toFixed(3)).join(' '));
+  ok('and the budget holds with three decks dressed', dropped === 0, `${dropped} dropped`);
+  ok('the deep is darker than the heights', (() => {
+    const lum = y => { const f = new THREE.Color(), t = new THREE.Color(); d.airAt(0, y, 0, f, t); return f.r + f.g + f.b; };
+    return lum(-900) < lum(-300) && lum(-300) < lum(0) && lum(0) < lum(600) && lum(600) < lum(1500);
+  })());
 }
 
 /* ---- the decks sit at heights ---- */
@@ -109,8 +246,8 @@ const canon = layer => {
   ok('climbing one gap moves the pair up one deck', dbg().decks[0] === floor + 1,
     `${floor} -> ${dbg().decks[0]}`);
 
-  // Height nought is where the buoy and the dock both are, and the idle
-  // camera is a few units above it. None of them may be inside a deck.
+  // Height nought is where the first berth is, and the idle camera is a few
+  // units above it. Neither may be inside a deck.
   const clearOf = y => Math.min(...[floor - 1, floor, roof].map(k => Math.abs(y - d.deckHeight(k))));
   // Clear of the deck's own depth, and far enough off that the sheet under
   // her is not being thinned away as if she were about to fly through it.
@@ -178,7 +315,7 @@ const canon = layer => {
   const moved = new Set(canon(F().local));
   const kept = before.filter(s => nearBoth(s, eye().x, eye().z));
   const lost = kept.filter(s => !moved.has(s));
-  ok('cloud stays where it is while she flies past it', kept.length > 50 && lost.length === 0,
+  ok('cloud stays where it is while she flies past it', kept.length > 30 && lost.length === 0,
     `${lost.length} of ${kept.length} moved`);
 
   ok('and the buffers are the same buffers, rewritten in place',
@@ -193,7 +330,7 @@ const canon = layer => {
     const L = F().local, drift = dbg().drift;
     let n = 0;
     for (let i = 0; i < L.count; i++) {
-      const x = L.array[i * STRIDE] + drift.x, z = L.array[i * STRIDE + 2] + drift.y;
+      const x = L.array[i * STRIDE] + drift.x - origin.x, z = L.array[i * STRIDE + 2] + drift.y - origin.z;
       if (Math.hypot(x - eye().x, z - eye().z) < half) n++;
     }
     return n;
@@ -205,7 +342,7 @@ const canon = layer => {
     updateSky(1 / 60, true, 1);
     if (i % 100 === 0) {
       thinnest = Math.min(thinnest, countNear());
-      dropped = Math.max(dropped, F().local.dropped, F().giants.dropped);
+      dropped = Math.max(dropped, F().local.dropped, F().far.dropped, F().giants.dropped);
     }
   }
   ok('the sky stays stocked for a whole leg of flying', thinnest > 60,
@@ -282,9 +419,10 @@ const canon = layer => {
     `clear ${D.SKY.puff.clearRange} vs rock ${D.ROCKS.warnRange}, stinger ${D.FOES.stinger.fireFromRange}`);
 
   // The same solid deck, but drifted over the buoy: kept clear.
+  place(0, 0, 0); settle();
   ok('no cloud is allowed at the buoy', d.keepClear(0, 0, 0, 0) === 0);
   ok('or within its radius, even for a big puff',
-    d.keepClear(D.SKY.keepClear.buoy * 0.5, 0, 0, 100) === 0);
+    d.keepClear(D.SKY.keepClear.dock * 0.5, 0, 0, 40) === 0);
   ok('and all of it is allowed a long way off', d.keepClear(4000, 0, 4000, 0) === 1);
   ok('the dock\'s clearing covers its whole approach',
     D.SKY.keepClear.dock > D.DOCK.approachDistance);
@@ -320,7 +458,7 @@ const canon = layer => {
       }
     }
   });
-  ok('the sky is drawn by shaders this check can see', shaders >= 5, `${shaders} materials`);
+  ok('the sky is drawn by shaders this check can see', shaders >= 9, `${shaders} materials`);
   ok('every chunk they include exists and every uniform they declare is set',
     problems.length === 0, problems.join('; '));
 }

@@ -141,14 +141,17 @@ export function bakeNoise(seed) {
 /**
  * The table as a texture the shaders can repeat.
  * @param {Uint8Array} data from `bakeNoise`
+ * @param {number} [sharp] how well it is read at a slant, 1 for not at all.
+ *   A deck running to the horizon is nearly all slant.
  * @returns {THREE.DataTexture}
  */
-export function noiseTexture(data) {
+export function noiseTexture(data, sharp) {
   const tex = new THREE.DataTexture(data, NOISE_SIZE, NOISE_SIZE, THREE.RGBAFormat);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  tex.anisotropy = sharp || 1;
   tex.needsUpdate = true;
   return tex;
 }

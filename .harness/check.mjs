@@ -343,6 +343,38 @@ group('A logbook from before the hull was rescaled');
 }
 
 /* ============================================================
+   5b. A LOGBOOK FROM BEFORE THE STATIONS STOOD ANYWHERE
+   ============================================================ */
+
+group('A logbook from before there was a map');
+{
+  for (const bound of ['Vaneport', D.START.at, null]) {
+    store.clear();
+    store.set(D.SAVE_KEY, JSON.stringify({
+      v: D.SAVE_VERSION, scrip: 640, hull: 22, hullMax: 40, hold: 36, gunLevel: 2, runs: 9,
+      ore: { ferrite: 5 }, goods: { valve: 1 }, stats: {},
+      jobs: [{ good: 'coil', qty: 1, station: 'Stormhook', pay: 90 }],
+      mission: bound && { good: 'valve', qty: 2, station: bound, pay: 130 }
+    }));
+    resetState();
+    ok(`bound for ${bound}: it loads`, reload() === true);
+    ok(`bound for ${bound}: nothing earned is lost`,
+      S.scrip === 640 && S.hull === 22 && S.hold === 36 && S.runs === 9 && S.goods.valve === 1, snapshot());
+    ok(`bound for ${bound}: she is moored somewhere real, and not where she is bound`,
+      D.STATIONS.includes(S.at) && S.visited.includes(S.at) && (!bound || S.mission.station !== S.at), S.at);
+    ok(`bound for ${bound}: and steered for it`, S.course === bound, S.course);
+  }
+
+  resetState();
+  S.at = 'Low Hollow'; S.course = 'Stormhook'; S.visited = ['Cinder Dock', 'Low Hollow'];
+  SAVE.writeSave();
+  resetState();
+  reload();
+  ok('where she is moored, bound and has been all come back',
+    S.at === 'Low Hollow' && S.course === 'Stormhook' && S.visited.length === 2, { at: S.at, course: S.course, visited: S.visited });
+}
+
+/* ============================================================
    6. A HOSTILE LOGBOOK
    ============================================================ */
 

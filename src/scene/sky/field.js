@@ -7,14 +7,20 @@
  * on it and the check that asks "is she inside cloud" are all describing the
  * same sky.
  *
- * FIELD COORDINATES. The whole pattern drifts on the wind as one piece. A
- * point in the world is turned into a point in the pattern by taking the drift
- * off it, and everything about the weather is worked out there. In its own
- * frame the weather never moves at all, which is what lets it be hashed.
+ * FIELD COORDINATES. The whole pattern drifts on the wind as one piece, over
+ * the PLANET and not over the scene. The scene's zero moves every time she
+ * moors (flight/places.js), so weather worked out from scene figures would be
+ * different weather the moment she tied up. A spot in the world is turned into
+ * a spot in the pattern by taking `shift` off it, which is the wind so far
+ * less where the scene's zero is, and everything about the weather is worked
+ * out there. In its own frame the weather never moves at all, which is what
+ * lets it be hashed. A field HEIGHT is simply a height on the planet, the
+ * same one the altimeter shows.
  */
 
 import * as THREE from 'three';
 import { SKY } from '../../data.js';
+import { origin, berthOf, nearestTo } from '../../flight/places.js';
 import { sampleNoise } from './noise.js';
 
 /** How far the wind has carried the weather since the sky was built, units. */
@@ -28,6 +34,75 @@ export function advanceWind(dt) {
   drift.y += windDir.y * SKY.windSpeed * dt;
 }
 
+/** world = field + shift. The wind, and where the scene's zero is. */
+export const shift = new THREE.Vector3();
+/** The same for things that stand still on the planet: the storm heads. */
+export const still = new THREE.Vector3();
+
+/**
+ * Work out where the weather is in the scene. Once a frame, before anything
+ * asks. The sums are done here in double precision and the graphics card is
+ * handed the answer, good to a hundredth of a unit after days in the air.
+ */
+export function placeWeather() {
+  still.set(-origin.x, -origin.y, -origin.z);
+  shift.set(drift.x - origin.x, -origin.y, drift.y - origin.z);
+}
+
+/* ---- what the air is like, by height and by where she is ---- */
+
+const LEVELS = SKY.levels.map(l => ({
+  y: l.y, cover: l.cover, fog: new THREE.Color(l.fog), tint: new THREE.Color(l.tint)
+}));
+const beltFog = SKY.belts.fog.map(c => new THREE.Color(c));
+const beltTint = SKY.belts.tint.map(c => new THREE.Color(c));
+
+/** Which two levels a height is between, and how far from one to the other. */
+const between = { a: LEVELS[0], b: LEVELS[0], t: 0 };
+function findLevel(y) {
+  let i = 0;
+  while (i < LEVELS.length - 2 && y > LEVELS[i + 1].y) i++;
+  const a = LEVELS[i], b = LEVELS[i + 1];
+  between.a = a; between.b = b;
+  between.t = Math.max(0, Math.min(1, (y - a.y) / (b.y - a.y)));
+  return between;
+}
+
+/**
+ * The colour of the air at a place on the planet.
+ *
+ * Deeper is darker and redder, higher is paler. Across that lie the belts,
+ * which run east and west round a gas giant, so going north or south slowly
+ * changes the light as well. Both are slow enough never to be seen happening.
+ * They are how she can tell, looking out, that she is somewhere else.
+ *
+ * @param {number} px @param {number} py @param {number} pz planet position
+ * @param {THREE.Color} fog written with the fog's colour
+ * @param {THREE.Color} tint written with what cloud and dome are multiplied by
+ */
+export function airAt(px, py, pz, fog, tint) {
+  const L = findLevel(py), B = SKY.belts;
+  fog.lerpColors(L.a.fog, L.b.fog, L.t);
+  tint.lerpColors(L.a.tint, L.b.tint, L.t);
+  // Wandering a little from east to west, because no belt has a ruled edge.
+  const s = Math.sin((pz + B.wander * Math.sin(px / B.wanderLength)) * Math.PI * 2 / B.width);
+  const i = s > 0 ? 1 : 0, amount = Math.abs(s) * B.amount;
+  fog.lerp(beltFog[i], amount);
+  scratchTint.setRGB(1, 1, 1).lerp(beltTint[i], amount);
+  tint.multiply(scratchTint);
+}
+const scratchTint = new THREE.Color();
+
+/**
+ * The density above which a deck has cloud. By height: the deep decks are
+ * nearly shut and the high ones broken.
+ * @param {number} k deck number
+ */
+export function deckThreshold(k) {
+  const L = findLevel(deckHeight(k));
+  return L.a.cover + (L.b.cover - L.a.cover) * L.t;
+}
+
 /**
  * Uniforms every sky material shares. One object each, handed to every
  * material by reference, so updating a value here updates the whole sky.
@@ -35,14 +110,23 @@ export function advanceWind(dt) {
 export const shared = {
   /** the baked noise table */
   uNoise: { value: null },
-  /** 1 / (2 * planet radius), for the curve of the world */
-  uInvTwoR: { value: 1 / (2 * SKY.planetRadius) },
-  /** wind drift, world units */
-  uDrift: { value: drift },
+  /** world = field + this. See `placeWeather`. */
+  uShift: { value: shift },
+  /** the same for what does not go with the wind */
+  uStill: { value: still },
+  /** what cloud is shaded from, tinted by where she is. See `airAt`. */
+  uLit: { value: new THREE.Color() },
+  uShade: { value: new THREE.Color() },
+  uUnder: { value: new THREE.Color() },
+  uTint: { value: new THREE.Color(1, 1, 1) },
+  /** where she is under the high ceiling, in heights of it */
+  uUnderRoof: { value: new THREE.Vector2() },
   uTime: { value: 0 },
   uSunDir: { value: new THREE.Vector3(0, 1, 0) },
   /** the fog colour as it reaches the screen, for hazing things into it */
   uHazeOut: { value: new THREE.Color() },
+  /** and the paler colour of the band along the horizon */
+  uHorizonOut: { value: new THREE.Color() },
   /** 0 to 1, how deep in cloud the eye is */
   uVeil: { value: 0 },
   /** places cloud is kept off: world x, y, z and a radius. See `keepClear`. */
@@ -54,11 +138,13 @@ export const shared = {
  * How much cloud is allowed at a spot in the WORLD, 0 none to 1 all of it.
  *
  * The weather drifts on the wind, so sooner or later a tower will drift over
- * the home buoy, or over the dock at the end of a leg. Neither will do. The
- * buoy is where every menu is staged, and the dock's whole arrival is built
- * on it coming out of the murk at a known range with its light ahead of it.
- * So those two places are kept in clear air, with cloud thinning away to
- * nothing as it nears them and returning as it passes.
+ * a station. That will not do. The berth is where every menu is staged, and
+ * the whole arrival is built on the dock coming out of the murk at a known
+ * range with its light ahead of it. So a dock is kept in clear air, with
+ * cloud thinning away to nothing as it nears and returning as it passes.
+ *
+ * There are more docks than slots, and never a need for more than the two
+ * nearest her: see `clearTheDocks`.
  *
  * MUST MIRROR `keepClear` IN THE PUFF SHADER (sky/formations.js).
  *
@@ -80,15 +166,43 @@ export function keepClear(x, y, z, size) {
   return keep;
 }
 
+const berth = new THREE.Vector3();
+
+/** Clear the air round one dock, by as much as its distance calls for. */
+function clearOne(slot, eye, name) {
+  if (!name) { slot.w = 0; return; }
+  const K = SKY.keepClear;
+  berthOf(name, berth);
+  const d = berth.distanceTo(eye);
+  const t = Math.max(0, Math.min(1, (K.gone - d) / (K.gone - K.whole)));
+  slot.set(berth.x, berth.y, berth.z, K.dock * t * t * (3 - 2 * t));
+}
+
 /**
- * The height of a deck.
+ * Give the two clear places to the two stations nearest the eye.
  *
- * Decks are flat, at true heights, stacked for ever. `deckOffset` slides the
- * whole stack so the buoy and the dock, both at height nought, sit in clear
- * air half way between two of them rather than inside one.
+ * NOTHING POPS WHEN THEY CHANGE HANDS, because a clearing opens as she comes
+ * near and is shut again by `keepClear.gone`, and there is nowhere on the
+ * planet with a third station nearer than that. So the slot being handed over
+ * is always one with nothing in it. The sky check walks the chart to prove it.
+ *
+ * @param {THREE.Vector3} eye world position
+ */
+export function clearTheDocks(eye) {
+  const first = nearestTo(eye).name;
+  clearOne(shared.uKeepA.value, eye, first);
+  clearOne(shared.uKeepB.value, eye, nearestTo(eye, first).name);
+}
+
+/**
+ * The height of a deck, on the planet.
+ *
+ * Decks are flat, stacked for ever. `deckOffset` slides the whole stack so
+ * that every whole step of the gap, which is where the stations are, sits in
+ * clear air between two of them.
  *
  * @param {number} k deck number, any integer
- * @returns {number} world y
+ * @returns {number} planet height
  */
 export function deckHeight(k) {
   return SKY.deckOffset + k * SKY.cloudLayerGap;
@@ -96,7 +210,7 @@ export function deckHeight(k) {
 
 /**
  * The deck at or below a height.
- * @param {number} y world y
+ * @param {number} y planet height
  * @returns {number} deck number
  */
 export function deckBelow(y) {
@@ -143,31 +257,35 @@ export function deckDensity(fx, fz, k) {
  */
 export function deckCover(fx, fz, k) {
   const D = SKY.deck;
-  const t = Math.max(0, Math.min(1, (deckDensity(fx, fz, k) - D.cover) / D.soft));
+  const t = Math.max(0, Math.min(1, (deckDensity(fx, fz, k) - deckThreshold(k)) / D.soft));
   return t * t * (3 - 2 * t);
 }
 
 /**
  * GLSL every sky shader starts with.
  *
- * THE CURVE OF THE WORLD is drawn, not built. Everything in the sky is stored
- * flat, at its true height, and each vertex is lowered on its way to the
- * screen by how far it is from the eye, the way the surface of a planet falls
- * away from wherever you happen to be standing. That gives a horizon, with
- * the far edge of every deck below the eye line, without a single thing in
- * the world having to know the planet is round: level flight stays level, a
- * height stays a height, and the altimeter does not have to lie.
+ * THE WORLD IS FLAT, near enough. A gas giant is seventy thousand kilometres
+ * from middle to edge. At forty kilometres, further than anything is drawn,
+ * its curve has dropped eleven metres, which is less than a pixel, and its
+ * horizon is a tenth of a degree down and dead straight. So nothing here
+ * bends. What makes the horizon is distance alone: decks running out so far
+ * that they close up to a line.
  *
  * `hazeTint` is the fog, as a function of which way you are looking: brighter
  * toward the sun and darker toward the depths. The same lines are spliced
  * into three's own fog (sky/atmosphere.js), so a rock fading into the murk
  * and a cloud fading into the distance arrive at the same colour.
+ *
+ * `farHaze` is the same thing for what is miles off. Along the horizon the
+ * light has come through so much air that it is paler than the haze near by,
+ * in a narrow band. The dome wears that band and everything far enough away
+ * sinks into it, which is what lets the end of the floor and the bottom of
+ * the sky be the same colour where they meet.
  */
 export function commonGLSL() {
   const s = new THREE.Vector3(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z).normalize();
   const f = n => (Number.isInteger(n) ? n + '.0' : String(n));
   return /* glsl */`
-    uniform float uInvTwoR;
     uniform vec4 uKeepA;
     uniform vec4 uKeepB;
     // MUST MIRROR keepClear IN sky/field.js.
@@ -183,12 +301,14 @@ export function commonGLSL() {
       }
       return keep;
     }
-    vec3 skyCurve(vec3 world) {
-      vec2 d = world.xz - cameraPosition.xz;
-      world.y -= dot(d, d) * uInvTwoR;
-      return world;
-    }
     ${hazeGLSL(s, f)}
+    uniform vec3 uHorizonOut;
+    vec3 farHaze(vec3 base, vec3 dir, float dist) {
+      float band = exp(-abs(dir.y) * ${f(SKY.air.lineSharpness)}) * ${f(SKY.air.lineAmount)};
+      float sun = pow(max(dot(dir, vec3(${f(s.x)}, ${f(s.y)}, ${f(s.z)})), 0.0), ${f(SKY.haze.sunPower)});
+      vec3 pale = uHorizonOut * (1.0 + sun * ${f(SKY.air.lineSun)});
+      return mix(hazeTint(base, dir), pale, band * (1.0 - exp(-dist * ${f(1 / SKY.air.lineLength)})));
+    }
   `;
 }
 

@@ -20,10 +20,11 @@ import * as THREE from 'three';
 import { SKY, LEG } from '../data.js';
 import { scene, camera, skyTier } from './setup.js';
 import { shipPos, shipFwd } from '../flight/pose.js';
-import { currentLeg } from '../flight/leg.js';
+import { origin } from '../flight/places.js';
 import { bakeNoise, noiseTexture } from './sky/noise.js';
 import {
-  shared, drift, advanceWind, deckBelow, deckHeight, deckCover, deckDensity, keepClear
+  shared, drift, shift, advanceWind, placeWeather, airAt, clearTheDocks,
+  deckBelow, deckHeight, deckCover, deckDensity, deckThreshold, keepClear
 } from './sky/field.js';
 import { installFog, fogAnchorsPresent, makeDome } from './sky/atmosphere.js';
 import { buildDecks, updateDecks, decksShowing } from './sky/decks.js';
@@ -35,7 +36,7 @@ import { buildMotes, updateMotes, moteOffset, moteCount } from './sky/motes.js';
 /**
  * WHAT MOVES WITH WHAT.
  *
- * `backdrop` is the far distance: the banded dome and the sun. It follows the
+ * `backdrop` is the far distance: the dome and the sun. It follows the
  * eye's POSITION, so she can never fly out of her own sky, but it never takes
  * her heading. A sky that turns with the ship looks the same whichever way
  * she points and tells her nothing.
@@ -48,10 +49,11 @@ import { buildMotes, updateMotes, moteOffset, moteCount } from './sky/motes.js';
  * @type {THREE.Group|null}
  */
 let backdrop = null;
-/** The dome. Still called the giant, which is what it is a picture of. */
+/** The dome: the high ceiling and the light. */
 let giant = null;
 /** The wash that closes in when she is inside cloud. */
 let veilShell = null;
+/** Where the nearest dock is. */
 /** Whether three's fog was given a direction. */
 let fogDirected = false;
 
@@ -81,10 +83,15 @@ const airVelocity = new THREE.Vector3();
 /** How deep in cloud she is, 0 to 1, eased so it closes in and lifts. */
 let veil = 0;
 
-/** The fog's own colour, and the one it leans toward inside cloud. */
+/** The fog's colour where she is, and the one it leans toward inside cloud. */
 const fogBase = new THREE.Color(SKY.fogColour);
 const fogCloud = new THREE.Color(SKY.veil.colour);
 const scratch = new THREE.Color();
+/** What cloud is shaded from, before the air she is in tints it. */
+const LIT = new THREE.Color(SKY.cloud.lit).multiplyScalar(SKY.cloud.litGain);
+const SHADE = new THREE.Color(SKY.cloud.shade);
+const UNDER = new THREE.Color(SKY.cloud.under);
+const HORIZON = new THREE.Color(SKY.air.lineColour);
 
 /** Watched, not sampled once, so changing the setting takes effect at once. */
 let reduceMotion = false;
@@ -93,180 +100,6 @@ if (typeof window !== 'undefined' && window.matchMedia) {
   reduceMotion = mq.matches;
   const listen = mq.addEventListener ? mq.addEventListener.bind(mq) : mq.addListener.bind(mq);
   listen('change', e => { reduceMotion = e.matches; });
-}
-
-/**
- * The map the sky dome wears.
- *
- * Painted as a real two dimensional map rather than a vertical gradient. That
- * distinction is the whole difference between weather and wallpaper: a
- * gradient is by definition identical at every longitude, so a ship could turn
- * through a full circle and the sky behind it would not change by one pixel.
- * There has to be something up there that differs between one heading and the
- * next, or there is nothing to navigate by.
- *
- * So the belts are warped along their length by a few wrapping harmonics, each
- * at a different rate with latitude, which is what gives the shear and the
- * ragged edges that a banded planet actually has. The amplitude is scaled by
- * `sin(latitude)^2` so it falls to nothing at both poles, where any detail at
- * all would converge into a pinwheel overhead.
- *
- * @returns {THREE.CanvasTexture} the map, for the dome in sky/atmosphere.js
- */
-function paintBands() {
-  const W = 1024, H = 512;
-
-  /*
-   * The palette, as alternating pale zones and rusty belts rather than one
-   * long slide from light to dark. Alternation is what makes a band read as a
-   * band; a monotonic ramp just looks like a vignette. The two ends stay flat
-   * on purpose, bright haze above and darkness below, both because that is
-   * true of an atmosphere lit from outside and because it leaves the poles
-   * with nothing to swirl.
-   */
-  const bands = [
-    [0.00, '#f7e8c8'], [0.18, '#f0d9a6'],   // polar haze, flat
-    [0.24, '#cf9a52'], [0.30, '#ecd8a8'],
-    [0.36, '#a8632c'], [0.43, '#d8b477'],
-    [0.50, '#8e4a1c'], [0.57, '#b98a52'],
-    [0.64, '#6b3413'], [0.71, '#8a5c30'],
-    [0.78, '#42210e'], [0.86, '#1a0e06'],
-    [1.00, '#0b0603']                       // the depths, flat
-  ];
-
-  // Painted once down a one pixel strip and read back, so the warp below can
-  // look up a latitude colour per pixel without re-running the gradient.
-  const strip = document.createElement('canvas');
-  strip.width = 1; strip.height = H;
-  const sg = strip.getContext('2d');
-  const grad = sg.createLinearGradient(0, 0, 0, H);
-  for (let i = 0; i < bands.length; i++) grad.addColorStop(bands[i][0], bands[i][1]);
-  sg.fillStyle = grad;
-  sg.fillRect(0, 0, 1, H);
-  const lut = sg.getImageData(0, 0, 1, H).data;
-
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  const img = g.createImageData(W, H);
-  const out = img.data;
-
-  /*
-   * Three harmonics of longitude. Integer multiples of a full turn, so the map
-   * meets itself exactly at the seam and there is no join to spot.
-   *
-   * Each is written out as sin(ku)cos(mv) + cos(ku)sin(mv) so the longitude and
-   * latitude halves can both be tabulated and the inner loop is multiplies
-   * instead of half a million trig calls.
-   */
-  const K = [3, 5, 8];            // waves around the planet
-  const Mv = [26, 15, 37];        // how fast each shears with latitude
-  const AMP = [9.5, 5.0, 2.5];    // pixels of displacement
-  const sinKU = [], cosKU = [];
-  for (let n = 0; n < K.length; n++) {
-    sinKU.push(new Float32Array(W));
-    cosKU.push(new Float32Array(W));
-    for (let x = 0; x < W; x++) {
-      const a = K[n] * (x / W) * Math.PI * 2;
-      sinKU[n][x] = Math.sin(a);
-      cosKU[n][x] = Math.cos(a);
-    }
-  }
-  const sinMV = [], cosMV = [];
-  for (let n = 0; n < Mv.length; n++) {
-    sinMV.push(new Float32Array(H));
-    cosMV.push(new Float32Array(H));
-    for (let y = 0; y < H; y++) {
-      const a = Mv[n] * (y / H) * Math.PI * 2;
-      sinMV[n][y] = Math.sin(a);
-      cosMV[n][y] = Math.cos(a);
-    }
-  }
-
-  // Latitude weight: full effect around the equator, nothing at either pole.
-  const wLat = new Float32Array(H);
-  for (let y = 0; y < H; y++) {
-    const sl = Math.sin((y / H) * Math.PI);
-    wLat[y] = sl * sl;
-  }
-
-  for (let y = 0; y < H; y++) {
-    const w = wLat[y];
-    for (let x = 0; x < W; x++) {
-      let d = 0;
-      for (let n = 0; n < K.length; n++) {
-        d += AMP[n] * (sinKU[n][x] * cosMV[n][y] + cosKU[n][x] * sinMV[n][y]);
-      }
-      d *= w;
-
-      // Sampled with a linear blend between the two neighbouring latitudes, or
-      // the warp would stair-step and put a visible contour on every belt.
-      const fy = Math.min(H - 1.001, Math.max(0, y + d));
-      const y0 = fy | 0;
-      const f = fy - y0;
-      const i0 = y0 * 4, i1 = (y0 + 1) * 4;
-
-      // Fine zonal streaking, following the warp rather than cutting across
-      // it, so it reads as flow within a belt instead of as scratches.
-      const sh = 1 + 0.055 * w * Math.sin(fy * 1.15 + d * 0.6);
-
-      const o = (y * W + x) * 4;
-      out[o]     = Math.min(255, (lut[i0]     + (lut[i1]     - lut[i0])     * f) * sh);
-      out[o + 1] = Math.min(255, (lut[i0 + 1] + (lut[i1 + 1] - lut[i0 + 1]) * f) * sh);
-      out[o + 2] = Math.min(255, (lut[i0 + 2] + (lut[i1 + 2] - lut[i0 + 2]) * f) * sh);
-      out[o + 3] = 255;
-    }
-  }
-  g.putImageData(img, 0, 0);
-
-  /*
-   * Storms. A handful of soft ovals sitting in the belts, which are the one
-   * feature big enough to serve as a landmark: a pilot who can see the same
-   * oval off the port bow knows they are pointing the same way as last time.
-   * Kept off the poles and off the seam, and any that stray near the left or
-   * right edge are drawn a second time a full turn away so they wrap cleanly.
-   */
-  const storms = [
-    [0.14, 0.34, 86, 34, '#fff4d8', 0.72], [0.42, 0.52, 122, 38, '#6d3410', 0.66],
-    [0.63, 0.29, 70, 28, '#fffaea', 0.62], [0.78, 0.62, 104, 34, '#4e260c', 0.62],
-    [0.29, 0.68, 78, 26, '#d8974c', 0.52], [0.90, 0.44, 64, 26, '#ffeec4', 0.58]
-  ];
-  for (let i = 0; i < storms.length; i++) {
-    const [fx, fv, rx, ry, col, alpha] = storms[i];
-    for (let pass = -1; pass <= 1; pass++) {
-      const cx = fx * W + pass * W;
-      if (cx < -rx * 2 || cx > W + rx * 2) continue;
-      const cy = fv * H;
-      g.save();
-      g.translate(cx, cy);
-      g.scale(1, ry / rx);
-      const rg = g.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
-      rg.addColorStop(0, col);
-      rg.addColorStop(0.55, col);
-      rg.addColorStop(1, 'rgba(0,0,0,0)');
-      g.globalAlpha = alpha;
-      g.fillStyle = rg;
-      g.beginPath();
-      g.arc(0, 0, rx, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-    }
-  }
-  g.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  /*
-   * The default flip is the RIGHT one here, which is worth a note because it
-   * reads backwards. A sphere's v runs 0 at the bottom pole to 1 at the top,
-   * and the default flip puts the first row of the canvas at v = 1. So the
-   * top of the table above ends up overhead, which is what it says it is.
-   * Turning the flip off puts the bright haze under the keel and the depths
-   * over the canopy, and a pilot pitching up flies into the dark.
-   */
-
-  return tex;
 }
 
 function sunTexture() {
@@ -300,7 +133,8 @@ export function skyDebug() {
   return {
     backdrop, giant, veil, veilShell, fogDirected,
     fogAnchorsPresent: fogAnchorsPresent(),
-    drift, decks: decksShowing(), deckHeight, deckBelow, deckCover, deckDensity, keepClear,
+    drift, shift, decks: decksShowing(), deckHeight, deckBelow, deckCover, deckDensity,
+    deckThreshold, keepClear, shared, airAt,
     formations: formationDebug(),
     moteOffset, moteCount
   };
@@ -325,7 +159,7 @@ export function buildSky() {
 
   const tier = skyTier === 'lite' ? 'lite' : 'full';
 
-  shared.uNoise.value = noiseTexture(bakeNoise(SKY.seed));
+  shared.uNoise.value = noiseTexture(bakeNoise(SKY.seed), SKY.tiers[tier].sharp);
   shared.uSunDir.value.set(SKY.sunPos.x, SKY.sunPos.y, SKY.sunPos.z).normalize();
   hazeOut(fogBase);
 
@@ -334,7 +168,7 @@ export function buildSky() {
   backdrop = new THREE.Group();
   scene.add(backdrop);
 
-  giant = makeDome(paintBands());
+  giant = makeDome();
   backdrop.add(giant);
 
   const sun = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -353,8 +187,9 @@ export function buildSky() {
   backdrop.add(sun);
 
   /*
-   * Drawn back to front by hand: the storm heads on the horizon, then the two
-   * decks, then the cloud standing on them, then the motes at the lens. None
+   * Drawn back to front by hand: the storm heads on the horizon, then the
+   * decks, then the far banks lying on them, then the cloud standing round
+   * her, then the motes at the lens. None
    * of them writes depth, so the order they are painted in is the order they
    * are seen in, and each is far enough from the next for that to be true.
    * They go on the SCENE, never on `world`, which is emptied between legs.
@@ -364,6 +199,7 @@ export function buildSky() {
   const sheets = buildDecks(tier);
   for (let i = 0; i < sheets.length; i++) scene.add(sheets[i]);
   scene.add(layers[1]);
+  scene.add(layers[2]);
   scene.add(buildMotes(tier));
 
   /*
@@ -402,16 +238,17 @@ export function buildSky() {
  * on it.
  */
 function cloudDepth() {
-  const k = deckBelow(EYE.y);
-  const fx = EYE.x - drift.x, fz = EYE.z - drift.y;
+  const y = EYE.y - shift.y;
+  const k = deckBelow(y);
+  const fx = EYE.x - shift.x, fz = EYE.z - shift.z;
   let depth = 0;
   for (let i = 0; i < 2; i++) {
-    const off = Math.abs(EYE.y - deckHeight(k + i));
+    const off = Math.abs(y - deckHeight(k + i));
     if (off < SKY.deck.thickness) {
       depth = Math.max(depth, (1 - off / SKY.deck.thickness) * deckCover(fx, fz, k + i));
     }
   }
-  // And never at the buoy or the dock, where the cloud itself is kept off.
+  // And never at a dock, where the cloud itself is kept off.
   return Math.max(depth, formationVeil(EYE)) * keepClear(EYE.x, EYE.y, EYE.z, 0);
 }
 
@@ -427,22 +264,24 @@ export function updateSky(dt, flying, speedFrac) {
   syncEye();
   shared.uTime.value += dt;
   advanceWind(dt);
+  placeWeather();
 
   // The far distance keeps the VIEWER company but never turns with her.
   if (backdrop) backdrop.position.copy(EYE);
-  if (giant && SKY.spinRate) {
-    giant.material.uniforms.uSpin.value += dt * SKY.spinRate / (Math.PI * 2);
-  }
 
-  // Clear air over the buoy always, and over the dock while there is a leg
-  // to end at it. See `keepClear` in sky/field.js.
-  shared.uKeepA.value.set(0, 0, 0, SKY.keepClear.buoy);
-  const leg = currentLeg();
-  if (leg && leg.dest) {
-    shared.uKeepB.value.set(leg.dest.x, leg.dest.y, leg.dest.z, SKY.keepClear.dock);
-  } else {
-    shared.uKeepB.value.w = 0;
-  }
+  // Clear air at whichever docks are near, whether or not she is bound there.
+  clearTheDocks(EYE);
+
+  // The high ceiling goes by overhead, very slowly, as she crosses under it.
+  shared.uUnderRoof.value.set(EYE.x + origin.x, EYE.z + origin.z)
+    .multiplyScalar(1 / SKY.ceiling.height);
+
+  // The colour of the air where she is on the planet.
+  const tint = shared.uTint.value;
+  airAt(EYE.x + origin.x, EYE.y + origin.y, EYE.z + origin.z, fogBase, tint);
+  shared.uLit.value.copy(LIT).multiply(tint);
+  shared.uShade.value.copy(SHADE).multiply(tint);
+  shared.uUnder.value.copy(UNDER).multiply(tint);
 
   updateDecks(EYE);
   updateFormations(EYE, reduceMotion);
@@ -462,6 +301,8 @@ export function updateSky(dt, flying, speedFrac) {
   scratch.copy(fogBase).lerp(fogCloud, veil * SKY.veil.fogTint);
   if (scene && scene.fog) scene.fog.color.copy(scratch);
   hazeOut(scratch);
+  shared.uHorizonOut.value.copy(HORIZON).multiply(tint).lerp(scratch, SKY.air.lineLean)
+    .convertLinearToSRGB();
 
   // Her way through the air, from the pose and not from how far the eye
   // moved: on arrival the eye jumps a whole leg in one frame.

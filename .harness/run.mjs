@@ -2,7 +2,7 @@ import { flyLeg, M, reset, world } from './sim.bundle.mjs';
 
 const N = Number(process.argv[2] || 300);
 const dtModes = ['fuzz', 'slow', 'fast'];
-let crashes = 0, kidsBad = 0, totSecs = 0;
+let towed = 0, crashes = 0, kidsBad = 0, totSecs = 0;
 const bossWindows = [];
 let legsWithBoss = 0;
 
@@ -18,7 +18,8 @@ for (let i = 0; i < N; i++) {
     ore: (i % 3) * 8,
     view: i % 2 ? 'cockpit' : 'chase'
   });
-  if (r.crashed) crashes++;
+  if (r.capped) towed++;
+  else if (r.crashed) crashes++;
   if (r.kids !== 0) kidsBad++;
   totSecs += r.secs;
   if (r.trace.bossOn >= 0) {
@@ -31,7 +32,7 @@ const g = M['spawn:grabber'] || 0;
 const p = (k) => (M[k] || 0);
 const per = (k) => (p(k) / N).toFixed(2);
 
-console.log(`legs ${N}  aborts ${crashes}  leaked-children-legs ${kidsBad}  mean leg ${(totSecs / N).toFixed(1)}s`);
+console.log(`legs ${N}  towed ${towed}  aborts ${crashes}  leaked-children-legs ${kidsBad}  mean leg ${(totSecs / N).toFixed(1)}s`);
 console.log(`GRABBER  spawned ${g} (${(g / N).toFixed(2)}/leg)  latched ${p('ev:grabber:latch')} (${per('ev:grabber:latch')}/leg)  latch rate ${g ? (100 * p('ev:grabber:latch') / g).toFixed(1) : 0}%`);
 console.log(`         stole ${p('ev:grabber:steal')}  shookOff ${p('ev:grabber:shakeoff')}`);
 console.log(`BARGE   spawned ${p('spawn:barge')}  killed ${p('die:barge')}  fled ${p('escape:barge')}  legsWithBoss ${legsWithBoss}  mean window ${bossWindows.length ? (bossWindows.reduce((a, b) => a + b, 0) / bossWindows.length).toFixed(1) : 'n/a'}s`);

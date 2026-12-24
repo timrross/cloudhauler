@@ -67,6 +67,16 @@ export function resetPose() {
 }
 
 /**
+ * Point her, level, at a compass bearing. Called on cast off, so the place she
+ * is bound for is dead ahead when the glass clears.
+ * @param {number} bearing radians clockwise from north, as in nav.js
+ */
+export function faceShip(bearing) {
+  shipQuat.setFromAxisAngle(UP, -bearing);
+  refresh();
+}
+
+/**
  * Swing the nose.
  *
  * Applied in her OWN frame rather than the world's, which is what makes this

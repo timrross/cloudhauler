@@ -47,6 +47,7 @@ import { leg, startWave, waveCleared } from './leg.js';
 import { readSteering, readFire, readBeam, readBeamHeld, readLook, readThrottle } from './input.js';
 import { shipPos, shipQuat, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip, levelShip } from './pose.js';
 import { updateNav } from './nav.js';
+import { nearestTo } from './places.js';
 
 /**
  * How fast she is swinging: yaw and pitch, radians per second.
@@ -137,7 +138,11 @@ export function stepFlight(dt, t) {
   // The dock is a place. How far it is now is simply how far apart the two
   // points are, which is why turning away from it makes it further off with
   // no code anywhere to say so.
-  leg.toGo = shipPos.distanceTo(leg.dest);
+  leg.toGo = leg.dest ? shipPos.distanceTo(leg.dest) : Infinity;
+  const nearest = nearestTo(shipPos);
+  leg.near = nearest.name;
+  leg.nearGap = nearest.gap;
+  if (!leg.away && (leg.near !== leg.from || leg.nearGap > LEG.leaveBeyond)) leg.away = true;
   // Heading, height and the bearing to steer for, worked out once here so the
   // flat HUD and the brass in the cabin read the same figures.
   updateNav(leg.dest, speed);
@@ -163,9 +168,13 @@ export function stepFlight(dt, t) {
   // had their few seconds of quiet run in. Without that tail the frame that
   // clears the last wave is also the frame that ends the leg, so the toast and
   // the ledger land together and anything flying away vanishes instead.
-  // First time she reaches the berth, note when. Latched: having been there
-  // is a fact about the run and stays true even if she sails on past.
-  if (leg.toGo <= LEG.arriveWithin && leg.arrivedAt < 0) leg.arrivedAt = leg.t;
+  // ANY berth, not only the one she set a course for: a dock is a dock, and
+  // she is welcome at all of them. First time she reaches one, note when.
+  // Latched: having been there stays true even if she sails on past.
+  if (leg.away && leg.nearGap <= LEG.arriveWithin && leg.arrivedAt < 0) {
+    leg.arrivedAt = leg.t;
+    leg.arrived = leg.near;
+  }
 
   /*
    * GETTING THERE IS ARRIVING. Nothing else has a vote.
@@ -186,24 +195,20 @@ export function stepFlight(dt, t) {
     return;
   }
 
-  /*
-   * Nothing may leave a child flying forever. She can point the nose at open
-   * sky and never arrive, so the run is called in wherever she is once this
-   * runs out.
-   *
-   * Called in as a TURN BACK, not as a delivery. This used to end the leg the
-   * same way arriving does, which paid the contract in full, closed it, and
-   * counted the run, all without the ship ever having gone near the berth. A
-   * player who flew away from the dock for seven minutes got exactly what a
-   * player who flew to it got, which makes the destination scenery. Since
-   * `arrivedAt` is latched the moment she first touches the berth, having been
-   * there at any point in the run still counts; this only catches a ship that
-   * genuinely never made it.
-   */
-  if (leg.t >= LEG.maxSeconds) {
-    leg.timedOut = true;
-    end(true);
-  }
+}
+
+/**
+ * Call for a tow: the trip is over and she is back at the berth she left, with
+ * everything she was carrying. Nothing else ends a trip but a berth or a
+ * wreck, so this is the way home for a pilot who is lost or has had enough.
+ *
+ * @returns {boolean} false if she is not flying
+ */
+export function callTow() {
+  if (!leg || leg.arrivedAt >= 0) return false;
+  leg.towed = true;
+  end(true);
+  return true;
 }
 
 /* ============================================================
@@ -664,7 +669,7 @@ function scheduleWaves(dt) {
   // No wave may be launched once the dock is in reach, or the run cannot end.
   // Nothing new is launched once the dock is close. A wave that arrives with
   // her would be spawning hostiles into the berth she is about to moor in.
-  if (leg.active || leg.wave >= leg.maxWaves || leg.toGo <= LEG.noWavesWithin) return;
+  if (leg.active || leg.wave >= leg.maxWaves || leg.nearGap <= LEG.noWavesWithin) return;
 
   const before = leg.countdown;
   leg.countdown -= dt;

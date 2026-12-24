@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { scene, camera } from '../src/scene/setup.js';
 import * as P from '../src/flight/pose.js';
 import * as D from '../src/data.js';
+import { origin, setOrigin } from '../src/flight/places.js';
 import { buildSky, updateSky, skyDebug } from '../src/scene/sky.js';
 
 /*
@@ -18,4 +19,4 @@ import { buildSky, updateSky, skyDebug } from '../src/scene/sky.js';
  * file used to go looking for them by shape, which meant the check had an
  * opinion about how a cloud was built and broke the day that changed.
  */
-export { THREE, scene, camera, P, D, buildSky, updateSky, skyDebug };
+export { THREE, scene, camera, P, D, origin, setOrigin, buildSky, updateSky, skyDebug };

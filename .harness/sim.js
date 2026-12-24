@@ -19,6 +19,7 @@ const E = await import('../src/scene/entities.js');
 const I = await import('../src/flight/input.js');
 const { world } = await import('../src/scene/setup.js');
 const P = await import('../src/flight/pose.js');
+const PL = await import('../src/flight/places.js');
 /*
  * The copy of three the GAME is using. The bundle inlines its own, so a check
  * that imports 'three' for itself is holding a different set of classes and
@@ -65,6 +66,8 @@ watchLeg();
 const BOT_ORE_PER_LEG = 6;
 /** And how long into a leg it goes on looking for ore, seconds. */
 const BOT_MINES_UNTIL = 150;
+/** How long the bot flies before it calls for a tow, seconds. */
+const BOT_CALLS_TOW = 600;
 
 /* ---- a bot that plays roughly like a child: chase the nearest thing, hold fire ---- */
 function bot(rng, skill) {
@@ -95,7 +98,10 @@ function bot(rng, skill) {
    * A pilot detours; so does this. Only for ore that is roughly ahead and not
    * far, so it never wanders off and forgets the run.
    */
-  let mark = L.dest;
+  // With no course set it makes for whatever dock is nearest that is not the
+  // one it has just left.
+  let mark = L.dest || PL.berthOf(PL.nearestTo(P.shipPos, L.from).name);
+  const berth = mark;
   // Only while there is room for it. The beam leaves a chunk whole when the
   // hold is full, so a bot that went on steering for ore it could not take
   // drew up in front of the first chunk after filling up and sat there until
@@ -144,7 +150,7 @@ function bot(rng, skill) {
   // bow wants D. Getting this backwards flies her away from the dock.
   // Tighter when lining up a chunk than when merely heading for the dock: the
   // dock is a barn door and a chunk is not.
-  const tol = mark === L.dest ? 0.05 : 0.02;
+  const tol = mark === berth ? 0.05 : 0.02;
   // Lead with the turn she already has on, or a bang bang helm on a ship with
   // momentum simply oscillates across the mark and never settles on it.
   const lead = 0.22;
@@ -221,7 +227,11 @@ export function flyLeg(o) {
   S.runs = o.runs || 0;
   for (const k of D.ORE_KEYS) S.ore[k] = o.ore || 0;
   if (o.goods) for (const k of Object.keys(o.goods)) S.goods[k] = o.goods[k];
-  S.mission = o.mission || { good: 'valve', qty: 1, station: 'Vaneport', pay: 50 };
+  // Moored at `at`, bound for `to`. With `to` null she is out for a look round.
+  S.at = o.at || D.START.at;
+  const to = o.to === undefined ? (o.mission ? o.mission.station : 'Vaneport') : o.to;
+  S.mission = o.mission || (to ? { good: 'valve', qty: 1, station: to, pay: 50 } : null);
+  S.course = to;
 
   // You can only lose the contract crate if you cast off carrying it. Without
   // this the empty hold scenarios reported every leg as a lost crate, which
@@ -236,20 +246,9 @@ export function flyLeg(o) {
   let t = 0, frames = 0, stopped = false;
   const trace = { bossOn: -1, bossReady: -1, bossGone: -1, litFrames: 0, rockFrames: 0 };
 
-  /*
-   * The harness gives up on a leg by the CLOCK, not by counting frames.
-   *
-   * It used to stop at twenty thousand frames. At the fast frame rate that is
-   * a hundred and sixty-seven seconds, and the game's own safety valve does
-   * not call a run in until LEG.maxSeconds, which is four hundred and twenty.
-   * So a clumsy bot that missed the berth on its first pass and went round
-   * again was abandoned by the harness long before the game had any chance to
-   * end the run itself, and the trial that exists to prove every leg ENDS was
-   * really only proving that most legs are short. A little past the valve is
-   * the right place to give up: anything still flying then is a leg the game
-   * genuinely failed to finish.
-   */
-  const giveUpAt = D.LEG.maxSeconds + 20;
+  // Given up on by the CLOCK, not by counting frames, or a leg flown at the
+  // fast frame rate would be cut off long before a slow one.
+  const giveUpAt = o.giveUpAt || BOT_CALLS_TOW;
   while (ended === null && t < giveUpAt) {
     let dt;
     if (o.dtMode === 'slow') dt = 0.05;
@@ -279,12 +278,16 @@ export function flyLeg(o) {
 
   const missionShort = sailedWithMission && S.goods[S.mission.good] < S.mission.qty;
   // Left standing on purpose when the caller asked to stop mid air.
+  // Nothing in the game ends a trip that goes nowhere. The pilot does, with a
+  // tow, so that is what a bot that has run out of patience calls for.
+  const gaveUp = ended === null && !stopped;
+  if (gaveUp && o.tow !== false) U.callTow();
   const res = (stopped && o.keepLeg) ? null : endLeg(!!ended);
   Math.random = realRandom;
   return {
     crashed: !!ended, stopped, frames, secs: t, trace,
     /** true if the harness gave up on a leg the game never ended */
-    capped: ended === null && !stopped,
+    capped: gaveUp,
     kids: world.children.length, res, missionShort
   };
 }
@@ -294,6 +297,7 @@ export { reset, world, E, D, S, U, BUS };
 export const L = await import('../src/flight/leg.js');
 export function setEnd(fn) { U.setLegEndHandler(fn); }
 export const KEYS = I.keys;
+export const HANDS = I;
 
 /**
  * Persistence and the economy, for `check.mjs`.
@@ -306,8 +310,13 @@ export const KEYS = I.keys;
  *  drives. Importing pose.js separately gets a second copy whose ship never
  *  moves, which quietly invalidates every measurement taken from it. */
 export const POSE = P;
+/** Where the stations are, and the scene's zero, from the same instance. */
+export const PLACE = PL;
+export const CHART = await import('../src/ui/chart.js');
 /** The compass and altimeter figures, from the same instance the sim drives. */
 export const NAVMOD = await import('../src/flight/nav.js');
+/** What the marker, the plate and the flat HUD say about the way there. */
+export const GUIDE = await import('../src/flight/guide.js');
 
 export const SAVE = await import('../src/save.js');
 export const ECON = await import('../src/economy.js');

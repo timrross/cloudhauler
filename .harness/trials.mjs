@@ -1,8 +1,11 @@
 /* Targeted trials. Each one drives the real modules and asserts a fact. */
-import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, POSE, NAVMOD } from './sim.bundle.mjs';
+import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, POSE, NAVMOD, PLACE, CHART, HANDS, GUIDE } from './sim.bundle.mjs';
 const hands = () => { for (const k of Object.keys(KEYS)) KEYS[k] = false; };
 
 let fails = 0;
+/** Moored at the first dock with no course set, so she casts off facing north. */
+function moorHome() { S.at = 'Cinder Dock'; S.course = null; }
+
 const ok = (name, cond, extra) => {
   if (!cond) fails++;
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
@@ -28,7 +31,7 @@ const ok = (name, cond, extra) => {
   st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
 
   U.resetFlight();
-  L.startLeg();
+  moorHome(); L.startLeg();
   const g = E.spawnFoe('grabber');
   L.leg.alive = 1; L.leg.active = true; L.leg.total = 1;
   g.userData.latched = D.FOES.grabber.latchSeconds;
@@ -65,7 +68,7 @@ const ok = (name, cond, extra) => {
   st.goods.valve = 1;     // a spare, and the cheapest
   st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
 
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   const g = E.spawnFoe('grabber');
   L.leg.alive = 1; L.leg.active = true; L.leg.total = 1;
   g.userData.latched = D.FOES.grabber.latchSeconds;
@@ -95,7 +98,7 @@ const ok = (name, cond, extra) => {
   st.goods.coil = 1;
   st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
 
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   const g = E.spawnFoe('grabber');
   L.leg.alive = 1; L.leg.active = true; L.leg.total = 1;
   g.userData.latched = D.FOES.grabber.latchSeconds;
@@ -119,7 +122,7 @@ const ok = (name, cond, extra) => {
   let litTrue = 0, litFalse = 0;
   for (let off = 0; off <= 6.0; off += 0.1) {
     st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-    U.resetFlight(); L.startLeg();
+    U.resetFlight(); moorHome(); L.startLeg();
     // Chunks hang still in the atmosphere and SHE flies at them, so the sweep
     // has to have the engines open or she never reaches it. The arrows are the
     // throttle now; W and S are the helm.
@@ -161,7 +164,7 @@ const ok = (name, cond, extra) => {
   ]) {
     st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999; st.hold = 999;
     for (const k of D.ORE_KEYS) st.ore[k] = 0;
-    U.resetFlight(); L.startLeg();
+    U.resetFlight(); moorHome(); L.startLeg();
     L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
 
     let got = null;
@@ -189,7 +192,7 @@ const ok = (name, cond, extra) => {
   setEnd(() => {});
 
   st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
   L.currentLeg().rockTimer = 1e9;
 
@@ -234,7 +237,7 @@ const ok = (name, cond, extra) => {
   setEnd(() => {});
 
   st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
   L.currentLeg().rockTimer = 1e9;
 
@@ -265,7 +268,7 @@ const ok = (name, cond, extra) => {
    */
   const tryToShoot = (dir) => {
     st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-    U.resetFlight(); L.startLeg();
+    U.resetFlight(); moorHome(); L.startLeg();
     L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
     L.currentLeg().rockTimer = 1e9;
     for (const b of [...E.bolts]) E.despawn(b);
@@ -330,7 +333,7 @@ const ok = (name, cond, extra) => {
 
   for (let run = 0; run < 60; run++) {
     st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-    U.resetFlight(); L.startLeg();
+    U.resetFlight(); moorHome(); L.startLeg();
     // A wave is "up" with one hostile in it, so nothing else is launched.
     L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
     L.currentLeg().rockTimer = 1e9;
@@ -369,7 +372,7 @@ const ok = (name, cond, extra) => {
   const st = S; hands();
   setEnd(() => {});
   st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
   L.currentLeg().rockTimer = 1e9;
 
@@ -403,7 +406,7 @@ const ok = (name, cond, extra) => {
 
   // Two bolts arriving together, as a barge's salvo does.
   st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
   L.currentLeg().rockTimer = 1e9;
   let blows = 0;
@@ -491,32 +494,24 @@ const ok = (name, cond, extra) => {
   KEYS.d = false;
   const aborts = S.stats.aborts;
 
-  ok('a ship that never reaches the berth still ends her run',
-    wandered.secs >= D.LEG.maxSeconds - 1,
-    `${wandered.secs.toFixed(0)}s, valve at ${D.LEG.maxSeconds}s`);
-  ok('and it is called in as a turn back, not a delivery',
-    wandered.crashed === true);
+  ok('nothing ends a trip but a berth, a wreck or a tow', wandered.capped,
+    `${wandered.secs.toFixed(0)}s`);
+  ok('and a tow puts her back where she cast off', S.at === 'Cinder Dock' && wandered.res.station === 'Cinder Dock', S.at);
   ok('so the contract is still owed',
     S.goods.valve === 1 && S.scrip === 0,
     `valve=${S.goods.valve} scrip=${S.scrip}`);
   ok('and the run is not counted', S.runs === 0, `runs=${S.runs}`);
 
-  /*
-   * Taking too long is not a wreck. Running the safety valve through the abort
-   * path made it one: it stamped RUN ABORTED, jettisoned half the hold and
-   * cut the hull back to the limp home floor, which punishes a child for
-   * exploring the one thing the open sky is inviting them to explore. Missing
-   * the delivery is the whole of the penalty.
-   */
+  // A tow is not a wreck. The way back is the whole of the price of it.
   const ore = D.ORE_KEYS.reduce((a, k) => a + S.ore[k], 0);
-  ok('turning back is not a wreck, so the hold comes home', ore === 27, `ore=${ore}`);
+  ok('a tow is not a wreck, so the hold comes home', ore === 27, `ore=${ore}`);
   ok('and the hull is not cut back to the limp home floor',
     S.hull === S.hullMax, `${S.hull}/${S.hullMax}`);
   ok('and it is not counted against her as an abort', S.stats.aborts === aborts,
     `aborts went ${aborts} -> ${S.stats.aborts}`);
   // The screen only has the result object to go on, so the flag has to reach it.
   ok('and the arrival screen is told, so it can say so',
-    wandered.res && wandered.res.turnedBack === true);
+    wandered.res && wandered.res.towed === true);
 }
 
 /* ---- 8c. THE LEDGER MUST NOT CONTRADICT ITSELF ---- */
@@ -537,24 +532,102 @@ const ok = (name, cond, extra) => {
   ok('it is not a delivery', full.res.delivered === false);
   ok('but the screen is told there is ore aboard, so it cannot say EMPTY',
     full.res.oreAboard > 0, `oreAboard=${full.res.oreAboard}`);
-  ok('and it is not a turn back either', full.res.turnedBack === false);
+  ok('and it is not a tow either', full.res.towed === false);
+  ok('and the contract is still hers', S.mission && S.mission.good === 'coil');
 }
 
 /* ---- 8b. ...and flying it properly still pays ---- */
 {
   reset();
   const flown = flyLeg({
-    seed: 424242, dtMode: 'slow', fire: false,
+    seed: 424242, dtMode: 'slow',
     goods: { valve: 1 },
     mission: { good: 'valve', qty: 1, station: 'Vaneport', pay: 50 }
   });
 
-  ok('flying the same leg straight arrives well inside the valve',
-    flown.crashed === false && flown.secs < D.LEG.maxSeconds,
-    `${flown.secs.toFixed(0)}s`);
+  ok('flying to the dock gets there', flown.crashed === false && !flown.capped, `${flown.secs.toFixed(0)}s`);
+  ok('and that is where she is moored now', S.at === 'Vaneport' && S.visited.includes('Vaneport'), S.at);
+  ok('with no course left over', S.course === null, `${S.course}`);
+  ok('and a board of jobs for somewhere else', S.jobs.length === D.JOBS.count && S.jobs.every(j => j.station !== 'Vaneport'));
   ok('and that one does pay', S.scrip === 50 && S.goods.valve === 0,
     `scrip=${S.scrip} valve=${S.goods.valve}`);
   ok('and is counted as a run', S.runs === 1, `runs=${S.runs}`);
+}
+
+/* ---- 8d. AN OPEN SKY: any dock, any course, or none ---- */
+{
+  reset();
+  const names = D.STATIONS;
+  const away = [];
+  for (const a of names) {
+    const gaps = names.filter(b => b !== a).map(b => PLACE.gapBetween(a, b)).sort((x, y) => x - y);
+    away.push(gaps);
+    const step = ((D.PLACES[a].y % D.SKY.cloudLayerGap) + D.SKY.cloudLayerGap) % D.SKY.cloudLayerGap;
+    ok(`${a} is moored in clear air`, step < 30 || step > D.SKY.cloudLayerGap - 30, `${step}`);
+  }
+  ok('no two docks are on top of each other', away.every(g => g[0] > 1500), away.map(g => g[0].toFixed(0)).join(' '));
+  ok('every dock has another within about a minute and a half', away.every(g => g[0] < 95 * D.LEG.forwardSpeed));
+
+  let there = 0, tried = 0;
+  for (const a of names) for (const b of names) {
+    if (a === b) continue;
+    tried++;
+    const r = flyLeg({ seed: 7000 + tried, dtMode: 'slow', at: a, to: b, hullMax: 50 });
+    if (!r.crashed && S.at === b) there++;
+  }
+  ok('every dock can be flown to from every other', there === tried, `${there}/${tried}`);
+
+  const roam = flyLeg({ seed: 5, dtMode: 'slow', to: null });
+  ok('with no course set she can still cast off, and moor somewhere',
+    !roam.crashed && S.at !== 'Cinder Dock', S.at);
+
+  // Halfway to one dock, a change of mind.
+  let turned = false;
+  const swap = flyLeg({
+    seed: 6, dtMode: 'slow', to: 'Vaneport', goods: { valve: 1 },
+    onFrame: l => { if (!turned && l.t > 20) { turned = true; L.setCourse('Kettle Bay'); } return false; }
+  });
+  ok('the course can be changed in the air', !swap.crashed && S.at === 'Kettle Bay', S.at);
+  ok('and the wrong dock does not pay the contract', S.scrip === 0 && S.mission && S.mission.station === 'Vaneport');
+  ok('which is still where she is steered for next', S.course === 'Vaneport', `${S.course}`);
+
+  // At the right dock without the crates: made on the deck, handed over there.
+  S.at = 'Vaneport';
+  S.goods.valve = 0;
+  ok('nothing is signed for without the crates', L.deliverHere() === null && !!S.mission);
+  S.goods.valve = 1;
+  ok('and with them made on the deck, it is', !!L.deliverHere() && S.scrip > 0 && !S.mission && S.at === 'Vaneport');
+}
+
+/* ---- WHAT THE CHART SAYS ABOUT A DOCK ---- */
+{
+  const said = n => CHART.stationRows(n).map(r => r.text).join('; ');
+  hands(); setEnd(() => {}); moorHome();
+  S.mode = 'dock'; S.visited = ['Cinder Dock'];
+  ok('the chart knows where she is moored', said('Cinder Dock') === 'You are moored here', said('Cinder Dock'));
+  // 400 across, 2500 north and 300 up is 2550 units, which is 75 seconds at 34.
+  ok('and how far, how long and how high another dock is',
+    said('Vaneport') === '2.5 km, 1 min 15 s; 300 m higher; new to you', said('Vaneport'));
+  S.visited.push('Vaneport');
+  ok('and that she has been there', said('Vaneport').endsWith('been there'));
+  ok('times read as a person would say them',
+    CHART.timeText(0) === '5 s' && CHART.timeText(34 * 58) === '1 min' && CHART.timeText(34 * 134) === '2 min 15 s',
+    [0, 34 * 58, 34 * 134].map(CHART.timeText).join(' / '));
+
+  // Cast off from somewhere that is not the middle of the chart, and move.
+  S.at = 'Vaneport'; S.course = null; S.mode = 'flight';
+  U.resetFlight(); L.startLeg();
+  ok('in the air it measures from where she is on the planet', CHART.howFar('Vaneport') < 1 && Math.abs(CHART.howFar('Cinder Dock') - 2549.5) < 1,
+    `${CHART.howFar('Vaneport')} ${CHART.howFar('Cinder Dock')}`);
+  POSE.shipPos.set(0, -300, 0);
+  ok('and how high from there too', said('Cinder Dock').includes('level') && said('Vaneport').includes('300 m higher'), said('Vaneport'));
+
+  // Hands off her while the chart is up, whatever was being held.
+  KEYS.w = true;
+  HANDS.holdHands(true);
+  ok('opening the chart lets go of the helm', HANDS.readSteering().ay === 0 && !HANDS.readFire());
+  HANDS.holdHands(false);
+  L.endLeg(false); moorHome();
 }
 
 /* ---- TWO TOOLS: THE GUN BREAKS ORE AND WASTES IT, THE BEAM BREAKS IT AND GATHERS IT ---- */
@@ -571,7 +644,7 @@ const ok = (name, cond, extra) => {
     hands(); setEnd(() => {});
     st.mode = 'flight'; st.view = 'chase'; st.hull = 9999; st.hullMax = 9999; st.hold = 36;
     for (const k of D.ORE_KEYS) st.ore[k] = 0;
-    U.resetFlight(); L.startLeg();
+    U.resetFlight(); moorHome(); L.startLeg();
     L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
     L.currentLeg().rockTimer = 1e9;
     for (let i = E.rocks.length - 1; i >= 0; i--) { E.despawn(E.rocks[i]); E.rocks.splice(i, 1); }
@@ -773,7 +846,7 @@ const ok = (name, cond, extra) => {
   const st = S; hands();
   setEnd(() => {});
   st.mode = 'flight'; st.hull = 9999; st.hullMax = 9999;
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   L.leg.active = true; L.leg.alive = 1; L.leg.total = 1;
   L.currentLeg().rockTimer = 1e9;
 
@@ -818,7 +891,8 @@ const ok = (name, cond, extra) => {
   const { nav, updateNav } = NAVMOD;
   const deg = r => r * 180 / Math.PI;
   const near = (a, b, tol) => Math.abs(a - b) <= (tol || 0.01);
-  const dock = { x: 0, y: 0, z: -D.LEG.distance };
+  PLACE.setOrigin('Cinder Dock');
+  const dock = { x: 0, y: 0, z: -2600 };
 
   // Cast off: nose down the run, dock dead ahead.
   POSE.resetPose();
@@ -874,6 +948,50 @@ const ok = (name, cond, extra) => {
   ok('dead over the dock the bearing is still a number', Number.isFinite(nav.dockOff));
   ok('and height is read off the buoy', nav.altitude === D.NAV.altitudeDatum + 40, `${nav.altitude}`);
   POSE.resetPose();
+}
+
+/* ---- WHAT THE INSTRUMENTS SAY ABOUT THE WAY THERE ---- */
+{
+  const { readGuide, distanceWords, climbWords, whereWords } = GUIDE;
+  const says = leg => { const g = readGuide(leg); return [g.name, distanceWords(g.gap), climbWords(g.up)].join(' ').trim(); };
+  S.at = 'Cinder Dock'; S.course = null; S.mode = 'flight';
+  U.resetFlight();
+  L.startLeg();
+  let leg = L.currentLeg();
+  ok('with no course the guide names the nearest dock', !readGuide(leg).bound && says(leg) === 'Cinder Dock 0 m', says(leg));
+  ok('and never says infinity', !/Inf|NaN|null|undefined/.test(says(leg) + distanceWords(Infinity) + distanceWords(NaN) + climbWords(NaN)));
+  L.setCourse('Vaneport');
+  ok('a course set in flight changes it at once', readGuide(leg).bound && says(leg) === 'Vaneport 2.5 km \u25B2 CLIMB 300 m', says(leg));
+  L.setCourse('Low Hollow');
+  ok('and a dock below her says to dive', says(leg) === 'Low Hollow 2.2 km \u25BC DIVE 300 m', says(leg));
+  L.setCourse('Kettle Bay');
+  ok('one at about her height says neither', climbWords(readGuide(leg).up) === '', says(leg));
+  ok('level with a berth is inside where she moors', D.WAYPOINT.levelWithin < D.LEG.arriveWithin);
+
+  // Called out truly, from whichever way she comes.
+  const berth = PLACE.berthOf('Vaneport');
+  const called = [];
+  for (const [from, turn, up, want] of [
+    [0, 0, 0, 'DEAD AHEAD'], [90, 0, 0, 'DEAD AHEAD'], [180, 0, 0, 'DEAD AHEAD'], [270, 0, 0, 'DEAD AHEAD'],
+    [90, 70, 0, 'ON YOUR LEFT'], [90, -70, 0, 'ON YOUR RIGHT'], [200, 180, 0, 'BEHIND YOU'],
+    [30, 0, 400, 'FAR BELOW YOU'], [30, 0, -400, 'HIGH ABOVE YOU'], [30, 0, -80, 'AHEAD AND ABOVE'], [30, 0, 80, 'AHEAD AND BELOW']
+  ]) {
+    const a = from * Math.PI / 180;
+    POSE.shipPos.set(berth.x + Math.sin(a) * 200, berth.y + up, berth.z - Math.cos(a) * 200);
+    POSE.faceShip(a + Math.PI + turn * Math.PI / 180);
+    if (whereWords(berth) !== want) called.push(`${from}/${turn}/${up}: ${whereWords(berth)}`);
+  }
+  ok('a dock is called out where it really is, from all round', called.length === 0, called.join(', '));
+
+  // The structure must stand clear of the ball of air she is moored in, and of
+  // the far camera behind her as she casts off.
+  const reach = D.DOCK.ringRadius + D.DOCK.ringTube;
+  ok('nothing solid is inside the berth she moors in', D.DOCK.holdOff - reach > D.LEG.arriveWithin, `${D.DOCK.holdOff - reach}`);
+  ok('nor where the camera is at cast off', D.DOCK.holdOff - reach > D.CAMERA.chase.distance);
+  U.resetFlight();
+  L.endLeg(true);
+  S.course = null;
+  ok('moored, it is where she is', !readGuide(null).flying && says(null) === S.at + ' 0 m', says(null));
 }
 
 /* ---- THE WORKSHOP: four rows, and every one of them says why ---- */
@@ -1030,7 +1148,7 @@ import { ECON, WORK, resetState } from './sim.bundle.mjs';
     for (const k of D.GOOD_KEYS) st.goods[k] = 0;
     st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
     U.resetFlight();
-    L.startLeg();
+    moorHome(); L.startLeg();
     L.leg.wave = L.leg.maxWaves - 1;
     const dice = Math.random; Math.random = () => 0.3;
     L.startWave();
@@ -1222,7 +1340,7 @@ import { ECON, WORK, resetState } from './sim.bundle.mjs';
   const st = S; hands();
   setEnd(() => {});
   st.mode = 'flight'; st.hullMax = 40; st.hull = 40; st.runs = 0;
-  U.resetFlight(); L.startLeg();
+  U.resetFlight(); moorHome(); L.startLeg();
   const out = [];
   for (const kind of ['stinger', 'grabber']) {
     const f = E.spawnFoe(kind);

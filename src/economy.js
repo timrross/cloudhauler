@@ -154,6 +154,8 @@ function modeIs(mode, action) {
  */
 export function rollJobs() {
   S.jobs = [];
+  // Nobody hires a ship to carry a crate to the dock it is already at.
+  const bound = STATIONS.filter(n => n !== S.at);
   let pool = RECIPES.slice();
   for (let i = 0; i < JOBS.count; i++) {
     let r;
@@ -163,7 +165,7 @@ export function rollJobs() {
     S.jobs.push({
       good: r.id,
       qty,
-      station: STATIONS[(Math.random() * STATIONS.length) | 0],
+      station: bound[(Math.random() * bound.length) | 0],
       pay: r.basePay * qty + ((Math.random() * JOBS.payJitter) | 0)
     });
   }
@@ -186,7 +188,11 @@ export function takeJob(i) {
   // Copied, not referenced. The accepted contract must not be the same object
   // as the board row, or handing it back would hand back a shared mutable.
   S.mission = { good: job.good, qty: cleanQty(job.qty), station: job.station, pay: job.pay };
+  // Where it is bound is where she will want to go. The pilot may still steer
+  // for anywhere else, from the chart.
+  S.course = S.mission.station === S.at ? null : S.mission.station;
   emit('ui:job', { job: S.mission });
+  emit('course:set', { station: S.course, flying: false });
   saveGame();
   return true;
 }
@@ -218,6 +224,7 @@ export function returnJob() {
 
   const job = S.mission;
   S.mission = null;
+  if (S.course === job.station) S.course = null;
   if (!S.jobs.length) rollJobs();
   emit('ui:jobreturn', { job });
   saveGame();

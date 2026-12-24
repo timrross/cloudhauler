@@ -27,12 +27,15 @@ import { warmStep, finishWarming, warmLeft } from './scene/warm.js';
 import { updateIdleCamera, toggleView, setView } from './scene/camera.js';
 
 import { initInput, releaseAll, clearPointerAim } from './flight/input.js';
-import { startLeg, endLeg, currentLeg } from './flight/leg.js';
-import { stepFlight, resetFlight, setLegEndHandler, airspeed, throttleFrac, beam } from './flight/update.js';
+import { startLeg, endLeg, currentLeg, setCourse } from './flight/leg.js';
+import * as pose from './flight/pose.js';
+import * as places from './flight/places.js';
+import { stepFlight, resetFlight, setLegEndHandler, airspeed, throttleFrac, beam, callTow } from './flight/update.js';
 
 import { $, show, setHud, toast, hitFlash } from './ui/screens.js';
 import { syncHUD, resetHUD } from './ui/hud.js';
 import { initWorkshop, syncWorkshop } from './ui/workshop.js';
+import { initChart, isChartOpen } from './ui/chart.js';
 import { renderDock, setCastOffHandler } from './ui/dock.js';
 import { renderArrival } from './ui/arrival.js';
 import { Tutorial } from './ui/tutorial.js';
@@ -40,6 +43,8 @@ import { Tutorial } from './ui/tutorial.js';
 /** Frame timing. THREE.Clock is deprecated, so we keep our own. */
 let lastFrame = 0;
 let elapsed = 0;
+/** Frames drawn since the chart went up over the flight. */
+let chartFrames = 0;
 
 /* ============================================================
    BOOT
@@ -67,6 +72,7 @@ function boot() {
   wireBus();
   wireScreens();
   initWorkshop();
+  initChart({ tow: callTow });
   // Listening before the first mode change, so it can teach from the deck on.
   Tutorial.init();
 
@@ -96,7 +102,7 @@ function boot() {
   // harmless in the shipped build.
   window.CH = {
     S, scene, camera, renderer, warmLeft, bus: { on, emit }, tutorial: Tutorial,
-    leg: currentLeg, airspeed, throttleFrac
+    leg: currentLeg, airspeed, throttleFrac, setCourse, callTow, pose, places
   };
 
   emit('boot', {});
@@ -122,7 +128,6 @@ export function goDock() {
 }
 
 function castOff() {
-  if (!S.mission) { toast('TAKE A JOB FIRST', 'bad'); return; }
   finishWarming();
   resetFlight();
   resetHUD();
@@ -162,6 +167,15 @@ function tick() {
 
   const t = elapsed;
   const flying = S.mode === 'flight';
+  /*
+   * WITH THE CHART UP THE FLIGHT HOLDS STILL. The world is still drawn, but
+   * nothing in it is moved on. It is stepped once more first, because the
+   * chart has just taken the hands off her and it is that step that hears the
+   * trigger and the beam being let go. Without it the beam would hang there,
+   * humming, for as long as she read the map.
+   */
+  chartFrames = flying && isChartOpen() ? chartFrames + 1 : 0;
+  const paused = chartFrames > 1;
 
   // The propellers and the burners both follow her way through the air, so
   // from astern the throttle can be read off the back of the ship.
@@ -175,9 +189,9 @@ function tick() {
   if (flying) updateWaypoint(t); else hideWaypoint();
 
   if (flying) {
-    stepFlight(dt, t);
+    if (!paused) stepFlight(dt, t);
     // stepFlight may have ended the leg, in which case we are no longer flying.
-    if (S.mode === 'flight') {
+    if (S.mode === 'flight' && !paused) {
       syncHUD(currentLeg(), throttleFrac());
       syncWorkshop();
     }
@@ -213,7 +227,7 @@ function tick() {
    * It reads her AIRSPEED, not the throttle lever: no way on, no vapour
    * tearing past the glass.
    */
-  updateSky(dt, S.mode === 'flight', throttleFrac());
+  updateSky(dt, S.mode === 'flight' && !paused, throttleFrac());
 
   // While there is nothing to fly, have the next leg's things ready.
   if (S.mode !== 'flight') warmStep();
@@ -247,7 +261,7 @@ function wireBus() {
   let bargeDown = false;
   on('wave:clear', p => {
     if (bargeDown) { bargeDown = false; return; }
-    toast(p.last ? 'SKIES CLEAR, RUN IT IN' : 'WAVE CLEAR', 'good');
+    toast(!p.last ? 'WAVE CLEAR' : S.course ? 'SKIES CLEAR, RUN IT IN' : 'SKIES CLEAR', 'good');
   });
 
   on('rock:mine', p => toast('+' + p.amount + ' ' + ORE[p.ore].name.toUpperCase(), 'good'));
@@ -313,6 +327,8 @@ function wireBus() {
   });
 
   /* Persistence at every safe point. */
+
+  on('course:set', saveGame);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') writeSave();

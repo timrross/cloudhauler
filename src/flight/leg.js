@@ -10,20 +10,31 @@
  */
 
 import { Vector3 } from 'three';
-import { LEG, FOES, ABORT, ORE_KEYS, ORE, GOOD_NAME } from '../data.js';
+import { LEG, FOES, ABORT, ORE_KEYS, ORE, GOOD_NAME, PLACES } from '../data.js';
 import { S } from '../state.js';
 import { emit } from '../bus.js';
 import { clearWorld, spawnFoe } from '../scene/entities.js';
 import { saveGame } from '../save.js';
 import { rollJobs } from '../economy.js';
 import { oreTotal } from '../state.js';
+import { berthOf, setOrigin } from './places.js';
+import { shipPos, faceShip } from './pose.js';
+import { bearingOf } from './nav.js';
 
 /**
  * @typedef {Object} Leg
  * @property {number} t          elapsed seconds
- * @property {import('three').Vector3} dest  where the dock is, in the world
- * @property {number} toGo       how far away it is, units
- * @property {number} startToGo  how far it was at cast off
+ * @property {string} from       the station she cast off from
+ * @property {string|null} course the station she is steering for, or null for
+ *   nowhere in particular. Change it with `setCourse`, never by hand.
+ * @property {import('three').Vector3|null} dest  where that is, in the world, or null
+ * @property {number} toGo       how far away it is, units. Infinity with no course.
+ * @property {number} startToGo  how far it was when the course was set
+ * @property {string} near       the station she is nearest, whatever her course
+ * @property {number} nearGap    and how far off that is, units
+ * @property {boolean} away      has she got clear of the berth she left
+ * @property {string|null} arrived the station whose berth she has reached
+ * @property {boolean} towed     did the pilot call for a tow
  * @property {number} wave       waves started so far
  * @property {number} maxWaves
  * @property {number} countdown  seconds to the next wave
@@ -52,28 +63,28 @@ export let leg = null;
 export function currentLeg() { return leg; }
 
 /**
- * Begin a leg. Assumes a mission is accepted, the caller checks.
+ * Begin a leg from wherever she is moored.
+ *
+ * With a course set she casts off already facing it. Without one she is just
+ * going out to have a look, which is allowed: there is always something to
+ * mine, and every berth on the planet will take her.
  */
 export function startLeg() {
+  setOrigin(S.at);
   leg = {
     t: 0,
-    /**
-     * WHERE THE DOCK IS. A fixed point in the atmosphere, dead ahead of the
-     * buoy at the full run distance, that does not move for anybody.
-     *
-     * The leg used to be a tally of ground covered, which worked only while
-     * she could do nothing but go forward. She flies where she likes now, so
-     * ground covered says nothing: a mile sideways is a mile covered and no
-     * nearer. Distance to a place is the honest measure, and it is the one
-     * thing that makes turning back mean something.
-     */
-    dest: new Vector3(0, 0, -LEG.distance),
-    toGo: LEG.distance,
-    startToGo: LEG.distance,
-    /** leg.t at which she first reached the berth, or -1 while still out. */
+    from: S.at,
+    course: null,
+    dest: null,
+    toGo: Infinity,
+    startToGo: 0,
+    near: S.at,
+    nearGap: 0,
+    away: false,
+    arrived: null,
+    /** leg.t at which she first reached that berth, or -1 while still out. */
     arrivedAt: -1,
-    /** true once the safety valve has called the run in. See `endLeg`. */
-    timedOut: false,
+    towed: false,
     /** The ore pocket the field is currently laying down, and where it is. */
     pocketOre: null,
     pocketLeft: 0,
@@ -101,8 +112,36 @@ export function startLeg() {
     bossReady: false
   };
   clearWorld();
+  if (S.course === S.at) S.course = null;
+  setCourse(S.course);
+  if (leg.dest) faceShip(bearingOf(leg.dest.x, leg.dest.z));
   S.stats.legsFlown++;
-  emit('leg:start', { mission: S.mission, station: S.mission ? S.mission.station : null });
+  emit('leg:start', { mission: S.mission, station: leg.course, from: leg.from });
+}
+
+/**
+ * Steer for a station, or for nowhere in particular.
+ *
+ * Works on the deck and in the air. It only moves the marker and the figures
+ * that go with it: nothing turns her but the pilot.
+ *
+ * @param {string|null} name
+ * @returns {boolean} is that now the course
+ */
+export function setCourse(name) {
+  if (name && !PLACES[name]) return false;
+  // Moored there already, so there is nothing to steer for.
+  if (name && !leg && name === S.at) return false;
+  const changed = S.course !== (name || null);
+  S.course = name || null;
+  if (leg) {
+    leg.course = S.course;
+    leg.dest = name ? berthOf(name) : null;
+    leg.toGo = leg.dest ? shipPos.distanceTo(leg.dest) : Infinity;
+    leg.startToGo = leg.dest ? leg.toGo : 0;
+  }
+  if (changed) emit('course:set', { station: S.course, flying: !!leg });
+  return true;
 }
 
 /**
@@ -194,8 +233,33 @@ export function waveCleared() {
 }
 
 /**
+ * Sign for the contract, if she is moored where it is bound with the crates
+ * aboard. The one place a contract is ever paid, whether she has just come
+ * alongside or finished the crates on the deck after she did.
+ *
+ * @returns {{good:string, qty:number, pay:number, station:string}|null} what was paid for
+ */
+export function deliverHere() {
+  const m = S.mission;
+  if (!m || m.station !== S.at || S.goods[m.good] < m.qty) return null;
+  S.goods[m.good] -= m.qty;
+  S.scrip += m.pay;
+  S.runs++;
+  S.mission = null;
+  if (S.course === m.station) S.course = null;
+  emit('deliver', { good: m.good, qty: m.qty, pay: m.pay, station: m.station });
+  rollJobs();
+  return m;
+}
+
+/**
  * Finish the leg.
- * @param {boolean} crashed hull reached zero
+ *
+ * She ends up MOORED somewhere, always: at the berth she reached, or, if she
+ * was towed or came apart, back at the one she left. Never at the berth she
+ * was making for, or being shot down would be a way of getting there.
+ *
+ * @param {boolean} crashed hull reached zero, or she was towed
  * @returns {{crashed:boolean, rows:Array, delivered:boolean, pay:number}}
  */
 export function endLeg(crashed) {
@@ -204,25 +268,22 @@ export function endLeg(crashed) {
   let pay = 0;
 
   /*
-   * TURNED BACK is not the same as ABORTED, even though both end a run
-   * without pay.
-   *
-   * Aborting is a hull emergency: she is coming apart, and the ore goes over
-   * the side to keep her in the air. Running out of daylight is nothing of the
-   * sort, and dressing it up as one told a child their ship had been wrecked
-   * when all they had done was take too long looking around. Worse, it took
-   * half their ore for the crime of exploring, which is the one thing an open
-   * atmosphere is asking them to do.
-   *
-   * So a turn back keeps the hold and keeps the hull. Missing the delivery is
-   * the whole of the penalty, and that is enough of one.
+   * TOWED is not the same as ABORTED, even though both end a trip back where
+   * it began. Aborting is a hull emergency, and ore goes over the side to keep
+   * her in the air. A tow is a pilot who has seen enough and wants to go home,
+   * so it keeps the hold and keeps the hull. The way back is the whole of the
+   * price, and that is enough of one.
    */
-  const turnedBack = crashed && !!(leg && leg.timedOut);
+  const towed = !!(leg && leg.towed);
+  const contract = S.mission ? { ...S.mission } : null;
+  const home = leg ? leg.from : S.at;
+  S.at = (crashed ? home : (leg && (leg.arrived || leg.course))) || home;
+  const fresh = S.visited.indexOf(S.at) < 0;
+  if (fresh) S.visited.push(S.at);
 
-  if (turnedBack) {
-    rows.push(['<span class="stamp">TURNED BACK</span>', '']);
-    rows.push(['Ran out of daylight', 'still short of ' +
-      (S.mission ? S.mission.station : 'the berth')]);
+  if (towed) {
+    rows.push(['<span class="stamp">TOWED IN</span>', '']);
+    rows.push(['Back at', S.at]);
     rows.push(['Ore kept aboard', oreTotal() + ' / ' + S.hold]);
     rows.push(['Hull', S.hull + ' / ' + S.hullMax]);
     rows.push(['Contract', S.mission ? 'still open' : 'none']);
@@ -248,46 +309,41 @@ export function endLeg(crashed) {
     rows.push(['Patched hull', S.hull + ' / ' + S.hullMax]);
     rows.push(['Contract', S.mission ? 'still open' : 'none']);
   } else {
-    const m = S.mission;
-    if (m && S.goods[m.good] >= m.qty) {
-      S.goods[m.good] -= m.qty;
-      S.scrip += m.pay;
+    const m = deliverHere();
+    if (m) {
       pay = m.pay;
       delivered = true;
-      S.runs++;
-      emit('deliver', { good: m.good, qty: m.qty, pay: m.pay, station: m.station });
       rows.push(['Delivered', m.qty + ' × ' + GOOD_NAME[m.good]]);
       rows.push(['Paid by ' + m.station, '+' + m.pay + ' scrip']);
-    } else if (m) {
+    } else if (contract && contract.station === S.at) {
       rows.push(['<span class="stamp">NOT LOADED</span>', '']);
-      rows.push(['Still owed', m.qty + ' × ' + GOOD_NAME[m.good]]);
-      rows.push(['Note', 'Craft it on the deck, then run it out again.']);
+      rows.push(['Still owed', (contract.qty - S.goods[contract.good]) + ' × ' + GOOD_NAME[contract.good]]);
+      rows.push(['Note', 'Make it on the deck and hand it over here.']);
+    } else if (contract) {
+      rows.push(['Contract', 'still bound for ' + contract.station]);
     }
     rows.push(['Ore in the hold', oreTotal() + ' / ' + S.hold]);
     rows.push(['Hull', S.hull + ' / ' + S.hullMax]);
   }
 
   const result = {
-    crashed, rows, delivered, pay,
-    station: S.mission ? S.mission.station : null,
-    /*
-     * Passed out so the arrival screen can title the run honestly. Without
-     * these the screen had only `delivered` to go on and titled every
-     * undelivered run ARRIVED EMPTY, over a ledger that said the hold was
-     * full, and titled a turn back LIMPED HOME under an EMERGENCY BALLAST DROP
-     * that never happened.
-     */
-    turnedBack,
+    crashed, rows, delivered, pay, towed,
+    /** where she is moored now, and whether that is for the first time */
+    station: S.at,
+    fresh,
+    // So the arrival screen can title the trip honestly. "Arrived empty" over
+    // a ledger that says the hold is full is not honest.
     oreAboard: oreTotal()
   };
 
-  // The mission is only cleared once the ledger has read it, and a delivery
-  // puts a fresh board of contracts up.
-  if (delivered) {
-    S.mission = null;
-    rollJobs();
-  }
+  // An open contract is what she will want to steer for next. If it is bound
+  // for here it is waiting on crates, not on a flight.
+  S.course = S.mission && S.mission.station !== S.at ? S.mission.station : null;
+  // What was on the board belonged to the station she left.
+  if (!S.mission && (!delivered && S.at !== home)) rollJobs();
 
+  // The scene is staged round the berth she is at now.
+  setOrigin(S.at);
   leg = null;
   clearWorld();
   emit('leg:end', result);

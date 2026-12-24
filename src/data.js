@@ -49,6 +49,28 @@ export const STATIONS = [
   'Stormhook', 'Brass Pillar', 'Kettle Bay'
 ];
 
+/**
+ * WHERE THE STATIONS ARE, on the planet, in units. x is east, z is SOUTH (north
+ * is -z), y is height above the altimeter's datum.
+ *
+ * Laid out so that from anywhere there are two or three docks within about a
+ * minute and a half at full ahead, in different directions, and a couple that
+ * are a proper journey of three minutes. Full ahead is LEG.forwardSpeed.
+ *
+ * HEIGHTS ARE WHOLE STEPS OF SKY.cloudLayerGap, give or take a few units. That
+ * puts every berth at the same place between two decks of cloud, which is
+ * clear air. Half a step would moor her inside one.
+ */
+export const PLACES = {
+  'Cinder Dock':  { x: 0,     y: 0,    z: 0 },
+  'Kettle Bay':   { x: -1500, y: 10,   z: -1250 },
+  'Vaneport':     { x: 400,   y: 300,  z: -2500 },
+  'Low Hollow':   { x: 2100,  y: -300, z: 500 },
+  'Ochre Reach':  { x: -2000, y: -10,  z: 1300 },
+  'Brass Pillar': { x: 3200,  y: 5,    z: -2300 },
+  'Stormhook':    { x: -1100, y: 600,  z: -4400 }
+};
+
 /* ============================================================
    STARTING STATE
    ============================================================ */
@@ -77,40 +99,23 @@ export const START = {
   gunLevel: 1,
   beamLevel: 1,
   /** Default camera. Cockpit is the headline view, chase is the alternative. */
-  view: 'cockpit'
+  view: 'cockpit',
+  /** where a new pilot is moored, and an old logbook that never said */
+  at: 'Cinder Dock'
 };
 
 /* ============================================================
    THE FLIGHT LEG
    ============================================================ */
 
-/**
- * The two numbers the whole leg is built out of, named so the derivations
- * below can be read rather than decoded. They are not exported: the leg is
- * measured in DISTANCE, and `LEG.distance` is the thing gameplay reads.
- */
-const LEG_SECONDS = 78;
-const LEG_TOP_SPEED = 34;
-
 export const LEG = {
-  /**
-   * Seconds the run takes at full ahead, which is what the distance below is
-   * derived from. Nothing in the game measures a leg in seconds any more, so
-   * this is a design intent rather than a clock.
-   *
-   * It has to be long enough to actually contain the wave schedule below. A
-   * hostile needs about ten seconds to cross from its spawn to the player, so
-   * four waves plus their gaps do not fit into seventy seconds and the leg
-   * used to silently overrun its own progress bar.
-   */
-  length: LEG_SECONDS,
   /**
    * Top speed, units per second, reached only at full throttle.
    *
    * This is an airship, not a jet. It should feel like a heavy thing pushing
    * through cloud, with time to look around and pick a target.
    */
-  forwardSpeed: LEG_TOP_SPEED,
+  forwardSpeed: 34,
 
   /**
    * What one world unit is worth to the player, for anything that shows a
@@ -129,13 +134,12 @@ export const LEG = {
    * size of a house does not change its mind quickly, so both take a while,
    * and that weight is the whole point of flying a hauler.
    *
-   * Because speed is now the player's business, the leg is measured in
+   * Because speed is now the player's business, a leg is measured in
    * DISTANCE rather than in seconds. Sitting still costs you nothing but time,
-   * and the dock never gets any closer.
+   * and the dock never gets any closer. There is no clock on it at all: a
+   * pilot who has had enough calls for a tow (`callTow`, flight/update.js).
    */
 
-  /** how far the whole run is, units. At full throttle that is about 78s. */
-  distance: LEG_TOP_SPEED * LEG_SECONDS,
   /**
    * How near the berth counts as arriving, in units.
    *
@@ -154,16 +158,10 @@ export const LEG = {
    */
   moorSettle: 1.1,
   /**
-   * Seconds after which a leg is called in wherever she happens to be.
-   *
-   * A pure safety valve, and it ends the run as a TURN BACK rather than as a
-   * delivery. Nothing may leave a child flying forever, and with an open sky
-   * it is genuinely possible to point the nose at nothing and never arrive,
-   * but never arriving must not pay the same as arriving. Long enough that
-   * only someone who has stopped trying to get anywhere will ever meet it: a
-   * run flown straight takes about eighty seconds.
+   * How far she has to get from the berth she left before coming near a berth
+   * counts as arriving at it. She casts off from the middle of one.
    */
-  maxSeconds: 420,
+  leaveBeyond: 110,
   /** seconds of held forward to go from a standstill to full speed */
   spoolUpSeconds: 4.5,
   /** seconds to coast from full speed back to a standstill */
@@ -247,6 +245,25 @@ export const NAV = {
   headingFloor: 0.0004,
   /** how much of the compass card the strip shows at once, degrees */
   compassSpan: 120
+};
+
+/** The chart, on the deck and in the air. See ui/chart.js. */
+export const CHART = {
+  /** times are said to the nearest this many seconds, because nobody flies to the second */
+  timeStep: 5,
+  /** a dock within this much of her height is called level with her, units */
+  sameHeight: 40,
+  /** how many rings are drawn round her, one for each minute at full ahead */
+  rings: 2,
+  /** squares of the grid, units */
+  grid: 1000,
+  /** room left round the outermost docks for their names, pixels */
+  pad: { side: 48, top: 46, bottom: 50 },
+  /** a map narrower than this is a phone's, and its names are set smaller, pixels */
+  smallBelow: 400,
+  /** and one shorter than this has room for names and nothing else */
+  terseBelow: 320,
+  padTerse: { side: 48, top: 26, bottom: 34 }
 };
 
 /** The box the player may fly inside. */
@@ -1279,7 +1296,7 @@ export const FOES = {
     heave: 1.2,
     heaveRate: 0.5,
     /** it is not sent at all with less run than this left to the dock, units */
-    minRunway: 620,
+    minRunway: 330,
     /** inside this it is close enough to see, and the bar at the top names it */
     sightRange: 170,
     /** left this far behind, it has got away */
@@ -1655,12 +1672,12 @@ export const CAMERA = {
   /** Near plane is tight because the cockpit console sits under a metre away. */
   near: 0.08,
   /**
-   * Far enough to hold the storm heads on the horizon, which fade out by
-   * SKY.giant.fadeTo. It was 900 when nothing in the sky was more than a few
+   * Far enough to hold the cloud decks, which run out to SKY.deck.radius to
+   * make a flat horizon. It was 900 when nothing in the sky was more than a few
    * hundred units away. Depth precision is set almost entirely by the NEAR
    * plane, so pushing this out costs the cabin and the dock nothing.
    */
-  far: 5200,
+  far: 45000,
 
   /**
    * Third person. The camera trails the ship and only partly follows it, so
@@ -1973,7 +1990,9 @@ export const COCKPIT = {
    * this z is 0.497.
    */
   hud: {
-    y: 0.175,
+    /** right up under the header, so a dock that is higher than her has its
+        mark in clear glass below the plate and not behind it */
+    y: 0.214,
     z: -0.60,
     width: 0.46,
     height: 0.155,
@@ -2418,15 +2437,14 @@ export const COCKPIT = {
 };
 
 /**
- * The floating dock at the far end of the leg.
+ * The floating dock: whichever of the stations she is nearest.
  *
- * The player flies at this thing for a minute and, until now, never saw it.
- * It fades up out of the murk in the last stretch and the ledger reads over
- * the moored view.
+ * It fades up out of the murk in the last stretch, falls away into it behind
+ * her as she leaves, and the deck and the ledger read over the moored view.
  */
 export const DOCK = {
   /**
-   * How much ground is left when the dock is put into the world, in units.
+   * How near a berth she must be for its dock to be in the world, in units.
    *
    * A DISTANCE, not a countdown. The leg has been measured in distance since
    * she got a throttle, and this was the last thing still reading the clock:
@@ -2441,15 +2459,28 @@ export const DOCK = {
    */
   approachDistance: 340,
   /**
-   * How far short of the berth the run in stops.
+   * How far beyond the berth the structure stands, seen from the side she
+   * comes from. The berth is the clear air in front of the ring.
    *
-   * The dock stands at the place the run is aimed at and she flies up to it,
-   * so it grows on the approach with no code to grow it, and coming at it from
-   * an angle looks like coming at it from an angle.
+   * The ring and what hangs on it reach about 37 out from the middle, and she
+   * is moored once she is within LEG.arriveWithin (34) of the berth. Much less
+   * than this and those two overlap: she could be moored with her nose through
+   * the ring, and at cast off the far camera, 21 astern of her, was sat in it.
    */
-  holdOff: 40,
-  /** seconds to cover that last stretch once the leg ends */
-  moorGlide: 1.3,
+  holdOff: 64,
+  /**
+   * The dock is turned to face her as she comes into range, in the murk, and
+   * then holds still. If she goes right round behind it, further round than
+   * `turnBeyond` (the cosine of the angle from its face), it is turned again,
+   * but only while she is looking elsewhere: more than `unseen` (a cosine) off
+   * the way the camera points, and not nearer than `turnClear`. The straight
+   * line in to the berth would otherwise go through the tower.
+   */
+  turnBeyond: -0.5,
+  unseen: 0.17,
+  turnClear: 130,
+  /** seconds for the last of the flight to melt into the view of the mooring */
+  dissolve: 0.9,
   /**
    * Where it comes to rest, relative to the ship at the origin.
    *
@@ -2459,6 +2490,13 @@ export const DOCK = {
    * frame with the ship in the near foreground under it.
    */
   moor: { x: 0, y: 7.5, z: -92 },
+  /**
+   * And where it stands behind the deck screen, which is all cards but for a
+   * strip across the top: how far off, and where on the glass its name board
+   * goes, from the middle, 1 being the edge. Not drawn on a window narrower
+   * than it is tall, where there is no strip to see it in.
+   */
+  deck: { away: 92, x: -0.68, y: 0.76 },
   /** the mooring ring the ship flies into */
   ringRadius: 27,
   ringTube: 1.9,
@@ -2664,11 +2702,21 @@ export const SKY = {
   fogDensity: 0.0085,
   domeRadius: 600,
   /**
-   * How fast the belts on the dome turn. Stopped. The storm ovals in them are
-   * the far landmarks a pilot takes a bearing on, and a landmark that creeps
-   * round the sky by a quarter of a point every leg is not one.
+   * THE HIGH CEILING, painted on the dome: streaks of very high cloud running
+   * east and west, as the belts do, on a flat roof `height` units over her.
+   *
+   * Flat is the point. Belts painted round the dome at so many degrees up are
+   * circles, and look like arches; streaks on a flat roof are straight lines
+   * running away to meet at the horizon, and say how big the place is. They
+   * are also a compass. `along` and `across` are how many turns of the noise
+   * table there are for each height travelled that way, `wave` how much the
+   * streaks wander, and `soft` stops them crowding to a scribble low down.
+   * The colours are overhead, low down, the streaks, and the depths below.
    */
-  spinRate: 0,
+  ceiling: {
+    height: 9000, along: 0.035, across: 0.21, wave: 0.3, soft: 0.16, amount: 0.7,
+    high: 0xecd2a0, low: 0xc98f4c, streak: 0x9c541f, deep: 0x431a0b
+  },
 
   /**
    * THE SEED. Every cloud in the sky is rolled from this and from where it
@@ -2676,18 +2724,6 @@ export const SKY = {
    * on every machine. Change it and it is a different planet.
    */
   seed: 20261116,
-
-  /**
-   * The planet under all of it, as the radius of its curve.
-   *
-   * The curve is DRAWN, not built: everything in the sky is stored flat at
-   * its true height and lowered on its way to the screen by how far it is
-   * from the eye (sky/field.js). So this sets where the horizon falls and
-   * nothing else. A deck 150 below the eye meets its horizon about 1400 units
-   * out. Small enough that the curve is plain to see, large enough that the
-   * deck under the keel still reads as flat.
-   */
-  planetRadius: 6500,
 
   /** how fast the prevailing wind carries the weather, units per second */
   windSpeed: 9,
@@ -2701,12 +2737,19 @@ export const SKY = {
    * soft puff is fill rate the GPU does not have. `range` is how far around
    * her the near cloud is dressed, `puffs` and `giantPuffs` are the most that
    * may be drawn, `puffScale` thins each formation, and `motes` is the specks
-   * at the lens. Chosen once at boot in scene/setup.js; `?sky=lite` or
+   * at the lens. `farRange` is how far out the great banks lie on the floor.
+   * `sharp` is how well the deck pattern is read at a slant. Chosen once at boot in scene/setup.js; `?sky=lite` or
    * `?sky=full` in the address overrides it.
    */
   tiers: {
-    full: { range: 1500, puffs: 6000, puffScale: 1, giantPuffs: 2400, giantScale: 1, motes: 1600 },
-    lite: { range: 950, puffs: 1800, puffScale: 0.6, giantPuffs: 1000, giantScale: 0.45, motes: 600 }
+    full: {
+      range: 1450, puffs: 14000, puffScale: 1, farRange: 7500, farPuffs: 8600, farScale: 1,
+      giantPuffs: 4400, giantScale: 1, motes: 1600, sharp: 8
+    },
+    lite: {
+      range: 900, puffs: 4600, puffScale: 0.6, farRange: 5000, farPuffs: 2100, farScale: 0.5,
+      giantPuffs: 1900, giantScale: 0.45, motes: 600, sharp: 2
+    }
   },
 
   /**
@@ -2720,7 +2763,16 @@ export const SKY = {
   air: {
     glowPower: 22, glowGain: 0.55,
     widePower: 3, wideGain: 0.16,
-    horizonSharpness: 3.2, horizonAmount: 0.88
+    horizonSharpness: 3.2, horizonAmount: 0.88,
+    /**
+     * The pale line of light along the horizon itself, narrow, that the end
+     * of the floor and the feet of the storm heads sink into. `lineLength` is
+     * how far off a thing is before it takes the colour, `lineSun` how much
+     * brighter it is toward the sun, and `lineLean` how far it leans toward
+     * the fog where she is.
+     */
+    lineColour: 0xf0cfa0, lineLean: 0.3, lineSharpness: 14, lineAmount: 0.8,
+    lineLength: 4500, lineSun: 0.12
   },
   /**
    * The fog's colour as a function of which way she is looking: brighter by
@@ -2731,12 +2783,45 @@ export const SKY = {
   haze: { sunPower: 5, sunGain: 0.42, up: 0.1, down: 0.42 },
 
   /**
+   * THE AIR BY HEIGHT, deepest first. Heights are planet heights, and what is
+   * between two of them is blended.
+   *
+   * `fog` is the colour of the haze and `tint` what every cloud and the dome
+   * are multiplied by. Deeper is darker and redder, higher is paler. `cover`
+   * is the density above which a deck there has cloud: the density runs from
+   * about 0.3 to 0.6 with its middle near 0.44, so 0.42 covers a little over
+   * half, a floor with holes in it. Lower is more shut, higher more broken.
+   *
+   * The stations stand between -300 and 600. The first and last rows are
+   * beyond any of them, for the deep and the thin bright air above.
+   */
+  levels: [
+    { y: -1200, fog: 0x4a1f10, tint: 0x8a4a34, cover: 0.36 },
+    { y: -330, fog: 0x8f4e24, tint: 0xcf9c84, cover: 0.40 },
+    { y: 0, fog: 0xb9793a, tint: 0xffffff, cover: 0.43 },
+    { y: 620, fog: 0xcfa069, tint: 0xfffdf8, cover: 0.44 },
+    { y: 1500, fog: 0xe6d3b0, tint: 0xffffff, cover: 0.52 }
+  ],
+
+  /**
+   * THE BELTS. A gas giant's air lies in bands that run east and west right
+   * round it, so going north or south slowly changes the light. `width` is
+   * one pale belt and one rusty one together. The colours are [rusty, pale],
+   * leaned toward by `amount` at the heart of each, and `wander` is how far a
+   * belt's edge strays north and south in `wanderLength` or so of going east.
+   */
+  belts: {
+    width: 7000, amount: 0.3, wander: 500, wanderLength: 1300,
+    fog: [0x9a4a24, 0xd8b684], tint: [0xffd9c2, 0xfffaf0]
+  },
+
+  /**
    * The three colours every cloud is shaded from: lit top, shaded side and
    * underside. `litGain` pushes the lit colour past white before tone mapping,
    * which is what makes a sunlit cloud top glare the way one does and stops
    * the whole sky settling into one shade of amber.
    */
-  cloud: { lit: 0xfff4de, shade: 0xdba470, under: 0x9a6638, litGain: 1.35 },
+  cloud: { lit: 0xfff4de, shade: 0xdba470, under: 0x9a6638, litGain: 1.4 },
 
   /**
    * THE CLOUD DECKS.
@@ -2746,9 +2831,9 @@ export const SKY = {
    * altitude off which decks are above them and which below.
    *
    * Decks are stacked every `cloudLayerGap` units for ever. `deckOffset`
-   * slides the stack so that height nought, where the buoy and the dock both
-   * are, is clear air between two of them: a level run from one to the other
-   * never touches a deck.
+   * slides the stack so that every whole step of the gap, where the stations
+   * are (PLACES), is clear air between two of them: a level run never touches
+   * a deck, and going to a station on another level always crosses one.
    *
    * Not half way between. The run is flown LOW over a floor of cloud, with
    * the next deck well overhead. A floor eighty units under the keel goes
@@ -2760,10 +2845,14 @@ export const SKY = {
   cloudLayerGap: 300,
   deckOffset: -80,
   deck: {
-    /** how far out each sheet reaches, and how finely it is cut */
-    radius: 3400,
-    rings: 28,
-    spokes: 72,
+    /**
+     * How far out each sheet reaches, and how finely it is cut. At this
+     * reach the edge of a floor eighty units down is a tenth of a degree
+     * under the eye line, about where a real one's horizon would be.
+     */
+    radius: 40000,
+    rings: 14,
+    spokes: 32,
     /**
      * The pattern. `scale` is turns of the noise table per unit, so one over
      * it is the size of the broadest shapes. `second` reads the same table
@@ -2778,20 +2867,22 @@ export const SKY = {
     varyScale: 0.23,
     vary: 0.12,
     /**
-     * Density above which there is cloud, and how soft that edge is. The
-     * density runs from about 0.3 to 0.6 with its middle near 0.44, so this
-     * leaves a little over half of every deck covered: a floor with holes in
-     * it, not a lid and not a scatter.
+     * How soft the edge of the cloud is. The density at which there IS cloud
+     * goes by height: see `levels`.
      */
-    cover: 0.42,
     soft: 0.08,
     /** how far toward the sun the relief is sampled, and how strongly it shades */
     lightStep: 34,
-    relief: 4.5,
-    /** fading into the distance: where it starts, where it is gone, and the haze */
-    fadeFrom: 1200,
-    fadeTo: 3200,
-    hazeLength: 2200,
+    relief: 7,
+    /** where the holes in a floor start to close with distance, and are shut */
+    closeFrom: 700,
+    closeTo: 5000,
+    /** where a roof starts to dissolve into the light, and is gone */
+    roofFrom: 900,
+    roofTo: 3400,
+    hazeLength: 5200,
+    /** how many gaps off an outer deck can be and still show in full */
+    outerFull: 1.25,
     /** within this height of a deck the sheet near her thins away */
     nearFade: 46,
     /** how deep a deck is to fly through, for the veil */
@@ -2800,14 +2891,18 @@ export const SKY = {
   },
 
   /**
-   * CLEAR AIR OVER THE BUOY AND THE DOCK, as a radius round each.
+   * CLEAR AIR AT EVERY STATION, as a radius round it.
    *
    * The weather drifts, so without this a tower will sooner or later sit on
-   * one or the other. Cloud thins to nothing inside the radius. The dock's
-   * has to cover its whole reveal: the halo peaks at 210 units and the
-   * approach begins at DOCK.approachDistance, 340.
+   * one. Cloud thins to nothing inside the radius, which has to cover the
+   * whole reveal: the halo peaks at 210 units and the approach begins at
+   * DOCK.approachDistance, 340.
+   *
+   * It opens as she comes: not at all beyond `gone`, all of it by `whole`.
+   * `gone` has to be nearer than she can ever be to a THIRD station, because
+   * only two are kept clear at once. See `clearTheDocks` in sky/field.js.
    */
-  keepClear: { buoy: 260, dock: 460 },
+  keepClear: { dock: 460, whole: 750, gone: 1250 },
 
   /** side of a cell of sky, units. One cell holds at most one formation per deck. */
   cell: 260,
@@ -2817,20 +2912,27 @@ export const SKY = {
    *
    * A cell is dressed where the deck itself is thick: a `bankAbove` margin
    * over the deck's own cover threshold gives a low bank, a `towerAbove`
-   * margin gives a tower `towerChance` of the time. Where the deck is clear, a
+   * margin gives a tower `towerChance` of the time: few enough that there is
+   * open sky between them, or she is in a fog bank and not on a planet. Where the deck is clear, a
    * cell has `strayChance` of a few small scraps adrift between the decks,
    * which are the clouds she actually passes close to.
    *
    * Every pair is a [least, most].
    */
   formation: {
-    bankAbove: 0.0,
+    bankAbove: 0.03,
     towerAbove: 0.09,
-    towerChance: 0.6,
+    towerChance: 0.32,
     strayChance: 0.3,
     bankPuffs: [14, 26],
     bankRadius: [70, 150],
     bankHeight: [14, 30],
+    /**
+     * How far a bank is let down into the deck, as a share of each puff. She
+     * flies eighty units over a floor and must be able to see out over it:
+     * the horizon is the best thing in this sky.
+     */
+    bankSunk: 0.3,
     towerPuffs: [24, 40],
     towerHeight: [140, 280],
     towerRadius: [80, 150],
@@ -2853,39 +2955,64 @@ export const SKY = {
     bulk: 1.3,
     /** the bright rim on cloud standing between her and the sun */
     rim: 0.9,
-    hazeLength: 2600,
+    hazeLength: 3600,
     opacity: 0.92
+  },
+
+  /**
+   * THE GREAT BANKS: long heaps of cloud lying on the floor from where the
+   * near cloud thins out to where the haze takes over. They give the distance
+   * a surface. A deck alone is flat, and seen edge on that is only a line.
+   *
+   * A bank lies where the deck is thicker than its threshold by `above`.
+   * Most are low; a few are tall. `riseFrom` and `riseTo` are how far under a
+   * deck she is when the banks lying on top of it start to show and are all
+   * there. Every pair is a [least, most].
+   */
+  far: {
+    cell: 620,
+    above: 0.01,
+    puffs: [7, 12],
+    puffSize: [200, 380],
+    length: [260, 620],
+    height: [10, 240],
+    hazeLength: 5200,
+    opacity: 0.9,
+    riseFrom: 110,
+    riseTo: 20
   },
 
   /**
    * THE STORM HEADS.
    *
-   * Towers two kilometres tall on a coarse grid, standing up through every
-   * deck and visible for kilometres. They are what a pilot takes a bearing
-   * on: nothing else in the sky is both far enough away to hold still and
-   * particular enough to recognise.
+   * Towers kilometres tall and kilometres wide, on a coarse grid, a long way
+   * off. They stand still on the planet while the rest of the weather goes
+   * by, so they are what a pilot takes a bearing on: nothing else in the sky
+   * is both far enough away to hold still and particular enough to recognise.
    *
-   * `reach` is how many cells of the grid are dressed either side. The flash
-   * is lightning inside them, a slow glow and never a strobe, and it is
-   * switched off under reduced motion.
+   * None stands within `standOff` of a station. That is what keeps them
+   * ENORMOUS: seen from six kilometres or more, two kilometres of cloud is a
+   * hand's breadth of the sky and hardly moves as she flies. The flash is
+   * lightning inside them, a slow glow and never a strobe, and it is switched
+   * off under reduced motion.
    */
   giant: {
-    cell: 2300,
-    reach: 2,
-    chance: 0.45,
-    base: -700,
-    height: [1500, 2400],
-    radius: [300, 480],
+    cell: 5200,
+    chance: 0.55,
+    standOff: 5500,
+    base: -500,
+    height: [1900, 3000],
+    radius: [700, 1250],
     /**
      * Enough of them, and big enough, to close up into one solid mass. At
      * half this a storm head was a column of separate smudges with sky
      * showing through, which reads as smoke from a fire, not as weather.
      */
     puffs: [130, 170],
-    puffSize: [380, 640],
-    fadeFrom: 3300,
-    fadeTo: 4700,
-    hazeLength: 4500,
+    puffSize: [650, 1150],
+    fadeFrom: 10500,
+    fadeTo: 15000,
+    hazeLength: 14000,
     opacity: 0.95,
     flashColour: 0xfff6e0,
     flashGain: 0.5
@@ -4321,36 +4448,79 @@ export const AUDIO = {
    ============================================================ */
 
 /**
- * The waypoint hanging out in the sky where the dock actually is.
+ * The marks hanging out in the sky where the docks actually are: a bright one
+ * on the dock she is steering for, and small pale ones on the others.
  *
- * Distances are world units. `holdAt` is the only slightly odd one: the dock
- * can be two and a half thousand units away at cast off, which is far beyond
- * the fog and would render as nothing, so the marker is pinned at this range
- * until the real distance falls inside it and then closes honestly.
+ * Distances are world units. `holdAt` is the only slightly odd one: a dock can
+ * be thousands of units away, which is far beyond the fog and would render as
+ * nothing, so a mark is pinned at this range along the true line to it until
+ * the real distance falls inside that, and then closes honestly.
+ *
+ * SIZES ARE IN PIXELS, on a window `screen` high, and grow and shrink with the
+ * window. They were in world units, and the name came out five pixels tall.
  */
 export const WAYPOINT = {
-  colour: 0x7fd1a6,
-  /** how far ahead the marker is held while the dock is still over the horizon */
   holdAt: 240,
-  /** a little above the flight line, so it does not sit under the nose */
-  height: 3.2,
+  screen: 800,
+  /** and never shrunk or grown past these, however odd the window */
+  scaleMin: 0.8,
+  scaleMax: 1.7,
 
-  coreSize: 7,
-  ringInner: 3.1,
-  ringOuter: 3.6,
-
-  armLength: 2.6,
-  armThick: 0.34,
-  /** bracket spread, far out and close in */
-  armSpreadFar: 7.4,
-  armSpreadNear: 4.6,
-
-  labelWidth: 26,
-  labelDrop: 8.5,
-
-  baseScale: 1,
-  /** how much bigger it gets across the whole run */
-  growth: 0.55,
+  /** the ring on the dock she is bound for */
+  ringSize: 40,
+  /** the brackets round it, at cast off and when she is there */
+  bracketsFar: 92,
+  bracketsNear: 54,
+  labelWidth: 300,
+  labelDrop: 4,
+  /** the chevrons that say it is above her or below */
+  chevronSize: 26,
   pulseRate: 2.2,
-  pulseAmp: 0.045
+  pulseAmp: 0.06,
+
+  /**
+   * As the dock itself comes up out of the murk the name is on the building
+   * and the mark backs away from in front of it.
+   */
+  fadeFrom: 260,
+  fadeTo: 130,
+  ringNear: 0.45,
+
+  /**
+   * THE OTHER DOCKS. They are there to be found by a pilot looking round, so
+   * one comes up as it nears the middle of the view and goes again as she
+   * looks away: whole within `full` degrees, gone by `gone`. Far off ones are
+   * fainter, and all of them stand back while there is something to shoot at.
+   * Cream, and a ring like the big one: ore is a diamond and a hostile is four
+   * brackets.
+   */
+  other: {
+    colour: '#fff0cf',
+    width: 170,
+    full: 14, gone: 32,
+    nearRange: 900, farRange: 4600,
+    opacityNear: 0.95, opacityFar: 0.7,
+    inAFight: 0.35,
+    /** how fast one comes and goes, per second */
+    ease: 5,
+    /** two closer than this on the glass, in pixels, and only the nearer shows */
+    roomX: 150, roomY: 58
+  },
+
+  /** this near her own height a dock is level with her. Inside LEG.arriveWithin. */
+  levelWithin: 25,
+  /** steeper than this, as a slope, and flying level she will miss it: the call
+      to climb or dive is lit up solid */
+  steepSlope: 0.3,
+  /** from the pilot's seat the name backs out from behind the plate on the
+      glass: how far up it starts to and is gone, and how far round, radians */
+  plateFrom: 0.28,
+  plateTo: 0.33,
+  plateAcross: 0.5,
+
+  /** calling out where a dock is, radians: this near the nose is ahead, this
+      near the tail is behind, and this far up or down is above or below */
+  callAhead: 0.38,
+  callBehind: 0.7,
+  callSteep: 0.7
 };
