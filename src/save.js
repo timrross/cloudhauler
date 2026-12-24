@@ -134,11 +134,12 @@ export function writeSave() {
       gunLevel: S.gunLevel,
       beamLevel: S.beamLevel,
       jobs: S.jobs,
-      mission: S.mission,
+      missions: S.missions,
       runs: S.runs,
       at: S.at,
       course: S.course,
       visited: S.visited,
+      deliveries: S.deliveries,
       stats: S.stats,
       view: S.view,
       muted: S.muted,
@@ -209,18 +210,21 @@ export function loadGame() {
   GOOD_KEYS.forEach(k => { S.goods[k] = Math.max(0, Math.round(num(d.goods && d.goods[k], 0))); });
 
   S.jobs    = Array.isArray(d.jobs) ? d.jobs.filter(validJob).slice(0, JOBS.count) : [];
-  S.mission = validJob(d.mission) ? d.mission : null;
+  // A logbook from before she could carry more than one has a single `mission`.
+  S.missions = (Array.isArray(d.missions) ? d.missions : [d.mission]).filter(validJob).slice(0, JOBS.carry);
 
   // A logbook from before the stations stood anywhere says nothing about where
   // she is. She is put at the first dock, or, if her contract is bound for
   // that one, at the next, so that there is a trip in it.
   const known = n => STATIONS.indexOf(n) >= 0;
   S.at = known(d.at) ? d.at
-    : S.mission && S.mission.station === START.at ? STATIONS.find(n => n !== START.at) : START.at;
+    : S.missions.length && S.missions[0].station === START.at ? STATIONS.find(n => n !== START.at) : START.at;
   S.course = known(d.course) && d.course !== S.at ? d.course
-    : !d.at && S.mission ? S.mission.station : null;
+    : !d.at && S.missions.length ? S.missions[0].station : null;
   S.visited = Array.isArray(d.visited) ? STATIONS.filter(n => d.visited.indexOf(n) >= 0) : [];
   if (S.visited.indexOf(S.at) < 0) S.visited.push(S.at);
+  // A logbook from before the docks kept count starts with none of them knowing her.
+  STATIONS.forEach(n => { S.deliveries[n] = intIn(d.deliveries && d.deliveries[n], 0, 9999, 0); });
   if (!d.at) S.jobs = S.jobs.filter(j => j.station !== S.at);
 
   const st = freshStats();

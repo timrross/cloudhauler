@@ -230,13 +230,13 @@ export function flyLeg(o) {
   // Moored at `at`, bound for `to`. With `to` null she is out for a look round.
   S.at = o.at || D.START.at;
   const to = o.to === undefined ? (o.mission ? o.mission.station : 'Vaneport') : o.to;
-  S.mission = o.mission || (to ? { good: 'valve', qty: 1, station: to, pay: 50 } : null);
+  S.missions = o.missions || (o.mission ? [o.mission] : to ? [{ good: 'valve', qty: 1, station: to, pay: 50 }] : []);
   S.course = to;
 
   // You can only lose the contract crate if you cast off carrying it. Without
   // this the empty hold scenarios reported every leg as a lost crate, which
   // read as a grabber tearing off cargo that was never aboard.
-  const sailedWithMission = !!(S.mission && S.goods[S.mission.good] >= S.mission.qty);
+  const sailedWithMission = !!(S.missions[0] && S.goods[S.missions[0].good] >= S.missions[0].qty);
 
   U.resetFlight();
   startLeg();
@@ -276,7 +276,7 @@ export function flyLeg(o) {
     if (o.onFrame && L2 && o.onFrame(L2) === true) { stopped = true; break; }
   }
 
-  const missionShort = sailedWithMission && S.goods[S.mission.good] < S.mission.qty;
+  const missionShort = sailedWithMission && S.goods[S.missions[0].good] < S.missions[0].qty;
   // Left standing on purpose when the caller asked to stop mid air.
   // Nothing in the game ends a trip that goes nowhere. The pilot does, with a
   // tow, so that is what a bot that has run out of patience calls for.
@@ -294,6 +294,7 @@ export function flyLeg(o) {
 
 const BUS = { on, emit };
 export { reset, world, E, D, S, U, BUS };
+export * as YARD from '../src/scene/yard.js';
 export const L = await import('../src/flight/leg.js');
 export function setEnd(fn) { U.setLegEndHandler(fn); }
 export const KEYS = I.keys;

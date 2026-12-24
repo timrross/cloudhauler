@@ -28,7 +28,7 @@
 
 import * as THREE from 'three';
 import {
-  LEG, SHIP, GUN, BEAM, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA
+  LEG, WIND, DEEP, SHIP, GUN, BEAM, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA
 } from '../data.js';
 import { S, holdFree } from '../state.js';
 import { stealableGood } from '../economy.js';
@@ -46,8 +46,8 @@ import { updateCockpit } from '../scene/cockpit.js';
 import { leg, startWave, waveCleared } from './leg.js';
 import { readSteering, readFire, readBeam, readBeamHeld, readLook, readThrottle } from './input.js';
 import { shipPos, shipQuat, shipFwd, shipRight, shipUp, resetPose, turnShip, advanceShip, levelShip } from './pose.js';
-import { updateNav } from './nav.js';
-import { nearestTo } from './places.js';
+import { updateNav, bearingOf, wrapPi } from './nav.js';
+import { nearestTo, oreAt, dangerAt, windAt, pressureAt, heightOf } from './places.js';
 
 /**
  * How fast she is swinging: yaw and pitch, radians per second.
@@ -97,6 +97,7 @@ export function setLegEndHandler(fn) { onEnd = fn; }
 export function resetFlight() {
   vx = vy = 0;
   speed = 0;
+  carried = 0;
   fireCool = 0;
   pitchHeld = false;
   beamHold = 0;
@@ -120,6 +121,7 @@ export function stepFlight(dt, t) {
   steer(dt, t);
 
   // She turns, then flies along where she is now pointing.
+  heavyNose();
   turnShip(vx * dt, vy * dt);
   // Then she rights herself: roll always, and her nose once the pilot has
   // let go of climb and dive. Worked out as the share of the lean to take off
@@ -131,9 +133,11 @@ export function stepFlight(dt, t) {
   else if (beamHold > 0) beamHold -= dt;
   levelShip(
     1 - Math.exp(-SHIP.levelRoll * dt),
-    (pitchHeld || beamHold > 0) ? 0 : 1 - Math.exp(-SHIP.levelPitch * dt)
+    (pitchHeld || beamHold > 0) ? 0 : 1 - Math.exp(-SHIP.levelPitch * dt),
+    trim()
   );
   advanceShip(speed * dt);
+  ride(dt);
 
   // The dock is a place. How far it is now is simply how far apart the two
   // points are, which is why turning away from it makes it further off with
@@ -143,6 +147,7 @@ export function stepFlight(dt, t) {
   leg.near = nearest.name;
   leg.nearGap = nearest.gap;
   if (!leg.away && (leg.near !== leg.from || leg.nearGap > LEG.leaveBeyond)) leg.away = true;
+  if (sound(dt)) return;
   // Heading, height and the bearing to steer for, worked out once here so the
   // flat HUD and the brass in the cabin read the same figures.
   updateNav(leg.dest, speed);
@@ -242,6 +247,90 @@ function updateThrottle(dt) {
   if (want <= 0 && speed < top * LEG.stoppedBelow) speed = 0;
 }
 
+/* ============================================================
+   THE AIR SHE IS IN: THE WINDS, THE COUNTRY AND THE DEEP
+   ============================================================ */
+
+/**
+ * The angle her nose settles at when the pilot lets go of climb and dive: the
+ * line to the berth she is bound for, if it is more or less ahead of her, the
+ * run of the wind if she is riding one, and the horizon otherwise.
+ * @returns {number} radians above the horizon
+ */
+function trim() {
+  if (leg.riding && leg.toGo > WIND.shelter * 2) return Math.asin(windAt(shipPos).way.y) * Math.sign(shipFwd.dot(windAt(shipPos).way));
+  if (!leg.dest) return 0;
+  const dx = leg.dest.x - shipPos.x, dy = leg.dest.y - shipPos.y, dz = leg.dest.z - shipPos.z;
+  if (Math.abs(wrapPi(bearingOf(dx, dz) - bearingOf(shipFwd.x, shipFwd.z))) > SHIP.trimAhead) return 0;
+  const line = Math.atan2(dy, Math.max(1, Math.hypot(dx, dz)));
+  return Math.max(-SHIP.trimMost, Math.min(SHIP.trimMost, line));
+}
+
+/** The helm goes heavy as her nose nears as high or low as it will go. */
+function heavyNose() {
+  if (shipUp.y <= 0) return;
+  const nose = Math.asin(Math.max(-1, Math.min(1, shipFwd.y))) * Math.sign(vy);
+  if (nose <= SHIP.noseMost - SHIP.noseHeavy) return;
+  vy *= Math.max(0, Math.min(1, (SHIP.noseMost - nose) / SHIP.noseHeavy));
+}
+
+/** Her way over the ground with the wind's share in it, units per second. */
+let carried = 0;
+
+/** Speed over the ground, wind and all, units per second. @returns {number} */
+export function groundSpeed() { return speed + carried; }
+
+/**
+ * Be carried by a river of wind, if she is in one.
+ *
+ * In proportion to the way she has on, so it never takes a stopped ship off
+ * the rock she is mining. And only flying more or less along it, when she is
+ * also eased toward the middle. Crossing one she goes straight through: a wind
+ * that shoved every ship that met it would be a thing to be stuck in and not a
+ * thing to use, and four of the short runs cross one.
+ */
+function ride(dt) {
+  const w = windAt(shipPos);
+  const was = leg.wind;
+  const under = throttleFrac();
+  leg.wind = 0;
+  leg.river = w.name;
+  carried = 0;
+  if (w.strength > 0 && under > 0 && leg.nearGap > WIND.shelter) {
+    const share = Math.max(0, Math.min(1, (shipFwd.dot(w.way) - WIND.across) / (WIND.along - WIND.across)));
+    const take = w.strength * under * share;
+    shipPos.addScaledVector(w.way, WIND.push * take * dt);
+    shipPos.addScaledVector(w.off, Math.min(1, WIND.hold * take * dt));
+    carried = WIND.push * take;
+    leg.wind = w.strength * share;
+  }
+  // Said on the way in and the way out, with a gap between the two levels so
+  // that a ship on the edge of it does not chatter.
+  if (!leg.riding && leg.wind > 0.5) { leg.riding = true; emit('wind:in', { river: w.name }); }
+  else if (leg.riding && leg.wind < 0.15 && was >= leg.wind) { leg.riding = false; emit('wind:out', { river: w.name }); }
+}
+
+/**
+ * Whose sky she is in, and how deep.
+ * @returns {boolean} true if the pressure ended the trip
+ */
+function sound(dt) {
+  const d = dangerAt(shipPos);
+  if (d.level > 0.5 && leg.country !== d.name) { leg.country = d.name; emit('country:in', { name: d.name }); }
+  else if (d.level <= 0 && leg.country) { emit('country:out', { name: leg.country }); leg.country = ''; }
+  leg.danger = d.level;
+
+  leg.pressure = pressureAt(shipPos);
+  const h = heightOf(shipPos);
+  if (!leg.deep && h < DEEP.warn) { leg.deep = true; leg.creak = DEEP.slow; emit('deep:in', {}); }
+  else if (leg.deep && h > DEEP.ore) { leg.deep = false; emit('deep:out', {}); }
+  if (leg.pressure <= 0) return false;
+  leg.creak -= dt;
+  if (leg.creak > 0) return false;
+  leg.creak = DEEP.slow + (DEEP.fast - DEEP.slow) * leg.pressure;
+  return damage(1, 'pressure');
+}
+
 /** Current airspeed, units per second. @returns {number} */
 export function airspeed() { return speed; }
 
@@ -317,7 +406,7 @@ function breakSystem(plates) {
  * See the catalogue in bus.js.
  *
  * @param {number} n hull points
- * @param {'rock'|'bolt'|'ram'|'grab'} source
+ * @param {'rock'|'bolt'|'ram'|'grab'|'pressure'} source
  * @param {THREE.Vector3} [pos] where it landed, in world space
  * @returns {boolean} true if this ended the leg, and the caller must bail out
  */
@@ -609,8 +698,11 @@ function fire(dt) {
  * choose; a pocket of aetherite off the port bow is a reason to go there.
  */
 function streamOre(dt) {
-  if (rocks.length >= ROCKS.maxLive) return;
-  leg.rockTimer -= dt;
+  // Thick where few pilots go: in drifter country, and down in the deep.
+  const rich = leg.danger > 0.5 || heightOf(shipPos) < DEEP.ore;
+  const F = rich ? ROCKS.rich : ROCKS;
+  if (rocks.length >= F.maxLive) return;
+  leg.rockTimer -= rich ? dt * F.hurry : dt;
   if (leg.rockTimer > 0) return;
 
   /*
@@ -628,9 +720,8 @@ function streamOre(dt) {
    * the whole point of being able to turn.
    */
   if (leg.pocketLeft <= 0) {
-    leg.pocketOre = ORE_KEYS[(Math.random() * ORE_KEYS.length) | 0];
-    leg.pocketLeft = ROCKS.pocketMin +
-      ((Math.random() * (ROCKS.pocketMax - ROCKS.pocketMin + 1)) | 0);
+    leg.pocketLeft = F.pocketMin +
+      ((Math.random() * (F.pocketMax - F.pocketMin + 1)) | 0);
 
     // Out in front, but off the nose by up to `pocketSpreadAngle`, so most
     // pockets are a short detour rather than something she flies through
@@ -642,6 +733,8 @@ function streamOre(dt) {
       .addScaledVector(shipFwd, Math.cos(yaw) * dist)
       .addScaledVector(shipRight, Math.sin(yaw) * dist)
       .addScaledVector(shipUp, Math.sin(pitch) * dist);
+    // What it is depends on where it is. See `oreAt`.
+    leg.pocketOre = oreAt(leg.pocketAt, Math.random());
   }
   /*
    * THE WHOLE POCKET GOES DOWN AT ONCE. It used to be laid a chunk at a time,
@@ -652,14 +745,16 @@ function streamOre(dt) {
    * Now a pocket is there, whole, when she first sees it, and the wait is
    * between one pocket and the next.
    */
-  while (leg.pocketLeft > 0 && rocks.length < ROCKS.maxLive) {
+  while (leg.pocketLeft > 0 && rocks.length < F.maxLive) {
     leg.pocketLeft--;
     _v.copy(leg.pocketAt).set(
       leg.pocketAt.x + (Math.random() - 0.5) * ROCKS.pocketSpread,
       leg.pocketAt.y + (Math.random() - 0.5) * ROCKS.pocketSpread,
       leg.pocketAt.z + (Math.random() - 0.5) * ROCKS.pocketSpread
     );
-    spawnRock(_v.x, _v.y, _v.z, leg.pocketOre);
+    const rock = spawnRock(_v.x, _v.y, _v.z, leg.pocketOre);
+    rock.userData.grow = 0;
+    rock.scale.setScalar(0.001);
   }
   leg.pocketLeft = 0;
   leg.rockTimer = ROCKS.spawnMin + Math.random() * (ROCKS.spawnMax - ROCKS.spawnMin);
@@ -669,10 +764,13 @@ function scheduleWaves(dt) {
   // No wave may be launched once the dock is in reach, or the run cannot end.
   // Nothing new is launched once the dock is close. A wave that arrives with
   // her would be spawning hostiles into the berth she is about to moor in.
-  if (leg.active || leg.wave >= leg.maxWaves || leg.nearGap <= LEG.noWavesWithin) return;
+  if (leg.active || leg.nearGap <= LEG.noWavesWithin) return;
 
   const before = leg.countdown;
-  leg.countdown -= dt;
+  // Slowly in open sky and quickly in drifter country. Once they have been
+  // called in at the top of the screen they are coming, wherever she turns.
+  leg.countdown -= before <= LEG.waveAlertAt ? dt
+    : dt * (LEG.quietRate + (LEG.wildRate - LEG.quietRate) * leg.danger);
 
   if (before > LEG.waveWarnAt && leg.countdown <= LEG.waveWarnAt) {
     emit('wave:warn', { wave: leg.wave + 1 });
@@ -717,6 +815,10 @@ function updateRocks(dt, t) {
     // turns, and she flies past it. Everything below is about her, not it.
     o.rotation.x += u.spin.x * dt;
     o.rotation.y += u.spin.y * dt;
+    if (u.grow < 1 && !u.cut) {
+      u.grow = Math.min(1, u.grow + dt / ROCKS.growIn);
+      o.scale.setScalar(Math.max(0.001, u.size * u.grow * (2 - u.grow)));
+    }
 
     _rel.copy(o.position).sub(shipPos);
     const range = _rel.length();

@@ -21,6 +21,7 @@
  *           seconds, moor=1 puts the lines across, off=1 hides it to count what it costs.
  *           at=150 flies up to it from that far out in the player's own view, given as
  *           view=chase, close or cockpit, and view=moored is the arrival screen's.
+ *           Past 404 it is the far shape that is seen, out to 1390.
  *           from=90 comes at it from the east instead, up=80 from above. yaw goes with her.
  */
 import * as THREE from 'three';
@@ -118,7 +119,9 @@ if (what === 'station') {
   }
   if (q.get('off')) station.visible = false;
   shipGroup.visible = !!seat || q.has('moor');
-  look.copy(station.position);
+  // Too far off for the real one: scene/faroff.js has it, at the same place.
+  if (station.visible) look.copy(station.position);
+  else look.set(Math.sin(from), 0, -Math.cos(from)).multiplyScalar(-DOCK.holdOff);
   if (seat && seat !== 'moored') setView(seat);
   if (seat === 'cockpit') setExteriorVisible(false);
 } else if (what === 'ores' || ORE_KEYS.includes(what)) {

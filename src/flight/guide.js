@@ -7,19 +7,20 @@
  * when she has no course at all: how far off is nowhere in particular must
  * never reach the glass as a number.
  *
- * HEIGHT GETS A WORD OF ITS OWN. Stations stand as much as nine hundred units
- * above or below each other and her nose comes back to level when the keys are
- * let go, so a pilot who only ever steers left and right sails clean over the
- * place. CLIMB and DIVE say what to do about it, and how much of it.
+ * ONE THING TO DO, IF THERE IS ONE. Stations stand as much as nine hundred
+ * units above or below each other. She trims herself for the one she is bound
+ * for (SHIP.trimMost), so most of the time its height is only a thing to know.
+ * When it is too steep for that, CLIMB or DIVE says so, and when it is behind
+ * her, whatever its height, the word is to turn round.
  *
  * A LEAF, like the pose and the nav.
  */
 
-import { PLACES, WAYPOINT } from '../data.js';
+import { PLACES, WAYPOINT, SHIP } from '../data.js';
 import { S } from '../state.js';
 import { shipPos, shipFwd } from './pose.js';
 import { origin } from './places.js';
-import { bearingOf, wrapPi } from './nav.js';
+import { nav, bearingOf, wrapPi } from './nav.js';
 
 /**
  * The figures, rewritten in place by `readGuide`.
@@ -27,9 +28,10 @@ import { bearingOf, wrapPi } from './nav.js';
  * `bound` is whether she has a course. `name` is the dock it is for, or the
  * nearest one if she has none, or where she is moored if she is not flying.
  * `gap` is how far off that is and `up` how much higher than her, both units.
- * `steep` is whether flying on level would take her clean over or under it.
+ * `behind` is whether it is behind her, and `lit` whether `words` is a thing to
+ * do now and not only a thing to know.
  */
-export const guide = { flying: false, bound: false, name: '', gap: 0, up: 0, steep: false };
+export const guide = { flying: false, bound: false, name: '', gap: 0, up: 0, behind: false, lit: false, words: '' };
 
 /**
  * Take the figures from a leg.
@@ -43,7 +45,12 @@ export function readGuide(leg) {
   const p = PLACES[guide.name];
   guide.up = leg && p ? p.y - origin.y - shipPos.y : 0;
   const up = Math.abs(guide.up);
-  guide.steep = up >= WAYPOINT.levelWithin && up > WAYPOINT.steepSlope * Math.sqrt(Math.max(0, guide.gap * guide.gap - up * up));
+  const steep = up >= WAYPOINT.levelWithin
+    && up > Math.tan(SHIP.trimMost) * Math.sqrt(Math.max(0, guide.gap * guide.gap - up * up));
+  guide.behind = guide.bound && Math.abs(nav.dockOff) > WAYPOINT.behind;
+  guide.lit = guide.behind || (guide.bound && steep);
+  if (guide.behind) guide.words = nav.dockOff < 0 ? '\u25C0 TURN ROUND' : 'TURN ROUND \u25B6';
+  else guide.words = climbWords(guide.up, guide.lit);
   return guide;
 }
 
@@ -58,12 +65,15 @@ export function distanceWords(m) {
 }
 
 /**
- * What to do about her height, or nothing at all if it will do as it is.
+ * How much higher or lower a place is, or nothing at all if it is about level.
  * @param {number} up how much higher than her the place is, units
+ * @param {boolean} [now] is it for the pilot to do something about
  */
-export function climbWords(up) {
+export function climbWords(up, now) {
   if (!Number.isFinite(up) || Math.abs(up) < WAYPOINT.levelWithin) return '';
-  return (up > 0 ? '\u25B2 CLIMB ' : '\u25BC DIVE ') + Math.round(Math.abs(up) / 10) * 10 + ' m';
+  const m = Math.round(Math.abs(up) / 10) * 10 + ' m';
+  if (now) return up > 0 ? '\u25B2 CLIMB ' + m : '\u25BC DIVE ' + m;
+  return up > 0 ? '\u25B2 ' + m + ' UP' : '\u25BC ' + m + ' DOWN';
 }
 
 /**

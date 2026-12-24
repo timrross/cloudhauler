@@ -244,6 +244,11 @@ body.touch #lookback{display:none}
 /* On a short screen the workshop opens up over that spot, so it goes beside instead. */
 @media (max-height:480px){
   #chartbtn{top:calc(62px + env(safe-area-inset-top,0px));right:calc(130px + env(safe-area-inset-right,0px));min-width:76px}
+  /* and the compass stops short of it, on both sides so that it stays in the middle */
+  #compass{width:min(400px,calc(100vw - 490px))}
+  /* styled where it is built, in ui/hud.js, and only made to fit here */
+  #courseline{font-size:11px !important;padding:3px 8px !important;letter-spacing:0 !important}
+  #courseline span + span{margin-left:6px !important;padding:1px 4px !important}
 }
 body.touch #chartbtn kbd,body.touch #chart_close kbd{display:none}
 
@@ -354,6 +359,9 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
  * row closes up to two lines, the name and its tag, then the ore with the
  * reason run on after it.
  */
+/* Upright, the wave bar stops short of the VIEW button instead of going under it. */
+@media (max-width:480px){#wavebox{left:8px;transform:none;width:calc(100vw - 92px);padding:8px 16px 10px}}
+
 @media (max-height:480px){
   #sidecol{gap:4px}
   #sidecol.open #cargo{display:none}
@@ -363,6 +371,37 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
   .wskey{width:26px;height:26px;font-size:15px}
   .wsname{font-size:12px}
   .wscost,.wsnote{display:inline;margin-top:0}
+}
+
+/*
+ * In the cabin the corner is where the brass speed dial is, so the ore lies
+ * down along the bottom edge beside the workshop button instead of standing
+ * over it. Out there, with no dials to cover, it is the taller plate.
+ */
+#sidecol.cabin{flex-flow:row wrap;justify-content:flex-end;align-items:flex-end;max-width:min(430px,calc(100vw - 24px))}
+#sidecol.cabin #cargo{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center;width:auto;min-width:0;min-height:44px;padding:4px 16px}
+#sidecol.cabin.open #cargo{display:flex}
+#sidecol.cabin #cargo .cap{display:none}
+#sidecol.cabin .orerow{gap:6px;font-size:12px}
+#sidecol.cabin #damagerow{flex:1 0 100%}
+
+/*
+ * On a phone the four dials and the ore share the bottom of the screen, and at
+ * full size the ore lies over the speed and the height.
+ */
+@media (max-width:480px),(max-height:480px){
+  .gauges{gap:4px}
+  .gauge{width:58px;padding:5px 5px 6px}
+  .gauge .cap{letter-spacing:.06em}
+  .dial{width:46px;height:46px}
+  .dial .needle{height:17px}
+  .dial .num{bottom:4px;font-size:10px}
+  #cargo{min-width:0;width:118px;padding:7px 12px}
+  #cargo .cap{letter-spacing:.06em;margin-bottom:3px}
+  .orerow{font-size:12px}
+  /* Short names, beside the colours: fer, cob and aet. */
+  #sidecol.cabin #cargo{gap:2px 9px;padding:4px 12px}
+  #sidecol.cabin .orename{display:inline-block;width:3ch;overflow:hidden;vertical-align:bottom}
 }
 
 #flash{position:fixed;inset:0;background:#c4342b;opacity:0;pointer-events:none;transition:opacity .18s}
@@ -379,6 +418,27 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
   backdrop-filter:blur(3px);
 }
 .screen.on{display:block}
+/* The title is a picture of her in her sky with a few words on it, not a page. */
+#s_title{background:linear-gradient(180deg,rgba(8,10,11,.05),rgba(8,10,11,.3) 34%,rgba(8,10,11,.72) 70%);backdrop-filter:none}
+#s_title .hero h1,#s_title .hero p{text-shadow:0 2px 3px #000,0 0 18px rgba(0,0,0,.9)}
+#s_title .hero p{color:#fff6e2}
+#s_title .loop li{background:rgba(23,28,31,.94)}
+/* The ship hangs in the middle of the picture, a third to a half of the way
+   down it. The words leave her that, and the way aboard comes next. */
+#s_title .wrap{display:flex;flex-direction:column}
+#s_title .hero{min-height:calc(51vh - 22px)}
+#s_title .loop{margin-top:18px}
+/* The sound button is in the corner of every screen. On one with no empty
+   corner beside the cards it gets a strip of its own, or it would lie over a
+   job, and where there is nearly room for it, it gives up its words. */
+@media (max-width:700px),(max-width:859px) and (min-height:481px),(min-width:1000px) and (max-width:1199px){
+  .screen{top:calc(52px + env(safe-area-inset-top,0px));padding-top:8px;box-shadow:0 calc(-52px - env(safe-area-inset-top,0px)) 0 rgba(8,10,11,.93)}
+  #d_scroll{padding-top:8px}
+  body:has(.screen.on) #ch-mute{top:calc(4px + env(safe-area-inset-top,0px))}
+}
+@media (min-width:1200px) and (max-width:1319px),(min-width:701px) and (max-height:480px){
+  body:has(.screen.on) .ch-mute-label{position:absolute;width:1px;height:1px;overflow:hidden;opacity:0}
+}
 .wrap{max-width:620px;margin:0 auto}
 
 .hero{text-align:center;padding:26px 0 18px}
@@ -390,7 +450,8 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
 .hero p{font-size:14px;color:#cfc6b4;max-width:440px;margin:8px auto 0;line-height:1.6}
 /* The deck and the ledger are places you are already in, so their titles sit back. */
 #s_dock .hero h1,#s_arrival .hero h1{font-size:clamp(26px,7vw,42px)}
-.deckhero{padding:14px 0 6px}
+.deckhero{padding:6px 0 4px}
+.deckhero h1{margin:5px 0 2px !important}
 /* The dock she is moored at is out there behind the deck, with its name on it.
    It is seen over the top of the cards, beside the title. */
 @media (min-width:900px){
@@ -416,10 +477,12 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
     max-width:1060px;display:grid;grid-template-columns:1fr 1fr;column-gap:16px;
     grid-template-rows:auto auto auto 1fr;align-items:start;
   }
-  #s_dock .deckhero,#card_eng,#d_castoff,#s_dock .quietrow{grid-column:1/-1}
+  #s_dock .deckhero,#card_eng,#s_dock .quietrow{grid-column:1/-1}
   #card_chart{grid-column:1;grid-row:2/5}
   #s_dock .card{margin:7px 0}
 }
+/* So that all of the map is on the screen beside the jobs, and not under cast off. */
+@media (min-width:1000px) and (max-height:900px){#d_chart .chartmap{aspect-ratio:1/.74}}
 
 /* ============================================================
    THE CHART
@@ -440,7 +503,7 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
 .cgrid{fill:none;stroke:var(--brass);stroke-width:1;opacity:.2}
 .cring{fill:rgba(232,194,122,.035);stroke:var(--sulphur);stroke-width:1;stroke-dasharray:2 5;opacity:.75}
 .chartmap text{font-family:inherit;text-anchor:middle;paint-order:stroke;stroke:#1c1209;stroke-width:3.5px;stroke-linejoin:round}
-.chartmap .cringlab{text-anchor:start;font-size:10px;letter-spacing:.08em;fill:var(--sulphur);opacity:.8}
+.chartmap .cringlab{font-size:10px;letter-spacing:.08em;fill:var(--sulphur);opacity:.8}
 .ccourse{stroke:var(--glass);stroke-width:2.5;stroke-dasharray:9 6;filter:drop-shadow(0 0 4px rgba(127,209,166,.7));animation:courserun 1s linear infinite}
 @keyframes courserun{to{stroke-dashoffset:-15}}
 .crose circle{fill:none;stroke:var(--brass-dim)}
@@ -469,12 +532,51 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
 .cship ellipse{fill:#f2e3c0;stroke:#1a1206}
 .cship .nose,.cship .fin{fill:var(--hot);stroke:#1a1206;stroke-width:.8}
 
+/* Rock, in the colour of the ore in it, and what each colour is. */
+.crock{opacity:.72;stroke:#241307;stroke-width:.6}
+.chartmap .ckey text{text-anchor:start;font-size:10px;letter-spacing:.04em;fill:#ecd9b4}
+.ckey circle{stroke:#1c1209}
+/* What a dock is short of. Lit when she has one to sell. */
+.cwant{color:#cdb68a}
+.cwant .disc{fill:#20160c;stroke:#7d6433}
+.cwant.has{color:#1a1206}
+.cwant.has .disc{fill:#ffd98f;stroke:#fff3da}
+.chartmap .cstar{text-anchor:end;font-size:12px;letter-spacing:-.04em;fill:#ffd34d}
+.ccrate.ready rect{fill:#2f7a55;stroke:#bdf5d8}
+.ccrate.ready path{stroke:#bdf5d8}
+/* The way round everything she has said she will do. */
+.croute path{fill:none;stroke:#ffd98f;stroke-width:1.8;stroke-dasharray:2 5;stroke-linecap:round}
+.cdock.look .rim{stroke:#fff3da;stroke-width:3.5;stroke-dasharray:none;filter:drop-shadow(0 0 7px #ffd98f)}
+.chartmap .look .nm{fill:#fff;font-weight:bold}
+
+/* The dock being looked at, in full. */
+.chartlook{
+  padding:8px 12px 9px;margin-bottom:8px;font-size:12px;line-height:1.55;color:var(--ink);
+  background:#171c1f;border:1px solid #0b0d0e;border-left:4px solid #ffd98f;
+}
+.lookname{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;font-size:15px;color:#fff;letter-spacing:.05em}
+.lookname span{font-size:12px;letter-spacing:0;color:var(--sulphur)}
+.chartlook em{font-style:normal;color:var(--brass);margin-right:8px}
+.l_known{color:var(--muted)}
+.l_ore,.l_stars{display:inline-block;margin-right:16px;white-space:nowrap}
+.l_job{color:#ffd98f}
+.l_job .done{color:#bdf5d8}
+.want{display:inline-block;margin-right:14px;white-space:nowrap}
+.want b{color:#bdf5d8;font-size:14px}
+.want small{font-size:11px;color:var(--muted);margin-left:5px}
+.gmark{vertical-align:-3px;margin-right:6px;color:var(--sulphur)}
+.lumps{display:inline-flex;gap:2px;margin-right:8px}
+.lumps i{width:7px;height:8px;border-radius:2px}
+.stars{color:#ffd34d;letter-spacing:.06em;margin-right:8px;white-space:nowrap}
+.stars i{font-style:normal;color:#8a7a55}
+.cname .stars{font-size:13px;margin:0}
+
 .chartlist{display:flex;flex-direction:column;gap:4px;margin-top:10px}
 .chartrow{
   display:flex;flex-direction:column;justify-content:center;width:100%;min-height:46px;padding:6px 10px;text-align:left;cursor:pointer;flex:none;font-size:12px;
   color:var(--ink);background:#171c1f;border:1px solid #0b0d0e;border-left:4px solid var(--brass);
 }
-.chartrow:hover:not(:disabled){background:#222a2e}
+.chartrow:hover:not(:disabled),.chartrow.look{background:#222a2e}
 .chartrow[aria-pressed="true"]{
   border-left-color:var(--glass);border-left-width:7px;padding-left:7px;
   background:linear-gradient(180deg,#1c2a24,#15201b);box-shadow:inset 0 0 0 1px rgba(127,209,166,.35);
@@ -485,6 +587,7 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
 .chartrow:disabled .cname{color:#c8c1b2}
 .ctag{font-size:10px;letter-spacing:.08em;padding:1px 6px;border-radius:2px;background:var(--glass);color:#0c1a13}
 .ctag.job{background:#ffd98f;color:#2a1a06}
+.ctag.want{margin-left:8px;white-space:nowrap}
 .cfacts{display:flex;flex-wrap:wrap;column-gap:14px;margin-top:2px;font-size:12px;color:var(--muted)}
 .cfacts .f_far{color:var(--sulphur)}
 
@@ -504,8 +607,9 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
 #chart_head h2{font-family:var(--display);font-size:18px;font-weight:normal;letter-spacing:.14em;color:var(--brass);white-space:nowrap}
 #chart_head span{flex:1;font-size:12px;color:var(--muted)}
 #chart_close{display:flex;align-items:center;gap:8px}
-#chart_body{flex:1;min-height:0;display:grid;grid-template-columns:1.55fr 1fr;gap:14px}
-#chart_body .chartmap{aspect-ratio:auto;height:100%}
+#chart_body{flex:1;min-height:0;display:grid;grid-template-columns:1.55fr 1fr;grid-template-rows:auto minmax(0,1fr);gap:8px 14px}
+#chart_body .chartmap{aspect-ratio:auto;height:100%;grid-column:1;grid-row:1/3}
+#chart_body .chartlook{margin:0 6px;grid-column:2}
 /* Room at the edges for the focus ring, which a scrolling box would cut off. */
 #chart_body .chartlist{margin:0;overflow-y:auto;overscroll-behavior:contain;padding:6px}
 #chart_body .chartrow{flex:1 0 auto;max-height:66px}
@@ -520,7 +624,8 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
   #chart_panel{padding:10px 16px 12px}
   #chart_head span{display:none}
   #chart_head h2{flex:1}
-  #chart_body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,.8fr);gap:8px}
+  #chart_body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1.5fr) minmax(0,1fr);gap:8px}
+  #chart_body .chartmap,#chart_body .chartlook{grid-column:1;grid-row:auto;margin:0}
   #chart_ask{flex-wrap:wrap}
   #chart_ask p{flex:1 0 100%}
   #chart_foot .btn,#chart_ask .btn{flex:1;padding:10px 8px;font-size:13px}
@@ -531,6 +636,9 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
   /* FLY ON shuts it too, so the title and its button give their height to the map. */
   #chart_head{display:none}
   #chart_ask p{font-size:13px}
+  #chart_body{grid-template-columns:1.3fr 1fr}
+  .chartlook{padding:5px 10px;line-height:1.4}
+  .l_known{display:none}
 }
 
 /* ---------- a dock she has never been to ---------- */
@@ -539,6 +647,11 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
   background:linear-gradient(180deg,#4a3a12,#2c230d);animation:freshin .7s cubic-bezier(.2,1.6,.4,1) both;
 }
 #a_fresh[hidden]{display:none}
+/* And one that has got to know her. */
+#a_star{text-align:center;padding:9px 22px 11px;margin:8px 0 0;border-color:var(--brass);animation:freshin .7s .15s cubic-bezier(.2,1.6,.4,1) both}
+#a_star[hidden]{display:none}
+#a_star .stars{font-size:26px;letter-spacing:.14em;margin:0}
+#a_star small{display:block;font-size:13px;color:var(--ink)}
 @keyframes freshin{0%{scale:.6;opacity:0}}
 #a_fresh b{display:block;font-family:var(--display);font-weight:normal;font-size:19px;letter-spacing:.08em;color:#ffe3a0}
 #a_fresh small{display:block;font-size:13px;color:var(--ink);margin-top:4px}
@@ -579,12 +692,27 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
 }
 .item .t{font-size:14px;color:#fff}
 .item .d{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.45}
+.sub.room{margin:9px 0 2px}
+.item .d b{font-weight:normal;color:#fff}
+.item .d .tip{color:#ffd98f}
+.item .d.fit{color:var(--glass)}
+.item .d.risk{color:#ffb27a}
+.item.fits{border-left-color:var(--glass)}
 .item .tally{color:var(--muted)}
+.cost{white-space:nowrap}
+.cost .dot{margin-right:4px}
 .item .price{font-family:var(--display);color:var(--sulphur);font-size:16px;white-space:nowrap}
 
 /* A row whose button cannot be pressed yet steps back with it. */
 .item:has(.btn:disabled){border-left-color:var(--notyet);background:#141819}
 .item:has(.btn:disabled) .t{color:#c8c1b2}
+
+/* On a phone the two buttons would leave the words a column three words wide. */
+@media (max-width:480px){
+  #d_craft .item{flex-wrap:wrap}
+  #d_craft .item>div{flex:1 0 100% !important}
+  #d_craft .item .btn{flex:1}
+}
 
 /* The accepted contract is the whole point of the deck. It shouts. */
 #d_jobs .item.accepted{
@@ -605,11 +733,21 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
   background:linear-gradient(180deg,#1c2a24,#15201b);border:1px solid #0b0d0e;border-left:7px solid var(--glass);
 }
 
-/* Cast off follows the player down the deck, so it can never be scrolled past. */
-#d_castoff{
-  position:sticky;z-index:3;
-  bottom:calc(10px + env(safe-area-inset-bottom,0px));
+/*
+ * The deck is a box that scrolls with a solid strip under it, and cast off is
+ * on the strip. It can never be scrolled past, and it never lies over anything.
+ */
+#s_dock{padding:0}
+#s_dock.on{display:flex;flex-direction:column;overflow:hidden}
+#d_scroll{
+  flex:1;min-height:0;overflow-y:auto;
+  padding:calc(14px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) 22px calc(14px + env(safe-area-inset-left,0px));
 }
+#d_bar{
+  flex:none;background:#0d1012;border-top:3px solid var(--brass-dim);box-shadow:0 -8px 20px rgba(0,0,0,.55);z-index:3;
+  padding:10px calc(14px + env(safe-area-inset-right,0px)) calc(13px + env(safe-area-inset-bottom,0px)) calc(14px + env(safe-area-inset-left,0px));
+}
+#d_castoff{max-width:1060px;margin:0 auto}
 #d_castoff:not(:disabled){animation:castready 2.4s ease-in-out infinite}
 @keyframes castready{
   50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 3px 0 #4a3a10,0 0 26px rgba(201,162,39,.55)}
@@ -617,11 +755,15 @@ body.touch .wskey,#sidecol.touch .wskey{display:none}
 
 .ledger{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-bottom:1px dashed #333c41;gap:12px}
 .ledger:last-child{border:none}
+.ledger.sum{font-size:15px;color:#ffe3a0}
 .big{font-family:var(--display);font-size:26px;color:var(--sulphur)}
 kbd{
   display:inline-block;background:#171c1f;border:1px solid #3a444a;border-bottom-width:3px;
   border-radius:3px;padding:2px 8px;color:var(--ink);font-family:inherit;font-size:12px;
 }
+#a_first{font-size:15px;text-align:center;color:#ffe3a0;margin:0 0 10px;text-shadow:0 1px 3px #000}
+#a_first[hidden]{display:none}
+.stamp.soft{border-color:var(--sulphur);color:var(--sulphur);transform:none;font-size:15px;padding:2px 10px}
 .stamp{
   display:inline-block;border:3px solid var(--hot);color:var(--hot);padding:4px 14px;
   font-family:var(--display);transform:rotate(-4deg);letter-spacing:.1em;font-size:18px;
@@ -658,7 +800,7 @@ kbd{
 .keygroup{text-align:center}
 .keyrow{display:flex;gap:6px;justify-content:center;margin-bottom:6px}
 .keylab{font-size:11px;color:var(--muted);letter-spacing:.06em}
-.cap{
+.keymap .cap{
   display:inline-flex;align-items:center;justify-content:center;
   min-width:44px;min-height:44px;padding:0 10px;
   background:linear-gradient(180deg,#2b3338,#1a2024);
@@ -667,17 +809,17 @@ kbd{
   box-shadow:0 2px 0 rgba(0,0,0,.55);
   transition:transform .06s linear,background .12s linear,border-color .2s linear;
 }
-.cap.wide{min-width:136px}
-.cap.lit{
+.keymap .cap.wide{min-width:136px}
+.keymap .cap.lit{
   transform:translateY(3px);border-bottom-width:1px;
   background:linear-gradient(180deg,#f0d068,#c9a227);color:#1a1206;border-color:#8a6f1c;
 }
-.cap.learned{border-color:var(--glass);color:#bdf5d8;box-shadow:0 0 12px rgba(127,209,166,.3),0 2px 0 rgba(0,0,0,.55)}
-.cap.learned.lit{color:#1a1206}
+.keymap .cap.learned{border-color:var(--glass);color:#bdf5d8;box-shadow:0 0 12px rgba(127,209,166,.3),0 2px 0 rgba(0,0,0,.55)}
+.keymap .cap.learned.lit{color:#1a1206}
 /* A mouse, drawn rather than described. */
-.cap.mouse{width:36px;min-width:36px;border-radius:18px/22px}
-.cap.mouse::before{content:"";width:2px;height:10px;background:var(--muted);border-radius:1px;margin-bottom:14px}
-.cap.mouse.learned::before{background:var(--glass)}
+.keymap .cap.mouse{width:36px;min-width:36px;border-radius:18px/22px}
+.keymap .cap.mouse::before{content:"";width:2px;height:10px;background:var(--muted);border-radius:1px;margin-bottom:14px}
+.keymap .cap.mouse.learned::before{background:var(--glass)}
 #t_controls.alllearned{box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 0 24px rgba(127,209,166,.25),0 6px 18px rgba(0,0,0,.5)}
 #t_controls.alllearned h2{color:var(--glass);border-bottom-color:rgba(127,209,166,.35)}
 
@@ -727,17 +869,37 @@ body.touch .touchmap .keylab{line-height:1.7;font-size:12px}
 @media (max-width:620px){
   body.tut-on #toast{top:262px}
 }
-
-/* Off the flight deck the cabin is gone but cast off is sticky at the bottom,
-   so the card sits just above it and the deck grows a landing pad underneath
-   so nothing is trapped behind either of them. */
-#tut.deck #tut_card{
-  top:auto;left:50%;transform:translateX(-50%);text-align:center;
-  bottom:calc(96px + env(safe-area-inset-bottom,0px));
-  width:min(440px,92vw);padding:11px 22px 13px;
+/* A phone on its side has little room to the left of the glass. */
+@media (max-height:480px){
+  #tut:not(.deck) #tut_card{top:calc(60px + env(safe-area-inset-top,0px));width:212px;padding:8px 14px 9px}
+  #tut:not(.deck) #tut_text{font-size:13px;line-height:1.35}
+  #tut:not(.deck) #tut_skip{margin-top:6px;padding:6px 10px}
 }
-#tut.deck #tut_keys{justify-content:center}
-body.tut-on #s_dock .wrap,body.tut-on #s_arrival .wrap{padding-bottom:150px}
+
+/*
+ * On the deck it stands on the strip at the bottom with cast off, which has
+ * kept a place for it: beside the button where there is the width, and over it
+ * where there is not. So it covers nothing that can be read or pressed.
+ */
+#tut.deck #tut_card{
+  top:auto;left:calc(14px + env(safe-area-inset-left,0px));right:calc(14px + env(safe-area-inset-right,0px));width:auto;
+  bottom:calc(80px + env(safe-area-inset-bottom,0px));padding:8px 18px 9px;box-shadow:none;
+  display:grid;grid-template-columns:1fr auto;column-gap:14px;align-items:center;
+}
+#tut.deck #tut_eyebrow{margin-bottom:2px}
+#tut.deck #tut_keys{display:none}
+#tut.deck #tut_skip{grid-column:2;grid-row:1/3;margin:0;padding:8px 10px}
+@media (max-width:759px){
+  body.tut-on #d_bar{padding-top:calc(var(--tut-h,90px) + 18px)}
+}
+@media (min-width:760px){
+  body.tut-school #d_castoff{margin-left:50%;width:min(50%,530px)}
+  #tut.deck #tut_card{
+    left:max(14px,calc(50% - 530px));right:calc(50% + 14px);
+    bottom:calc(10px + env(safe-area-inset-bottom,0px));height:64px;
+  }
+  #tut.deck #tut_text{font-size:14px;line-height:1.3}
+}
 
 #tut_eyebrow{font-size:10px;letter-spacing:.28em;color:var(--brass);font-family:var(--display);margin-bottom:6px}
 #tut_text{font-size:15px;line-height:1.45;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.8)}
@@ -773,3 +935,8 @@ body.tut-on #s_dock .wrap,body.tut-on #s_arrival .wrap{padding-bottom:150px}
   *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important}
   html{scroll-behavior:auto}
 }
+
+/* Where she goes after that, under where she goes first. */
+#d_castoff .then{display:block;font-family:"Share Tech Mono",ui-monospace,monospace;font-size:13px;letter-spacing:.06em;opacity:.85;margin-top:2px}
+/* The way on from the arrival is always in reach, however much there is to read. */
+#a_back{position:sticky;bottom:12px;z-index:2;box-shadow:0 -14px 22px 6px rgba(10,12,13,.85)}

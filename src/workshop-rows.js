@@ -17,8 +17,8 @@
  * facts and lets whoever is showing them pick the words.
  */
 
-import { RECIPES, ORE, ORE_KEYS, GOOD_KEYS } from './data.js';
-import { S } from './state.js';
+import { JOBS, RECIPES, ORE, ORE_KEYS, GOOD_KEYS } from './data.js';
+import { S, owedOf } from './state.js';
 import {
   canCraft, missingFor, missionShortfall, contractNeeds,
   repairCost, canRepairNow, patchKitsLeft
@@ -138,23 +138,25 @@ function shortReason(short) {
 export function workshopRows() {
   const flying = S.mode === 'flight';
   const need = contractNeeds();
-  const mission = S.mission || null;
   const rows = [];
 
-  // The contract's recipe first, the rest in the order the deck lists them.
+  // What her contracts ask for first, in the order she took them, and the rest
+  // in the order the deck lists them.
   const order = [];
-  for (let i = 0; i < RECIPES.length; i++) {
-    if (mission && RECIPES[i].id === mission.good) order.unshift(RECIPES[i]);
-    else order.push(RECIPES[i]);
+  for (let i = 0; i < S.missions.length; i++) {
+    const rec = RECIPES.find(r => r.id === S.missions[i].good);
+    if (rec && order.indexOf(rec) < 0) order.push(rec);
   }
+  for (let i = 0; i < RECIPES.length; i++) if (order.indexOf(RECIPES[i]) < 0) order.push(RECIPES[i]);
 
   for (let i = 0; i < order.length; i++) {
     const rec = order[i];
     const short = missingFor(rec);
     const ready = flying && canCraft(rec);
     const aboard = Math.max(0, Math.floor(Number(S.goods[rec.id]) || 0));
-    const mine = !!mission && mission.good === rec.id;
-    const wanted = mine ? missionShortfall() : 0;
+    const owed = owedOf(rec.id);
+    const mine = owed > 0;
+    const wanted = mine ? missionShortfall(rec.id) : 0;
 
     let reason = '';
     if (!flying) reason = 'Only in the air';
@@ -165,9 +167,10 @@ export function workshopRows() {
     if (mine) mark = wanted > 0 ? 'CONTRACT WANTS ' + wanted + ' MORE' : 'CONTRACT COVERED';
     else if (aboard > 0) mark = aboard + ' ABOARD';
 
-    // The contract's own crate never warns about itself: spending the ore the
-    // contract needs ON the contract is the whole idea.
-    const eats = ready && !mine ? eatsContractOre(rec.cost, need) : [];
+    // A crate a contract still wants never warns about itself: spending the ore
+    // the contract needs ON the contract is the whole idea. One more than it
+    // wants is another matter, when there is a second contract waiting.
+    const eats = ready && !wanted ? eatsContractOre(rec.cost, need) : [];
 
     rows.push(finish({
       id: rec.id,
@@ -177,7 +180,7 @@ export function workshopRows() {
       ready,
       reason,
       cost: costLines(rec.cost),
-      contract: mine ? { wanted, qty: Math.max(0, Number(mission.qty) || 0), held: aboard } : null,
+      contract: mine ? { wanted, qty: owed, held: aboard } : null,
       mark,
       warning: eats.length ? 'Uses ' + joinWords(eats) + ' the contract needs' : '',
       held: aboard,
@@ -275,8 +278,8 @@ const seen = {
   hullMax: -1,
   kits: -1,
   flying: false,
-  good: null,
-  qty: -1
+  owed: GOOD_KEYS.map(() => -1),
+  taken: new Array(JOBS.carry).fill(undefined)
 };
 
 /**
@@ -299,15 +302,14 @@ function inputsMoved() {
 
   const flying = S.mode === 'flight';
   const kits = patchKitsLeft();
-  const good = S.mission ? S.mission.good : null;
-  const qty = S.mission ? S.mission.qty : -1;
 
   if (!Object.is(seen.hull, S.hull)) { seen.hull = S.hull; ch = true; }
   if (!Object.is(seen.hullMax, S.hullMax)) { seen.hullMax = S.hullMax; ch = true; }
   if (seen.kits !== kits) { seen.kits = kits; ch = true; }
   if (seen.flying !== flying) { seen.flying = flying; ch = true; }
-  if (seen.good !== good) { seen.good = good; ch = true; }
-  if (!Object.is(seen.qty, qty)) { seen.qty = qty; ch = true; }
+  // What her contracts want, and the order she took them in.
+  for (let i = 0; i < GOOD_KEYS.length; i++) if (moved(seen.owed, i, owedOf(GOOD_KEYS[i]))) ch = true;
+  for (let i = 0; i < seen.taken.length; i++) if (moved(seen.taken, i, S.missions[i] ? S.missions[i].good : null)) ch = true;
 
   return ch;
 }

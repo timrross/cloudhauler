@@ -30,6 +30,7 @@
  *   ship:heal     { amount }                 full refit on the deck
  *   ship:patch    { amount, hull, hullMax, ore, cost, left }
  *                                            ore beaten into the hull mid flight
+ *   dock:star     { station, stars }         a dock knows her better than it did
  *   ui:deny       { action, reason, id, ore, need }
  *                                            an action was refused. `action` is
  *                                            craft | sell | take | return | buy |
@@ -40,10 +41,11 @@
  */
 
 import {
-  RECIPES, GOOD_NAME, GOOD_KEYS, STATIONS, JOBS, SPOT, UPGRADES, GUN, BEAM,
-  ORE_KEYS, START, FLIGHT_WORK
+  RECIPES, GOOD_NAME, GOOD_KEYS, STATIONS, PLACES, JOBS, SPOT, STARS, TRIP, UPGRADES, GUN,
+  BEAM, ORE_KEYS, START, FLIGHT_WORK
 } from './data.js';
-import { S } from './state.js';
+import { S, owedOf, leadMission } from './state.js';
+import { secondsBetween, wantedAt, countryBetween } from './flight/places.js';
 import { emit } from './bus.js';
 import { saveGame } from './save.js';
 
@@ -104,7 +106,7 @@ export function sanitiseState() {
 
   // `save.js` will accept a fractional qty, and a fractional qty makes a
   // half sellable crate that the deck offers and then refuses.
-  if (S.mission) S.mission.qty = cleanQty(S.mission.qty);
+  for (let i = 0; i < S.missions.length; i++) S.missions[i].qty = cleanQty(S.missions[i].qty);
   if (Array.isArray(S.jobs)) {
     for (let i = 0; i < S.jobs.length; i++) if (S.jobs[i]) S.jobs[i].qty = cleanQty(S.jobs[i].qty);
   }
@@ -141,6 +143,36 @@ function modeIs(mode, action) {
 }
 
 /* ============================================================
+   DOCKS THAT KNOW HER
+   ============================================================ */
+
+/** How many stars a dock has given her, 0 to 3. @param {string} name @returns {number} */
+export function starsAt(name) {
+  const done = safeInt(S.deliveries[name], 0);
+  let n = 0;
+  while (n < STARS.at.length && done >= STARS.at[n]) n++;
+  return n;
+}
+
+/** Contracts still to sign for there before the next star, or 0 when it has given them all. */
+export function toNextStar(name) {
+  const n = starsAt(name);
+  return n < STARS.at.length ? STARS.at[n] - safeInt(S.deliveries[name], 0) : 0;
+}
+
+/** What a dock pays against its usual price, for knowing her. @returns {number} 1 or a little over */
+export function starRate(name) {
+  return 1 + starsAt(name) * STARS.pays;
+}
+
+/** One more contract signed for at a dock. @param {string} name */
+export function countDelivery(name) {
+  const had = starsAt(name);
+  S.deliveries[name] = safeInt(S.deliveries[name], 0) + 1;
+  if (starsAt(name) > had) emit('dock:star', { station: name, stars: starsAt(name) });
+}
+
+/* ============================================================
    THE JOB BOARD
    ============================================================ */
 
@@ -156,19 +188,109 @@ export function rollJobs() {
   S.jobs = [];
   // Nobody hires a ship to carry a crate to the dock it is already at.
   const bound = STATIONS.filter(n => n !== S.at);
-  let pool = RECIPES.slice();
+  const spare = bound.slice();
+  const pool = RECIPES.slice();
+  const easy = S.runs < JOBS.easyUntil;
+  if (easy) spare.sort((a, b) => secondsBetween(S.at, a) - secondsBetween(S.at, b));
   for (let i = 0; i < JOBS.count; i++) {
-    let r;
-    if (i < 2 && pool.length) r = pool.splice((Math.random() * pool.length) | 0, 1)[0];
-    else r = RECIPES[(Math.random() * RECIPES.length) | 0];
-    const qty = JOBS.qtyMin + ((Math.random() * (JOBS.qtyMax - JOBS.qtyMin + 1)) | 0);
-    S.jobs.push({
-      good: r.id,
-      qty,
-      station: bound[(Math.random() * bound.length) | 0],
-      pay: r.basePay * qty + ((Math.random() * JOBS.payJitter) | 0)
-    });
+    // A different dock each time, so the board is a choice of where to go.
+    const station = spare.splice(easy && !i ? 0 : (Math.random() * spare.length) | 0, 1)[0] || bound[0];
+    // And a dock mostly sends out for what it is short of.
+    const from = i < 2 ? pool : RECIPES;
+    const r = easy && !i ? easiestHere() : pickFor(from, PLACES[station].pays);
+    if (i < 2) pool.splice(pool.indexOf(r), 1);
+    const qty = easy ? JOBS.qtyMin : JOBS.qtyMin + ((Math.random() * (JOBS.qtyMax - JOBS.qtyMin + 1)) | 0);
+    S.jobs.push({ good: r.id, qty, station, pay: jobPay(r, qty, station) });
   }
+}
+
+/** The crate that is quickest to find the ore for round the dock she is at. */
+function easiestHere() {
+  const ore = PLACES[S.at].ore;
+  const toil = r => Object.keys(r.cost).reduce((n, k) => n + r.cost[k] / ore[ORE_KEYS.indexOf(k)], 0);
+  return RECIPES.reduce((a, b) => (toil(b) < toil(a) ? b : a));
+}
+
+/** One recipe, likelier the better a dock pays for it. */
+function pickFor(recipes, pays) {
+  let all = 0;
+  for (const r of recipes) all += pays[r.id];
+  let left = Math.random() * all;
+  for (const r of recipes) if ((left -= pays[r.id]) < 0) return r;
+  return recipes[recipes.length - 1];
+}
+
+/** What a contract from here is worth. See JOBS. */
+function jobPay(recipe, qty, station) {
+  return Math.round((recipe.basePay * qty * JOBS.crateShare
+    + secondsBetween(S.at, station) * JOBS.perSecond
+    + (countryBetween(S.at, station) ? JOBS.risk : 0)
+    + Math.random() * JOBS.payJitter) * starRate(station));
+}
+
+/**
+ * The quickest way round a few docks, by trying every order. She holds three
+ * contracts, so with a course and one more to look at that is five at the most.
+ * @param {string[]} stops each one once
+ * @param {function(string):number} [first] seconds from her to a dock, left out when moored
+ * @returns {{order:string[], seconds:number}}
+ */
+export function bestRound(stops, first = n => secondsBetween(S.at, n)) {
+  let best = { order: [], seconds: stops.length ? Infinity : 0 };
+  const go = (order, left, seconds) => {
+    if (seconds >= best.seconds) return;
+    if (!left.length) { best = { order, seconds }; return; }
+    const from = order[order.length - 1];
+    for (const n of left) go([...order, n], left.filter(o => o !== n), seconds + (from ? secondsBetween(from, n) : first(n)));
+  };
+  go([], stops, 0);
+  return best;
+}
+
+/** Everywhere she already means to go, each once: her contracts, and her course. @returns {string[]} */
+export function plannedStops() {
+  const out = [];
+  for (const n of [...S.missions.map(m => m.station), S.course]) if (n && n !== S.at && out.indexOf(n) < 0) out.push(n);
+  return out;
+}
+
+/**
+ * How a job for a dock fits the trip she is already planning, from where she is
+ * moored.
+ * @param {string} station
+ * @returns {{kind:'same'|'before'|'after', by:string, extra:number}|null} `by` is
+ *   the dock it is on the way to, or just past, and `extra` the seconds it adds.
+ *   Null when it does not fit, or there is no trip yet for it to fit.
+ */
+export function jobFit(station) {
+  const stops = plannedStops();
+  if (!stops.length) return null;
+  if (stops.indexOf(station) >= 0) return { kind: 'same', by: station, extra: 0 };
+  const round = bestRound([...stops, station]);
+  const extra = round.seconds - bestRound(stops).seconds;
+  if (extra > secondsBetween(S.at, station) * TRIP.fits) return null;
+  const i = round.order.indexOf(station), next = round.order[i + 1];
+  return next ? { kind: 'before', by: next, extra } : { kind: 'after', by: round.order[i - 1], extra };
+}
+
+/**
+ * Steer for the first stop on the quickest way round everywhere she means to go.
+ *
+ * It used to stay on whatever she had picked first, so a job sold to her as on
+ * the way was flown straight past with its crates aboard. The deck says where
+ * she is steered and where after that, and the chart will take her anywhere else.
+ */
+function steerForNext() {
+  const next = bestRound(plannedStops()).order[0] || null;
+  if (next === S.course) return;
+  S.course = next;
+  emit('course:set', { station: next, flying: false });
+}
+
+/** Where she goes after the dock she is steered for, if there is anywhere. @returns {string} */
+export function stopAfter() {
+  if (!S.course) return '';
+  return bestRound(plannedStops().filter(n => n !== S.course), n => secondsBetween(S.course, n)).order[0] || '';
 }
 
 /**
@@ -183,63 +305,49 @@ export function takeJob(i) {
   // filtered on load, or a button rendered before a delivery rerolled the
   // board, both land here harmlessly.
   if (!job) { emit('ui:deny', { action: 'take', reason: 'none' }); return false; }
-  if (S.mission) { emit('ui:deny', { action: 'take', reason: 'busy' }); return false; }
+  if (S.missions.length >= JOBS.carry) { emit('ui:deny', { action: 'take', reason: 'busy' }); return false; }
 
-  // Copied, not referenced. The accepted contract must not be the same object
-  // as the board row, or handing it back would hand back a shared mutable.
-  S.mission = { good: job.good, qty: cleanQty(job.qty), station: job.station, pay: job.pay };
-  // Where it is bound is where she will want to go. The pilot may still steer
-  // for anywhere else, from the chart.
-  S.course = S.mission.station === S.at ? null : S.mission.station;
-  emit('ui:job', { job: S.mission });
-  emit('course:set', { station: S.course, flying: false });
+  // Off the board and into her book.
+  S.jobs.splice(i, 1);
+  const taken = { good: job.good, qty: cleanQty(job.qty), station: job.station, pay: job.pay };
+  S.missions.push(taken);
+  steerForNext();
+  emit('ui:job', { job: taken });
   saveGame();
   return true;
 }
 
 /**
- * Can the accepted contract be handed back.
- *
- * Only while nothing has been crated for it. Once there are crates in the hold
- * the pilot is committed, which is what stops handing a run back from being a
- * way to unlock the crates it reserved and sell them. Handing back is for
- * "I took the wrong run", and you know that before you build anything.
+ * Hand a contract back. It goes back on the board it came from if she is still
+ * looking at one, so changing her mind costs nothing and wins nothing.
+ * @param {number} [i] which of S.missions
  * @returns {boolean}
  */
-export function canReturnJob() {
-  return !!S.mission && goodsHeld(S.mission.good) === 0;
-}
-
-/**
- * Hand the accepted contract back.
- *
- * The board is deliberately not rerolled, so this is never a way to fish for a
- * better job.
- * @returns {boolean}
- */
-export function returnJob() {
+export function returnJob(i = 0) {
   if (!modeIs('dock', 'return')) return false;
-  if (!S.mission) { emit('ui:deny', { action: 'return', reason: 'none' }); return false; }
-  if (!canReturnJob()) { emit('ui:deny', { action: 'return', reason: 'crated' }); return false; }
+  const job = S.missions[i];
+  if (!job) { emit('ui:deny', { action: 'return', reason: 'none' }); return false; }
 
-  const job = S.mission;
-  S.mission = null;
-  if (S.course === job.station) S.course = null;
-  if (!S.jobs.length) rollJobs();
+  S.missions.splice(i, 1);
+  if (job.station !== S.at && S.jobs.length < JOBS.count) S.jobs.push(job);
+  if (S.course === job.station && !S.missions.some(m => m.station === job.station)) {
+    S.course = null;
+    steerForNext();
+    if (!S.course) emit('course:set', { station: null, flying: false });
+  }
   emit('ui:jobreturn', { job });
   saveGame();
   return true;
 }
 
-/** The recipe the accepted contract is asking for. @returns {Object|null} */
-export function missionRecipe() {
-  return S.mission ? recipeById(S.mission.good) : null;
-}
-
-/** How many more of the contracted crate are still owed. @returns {number} */
-export function missionShortfall() {
-  if (!S.mission) return 0;
-  return Math.max(0, cleanQty(S.mission.qty) - goodsHeld(S.mission.good));
+/**
+ * How many more of a crate her contracts want between them.
+ * @param {string} [good] left out, the crate the one she is working on wants
+ * @returns {number}
+ */
+export function missionShortfall(good) {
+  if (!good) { const m = leadMission(); if (!m) return 0; good = m.good; }
+  return Math.max(0, owedOf(good) - goodsHeld(good));
 }
 
 /* ============================================================
@@ -367,16 +475,17 @@ function denyOnce(payload) {
 }
 
 /**
- * Ore the accepted contract is still owed, by ore key. Empty once the crates
- * it asked for are all aboard.
+ * Ore her contracts are still owed, by ore key. Empty once every crate they
+ * ask for is aboard.
  * @returns {Record<string,number>}
  */
 export function contractNeeds() {
   const need = {};
-  const m = missionRecipe();
-  const owed = missionShortfall();
-  if (!m || owed <= 0) return need;
-  for (const k in m.cost) need[k] = m.cost[k] * owed;
+  for (let i = 0; i < RECIPES.length; i++) {
+    const owed = missionShortfall(RECIPES[i].id);
+    if (owed <= 0) continue;
+    for (const k in RECIPES[i].cost) need[k] = (need[k] || 0) + RECIPES[i].cost[k] * owed;
+  }
   return need;
 }
 
@@ -523,20 +632,48 @@ export function repairNow() {
  * @returns {number} scrip
  */
 export function sellPrice(id) {
+  return priceAt(id, S.at, Math.pow(SPOT.decay, cratesSold));
+}
+
+/** @param {string} id @param {string} at @param {number} left the share of the price still left */
+function priceAt(id, at, left) {
   const r = recipeById(id);
   if (!r) return 0;
-  const full = r.basePay * SPOT.fraction * Math.pow(SPOT.decay, cratesSold);
-  return Math.max(SPOT.floor, Math.round(full));
+  return Math.max(SPOT.floor, Math.round(r.basePay * SPOT.fraction * PLACES[at].pays[id] * starRate(at) * left));
 }
 
 /**
- * What one crate would fetch on a fresh visit, for the workshop's price line.
+ * What one crate would fetch on a fresh visit, here or at any other dock.
  * @param {string} id recipe id
+ * @param {string} [at] station
  * @returns {number} scrip
  */
-export function sellPriceFresh(id) {
-  const r = recipeById(id);
-  return r ? Math.max(SPOT.floor, Math.round(r.basePay * SPOT.fraction)) : 0;
+export function sellPriceFresh(id, at = S.at) {
+  return priceAt(id, at, 1);
+}
+
+/**
+ * Somewhere that would give a good deal more for a crate than this dock does
+ * now. Only a dock she has been to has a price, because that is how she would
+ * know it. Of the others she has only heard what they are short of.
+ * @param {string} id recipe id
+ * @returns {{station:string, price:number}|null} price 0 for hearsay
+ */
+export function betterElsewhere(id) {
+  const enough = sellPrice(id) * SPOT.tellAt;
+  let best = null, heard = null, near = Infinity;
+  for (const n of STATIONS) {
+    if (n === S.at) continue;
+    const price = sellPriceFresh(id, n);
+    if (price < enough) continue;
+    if (S.visited.indexOf(n) >= 0) {
+      if (!best || price > best.price) best = { station: n, price };
+    } else if (wantedAt(n).indexOf(id) >= 0 && secondsBetween(S.at, n) < near) {
+      near = secondsBetween(S.at, n);
+      heard = { station: n, price: 0 };
+    }
+  }
+  return best || heard;
 }
 
 /** How many crates have gone over the side this visit. @returns {number} */
@@ -545,16 +682,13 @@ export function cratesSoldThisVisit() { return cratesSold; }
 /**
  * How many of a good are actually spare.
  *
- * Whatever the accepted contract needs is held back, so a child can never sell
- * the crate they are about to be paid for. The contract cannot be handed back
- * while crates for it are aboard either, see `canReturnJob`, so there is no way
- * around this.
+ * Whatever her contracts need is held back, so a child can never sell the
+ * crate they are about to be paid for.
  * @param {string} id recipe id
  * @returns {number} whole crates
  */
 export function sellableCount(id) {
-  const reserved = S.mission && S.mission.good === id ? cleanQty(S.mission.qty) : 0;
-  return Math.max(0, goodsHeld(id) - reserved);
+  return Math.max(0, goodsHeld(id) - owedOf(id));
 }
 
 /**
@@ -678,7 +812,7 @@ export function buy(what) {
  * @returns {number}
  */
 export function reservedCount(id) {
-  return S.mission && S.mission.good === id ? cleanQty(S.mission.qty) : 0;
+  return owedOf(id);
 }
 
 /**

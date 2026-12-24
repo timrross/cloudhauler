@@ -84,7 +84,7 @@ function boot() {
   sanitiseState();
   if (recovered) {
     setView(S.view);
-    if (!S.jobs.length && !S.mission) rollJobs();
+    if (!S.jobs.length) rollJobs();
     goDock();
     const runs = S.runs === 1 ? '1 run flown.' : S.runs + ' runs flown.';
     toast('LOGBOOK RECOVERED');
@@ -261,7 +261,8 @@ function wireBus() {
   let bargeDown = false;
   on('wave:clear', p => {
     if (bargeDown) { bargeDown = false; return; }
-    toast(!p.last ? 'WAVE CLEAR' : S.course ? 'SKIES CLEAR, RUN IT IN' : 'SKIES CLEAR', 'good');
+    // Never that the skies are clear: there may always be more of them.
+    toast('WAVE CLEAR', 'good');
   });
 
   on('rock:mine', p => toast('+' + p.amount + ' ' + ORE[p.ore].name.toUpperCase(), 'good'));

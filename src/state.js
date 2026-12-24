@@ -8,7 +8,7 @@
  * because it must never be saved. A save always restores the player to the deck.
  */
 
-import { ORE_KEYS, GOOD_KEYS, START } from './data.js';
+import { ORE_KEYS, GOOD_KEYS, START, STATIONS } from './data.js';
 
 /**
  * @typedef {Object} Job
@@ -38,11 +38,12 @@ import { ORE_KEYS, GOOD_KEYS, START } from './data.js';
  * @property {number} gunLevel
  * @property {number} beamLevel  how well tuned the mining beam is, 1 up
  * @property {Job[]} jobs
- * @property {Job|null} mission
+ * @property {Job[]} missions   contracts taken and not yet paid, in the order taken
  * @property {number} runs
  * @property {string} at           the station she is moored at, or last left
  * @property {string|null} course  the station she is steering for, or nowhere in particular
  * @property {string[]} visited    stations she has moored at, for the chart
+ * @property {Record<string, number>} deliveries  contracts signed for, by station. See STARS.
  * @property {Stats} stats
  * @property {'cockpit'|'close'|'chase'} view  camera mode, a player preference, persisted
  * @property {boolean} muted           audio preference, persisted
@@ -60,6 +61,8 @@ export function freshState() {
   ORE_KEYS.forEach(k => { ore[k] = 0; });
   const goods = {};
   GOOD_KEYS.forEach(k => { goods[k] = 0; });
+  const deliveries = {};
+  STATIONS.forEach(n => { deliveries[n] = 0; });
   return {
     mode: 'title',
     scrip: START.scrip,
@@ -71,11 +74,12 @@ export function freshState() {
     gunLevel: START.gunLevel,
     beamLevel: START.beamLevel,
     jobs: [],
-    mission: null,
+    missions: [],
     runs: 0,
     at: START.at,
     course: null,
     visited: [START.at],
+    deliveries,
     stats: freshStats(),
     view: START.view,
     muted: false,
@@ -118,9 +122,33 @@ export function goodsTotal() {
 }
 
 /**
- * Can the accepted mission be fulfilled right now.
+ * The contract she is working on: the one bound for where she is steering, or
+ * failing that the first one she took.
+ * @returns {Job|null}
+ */
+export function leadMission() {
+  for (let i = 0; i < S.missions.length; i++) if (S.missions[i].station === S.course) return S.missions[i];
+  return S.missions[0] || null;
+}
+
+/** Is any contract bound for this station. @param {string} station @returns {boolean} */
+export function boundFor(station) {
+  for (let i = 0; i < S.missions.length; i++) if (S.missions[i].station === station) return true;
+  return false;
+}
+
+/** How many of a crate her contracts ask for between them. @param {string} good @returns {number} */
+export function owedOf(good) {
+  let n = 0;
+  for (let i = 0; i < S.missions.length; i++) if (S.missions[i].good === good) n += S.missions[i].qty;
+  return n;
+}
+
+/**
+ * Are the crates aboard for a contract, or for the one she is working on.
+ * @param {Job|null} [m]
  * @returns {boolean}
  */
-export function missionReady() {
-  return !!S.mission && S.goods[S.mission.good] >= S.mission.qty;
+export function missionReady(m = leadMission()) {
+  return !!m && S.goods[m.good] >= m.qty;
 }

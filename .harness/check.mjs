@@ -102,7 +102,7 @@ function snapshot() {
     hullMax: S.hullMax,
     hold: S.hold,
     gunLevel: S.gunLevel,
-    mission: S.mission ? { ...S.mission } : null,
+    mission: S.missions[0] ? { ...S.missions[0] } : null,
     runs: S.runs,
     stats: { ...S.stats }
   };
@@ -259,7 +259,7 @@ group('The tab closes mid flight');
   ok('the leg itself is gone', reopened.L.currentLeg() === null, reopened.L.currentLeg());
   ok('the player is not left in flight', reopened.S.mode !== 'flight', reopened.S.mode);
   ok('and they are holding the contract they cast off with',
-    reopened.S.mission && reopened.S.mission.good === mission.good, reopened.S.mission);
+    reopened.S.missions[0] && reopened.S.missions[0].good === mission.good, reopened.S.missions[0]);
 
   // Put the shared graph back to a sane place for the cases that follow.
   sim.L.endLeg(false);
@@ -281,7 +281,7 @@ group('A corrupt logbook');
   ok('loading does not throw', threw === null, threw && String(threw));
   ok('it reports that nothing was recovered', recovered === false, recovered);
   ok('the game boots on a fresh state', S.scrip === 0 && S.runs === 0 &&
-    S.hullMax === D.START.hullMax && S.mission === null, snapshot());
+    S.hullMax === D.START.hullMax && S.missions.length === 0, snapshot());
   ok('the bad value is cleared out of storage', !store.has(D.SAVE_KEY));
 }
 
@@ -361,17 +361,29 @@ group('A logbook from before there was a map');
     ok(`bound for ${bound}: nothing earned is lost`,
       S.scrip === 640 && S.hull === 22 && S.hold === 36 && S.runs === 9 && S.goods.valve === 1, snapshot());
     ok(`bound for ${bound}: she is moored somewhere real, and not where she is bound`,
-      D.STATIONS.includes(S.at) && S.visited.includes(S.at) && (!bound || S.mission.station !== S.at), S.at);
+      D.STATIONS.includes(S.at) && S.visited.includes(S.at) && (!bound || S.missions[0].station !== S.at), S.at);
     ok(`bound for ${bound}: and steered for it`, S.course === bound, S.course);
+    ok(`bound for ${bound}: and no dock claims to know her yet`, D.STATIONS.every(n => S.deliveries[n] === 0), S.deliveries);
   }
 
   resetState();
   S.at = 'Low Hollow'; S.course = 'Stormhook'; S.visited = ['Cinder Dock', 'Low Hollow'];
+  ECON.countDelivery('Low Hollow'); ECON.countDelivery('Low Hollow'); ECON.countDelivery('Low Hollow');
   SAVE.writeSave();
   resetState();
   reload();
   ok('where she is moored, bound and has been all come back',
     S.at === 'Low Hollow' && S.course === 'Stormhook' && S.visited.length === 2, { at: S.at, course: S.course, visited: S.visited });
+  ok('and so do the stars', S.deliveries['Low Hollow'] === 3 && ECON.starsAt('Low Hollow') === 2 && ECON.starsAt('Stormhook') === 0, S.deliveries);
+
+  for (const bad of ['banana', null, [1, 2], { 'Low Hollow': -4, Vaneport: 'x', Nowhere: 9, 'Kettle Bay': 1e99 }]) {
+    const d = JSON.parse(store.get(D.SAVE_KEY));
+    d.deliveries = bad;
+    store.set(D.SAVE_KEY, JSON.stringify(d));
+    resetState();
+    ok('a spoiled count of deliveries loads as a sane one: ' + JSON.stringify(bad), reload() && Object.keys(S.deliveries).length === D.STATIONS.length
+      && D.STATIONS.every(n => Number.isInteger(S.deliveries[n]) && S.deliveries[n] >= 0 && S.deliveries[n] <= 9999), S.deliveries);
+  }
 }
 
 /* ============================================================
@@ -401,7 +413,7 @@ group('A hand edited logbook');
     S.gunLevel >= 1 && S.gunLevel <= D.GUN.maxLevel && S.runs >= 0 &&
     S.ore.ferrite >= 0 && S.ore.cobalt >= 0 && Number.isInteger(S.goods.valve),
     snapshot());
-  ok('the invented contract is dropped', S.mission === null, S.mission);
+  ok('the invented contract is dropped', S.missions.length === 0, S.missions);
   ok('only the believable job is kept',
     S.jobs.length === 1 && S.jobs[0].good === 'valve', S.jobs);
 }
@@ -433,7 +445,7 @@ group('Starting a new logbook');
   ok('the ship is box fresh',
     S.scrip === 0 && S.runs === 0 && S.gunLevel === D.START.gunLevel &&
     S.hull === D.START.hull && S.hullMax === D.START.hullMax &&
-    S.hold === D.START.hold && S.mission === null, snapshot());
+    S.hold === D.START.hold && S.missions.length === 0, snapshot());
 }
 
 /* ============================================================

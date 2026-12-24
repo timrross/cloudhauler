@@ -42,14 +42,24 @@ RAIL = 0.62
 M = Model('station', 11)
 dice = random.Random(5)
 
+# Which part of the dock is being built. Each comes out as a piece of its own,
+# because the seven stations are put together from these: see STATION_LOOKS in
+# src/data.js, which names them, and src/scene/yard.js, which does it.
+PART = 'ring'
 
-def put(shape, mat, colour, m=None, node='dock', **how):
+
+def part(name):
+    global PART
+    PART = name
+
+
+def put(shape, mat, colour, m=None, node=None, **how):
     """
     What is painted goes on as 'coat', a name the kit does not know, so it is
     given no coordinates for a grain. Half of the dock is painted, and on
     something this big the game can work them out from where each corner is.
     """
-    M.add(shape, node, mat, colour, m, **how)
+    M.add(shape, node or PART, mat, colour, m, **how)
 
 
 def polar(r, deg, y=0.0):
@@ -65,7 +75,7 @@ def at(r, deg, y=0.0, turn=0.0):
 UPRIGHT = Matrix.Rotation(-math.pi / 2, 4, 'X')     # what was spun about z, stood on end
 
 
-def bar(a, b, r=0.09, mat='iron', colour=STEEL, seg=None, m=None, node='dock'):
+def bar(a, b, r=0.09, mat='iron', colour=STEEL, seg=None, m=None, node=None):
     """One member of a frame. Open ended, because its ends are always in something."""
     put(tube([a, b], r, seg or (3 if r < 0.1 else 4), caps=False), mat, colour, m, node)
 
@@ -139,7 +149,7 @@ def door(m, w=0.8, h=1.3, colour=COPPER):
     bar(V(0, h + 0.8, 0), V(0, h + 0.8, 0.42), 0.03, 'brass', BRASS, 3, m)
 
 
-def lantern(m, r, node='dock', colour=LAMP_HOT, rim=LAMP):
+def lantern(m, r, node=None, colour=LAMP_HOT, rim=LAMP):
     """A caged lamp hanging at m: the glass, a brass hat, a foot, and four wires."""
     put(ball(r, *((7, 4) if r > 0.25 else (6, 3)), (1, 1.15, 1)), 'glow', lambda p: mix(colour, rim, ramp(abs(p.y), 0, r * 1.2)), m, node=node, local=True)
     put(lathe([(r * 0.8, r * 1.25), (r * 1.15, r * 0.75), (r * 2.0, 0.0)], 7), 'brass', BRASS, m @ UPRIGHT)
@@ -251,6 +261,7 @@ ring_rail(R_OUT + 0.02, ((72.5, 80), (100, 107.5), (117, 163), (172, 208), (222,
 ring_rail(R_IN + 0.05, tuple((45 + q * 90 + 3.2, 135 + q * 90 - 3.2) for q in range(4)), 7.5, (1.0,))
 
 # The gas main: a brass pipe hung inside the ring from the four bridges.
+part('pipe')
 PIPE_R, PIPE_Y = R * 0.72, -0.75
 put(tube([polar(PIPE_R, i / 40 * 360, PIPE_Y) for i in range(40)], 0.36, 7, close=True), 'brass', BRASS)
 for i in range(12):
@@ -258,6 +269,7 @@ for i in range(12):
     put(lathe([(-0.16, 0.36), (-0.14, 0.52), (0.14, 0.52), (0.16, 0.36)], 8), 'iron', STEEL_L, at(PIPE_R, a, PIPE_Y, 90), closed=False)
 
 # ---------------------------------------------------------------- bridges
+part('bridges')
 HOUSE_R = D['drumRadius']            # to the corners of the tower house
 YARD_R = HOUSE_R + 2.6
 for q in range(4):
@@ -316,6 +328,7 @@ def wall_at(r, i, y, x=0.0, n=FACES):
 
 
 # --- under the deck: the engine room, a riveted drum, and the ballast hopper.
+part('engine')
 LOW_R, LOW_Y = HOUSE_R * 0.86, -9.4
 prof = [(LOW_Y, LOW_R * 0.93), (LOW_Y + 0.5, LOW_R)] + [(lerp(LOW_Y + 0.5, DECK - 0.1, i / 5), LOW_R) for i in range(1, 6)]
 put(lathe(prof, 28), 'coat', lambda p: mix(shade(STEEL, 0.95), shade(OXBLOOD, 0.8), 1 if p.y < -7.2 else 0), UPRIGHT, closed=False)
@@ -332,6 +345,7 @@ for i in range(12):
     lit = i not in (2, 7)
     put(lathe([(0.09, 0.45), (0.1, 0.0)], 10), 'glow' if lit else 'iron', (lambda p: mix(LAMP_HOT, AMBER, ramp(math.hypot(p.x, p.y), 0.05, 0.46))) if lit else rgb(0x2a3436), m, closed=False, local=True)
 # The hopper, and its spout.
+part('hopper')
 put(lathe([(-14.4, 0.0), (-14.4, 0.62), (-13.3, 0.7), (-13.2, 1.0), (LOW_Y - 0.1, LOW_R * 0.88), (LOW_Y + 0.05, LOW_R * 0.93)], 24), 'coat',
     lambda p: mix(STEEL, RUST, 0.5 * ramp(p.y, -11.5, -13.4)), UPRIGHT)
 for k in range(8):
@@ -341,12 +355,14 @@ for y, r in ((-13.25, 1.08), (-11.4, 3.55)):
     put(lathe([(y - 0.14, r - 0.1), (y - 0.1, r + 0.14), (y + 0.1, r + 0.2), (y + 0.14, r)], 24), 'iron', STEEL_L, UPRIGHT, closed=False)
 # Exhausts, led down and away. There is gas overhead, so nothing burns above
 # the deck and no smoke goes up past the bags.
+part('flues')
 for a in (20, 160, 250, 290):
     e = curve([polar(LOW_R - 0.2, a, -6.0), polar(LOW_R + 1.3, a, -6.1), polar(LOW_R + 1.75, a, -7.2), polar(LOW_R + 1.75, a, -10.2)], 7)
     put(tube(e, 0.42, 8), 'iron', lambda p: mix(rgb(0x5a4030), SOOT, ramp(p.y, -8.0, -10.0)))
     for p, d in ((e[0].lerp(e[1], 0.6), e[1] - e[0]), (e[5], UP)):
         put(lathe([(-0.12, 0.42), (-0.1, 0.52), (0.1, 0.52), (0.12, 0.42)], 8), 'brass', BRASS, aim(p, d), closed=False)
 # A caged ladder down the back of it, for whoever oils the thing.
+part('engine')
 for s in (-0.28, 0.28):
     m = at(LOW_R + 0.45, 262)
     bar(m @ V(s, DECK - 0.2, 0), m @ V(s, LOW_Y, 0), 0.05, colour=DARK, seg=3)
@@ -355,6 +371,7 @@ for k in range(16):
     bar(m @ V(-0.28, y, 0), m @ V(0.28, y, 0), 0.03, colour=DARK, seg=3)
 
 # --- the yard: a round deck about the foot of the house.
+part('yard')
 for i in range(48):
     a0, a1 = i * 7.5 + 0.06, (i + 1) * 7.5 - 0.06
     r0, r1 = LOW_R - 0.15, YARD_R + dice.uniform(-0.04, 0.08)
@@ -367,6 +384,7 @@ for a0, a1 in ((52, 128), (232, 308)):
     rail(path, path)
 
 # --- the house.
+part('house')
 Y1, Y2, Y3 = DECK, 10.2, 13.4
 storey(HOUSE_R, HOUSE_R, Y1, 3.3, OXBLOOD, tall=2)
 storey(HOUSE_R, HOUSE_R * 0.985, 3.3, Y2, CREAM, tall=6)
@@ -401,6 +419,7 @@ for i in range(FACES):
     put(tube(curve([polar(HOUSE_R + 0.1, a, Y2 - 1.7), polar(HOUSE_R + 0.45, a, Y2 - 0.7), polar(GAL_R - 0.1, a, Y2 - 0.1)], 4), 0.09, 4, caps=False), 'brass', BRASS)
 
 # --- the drawing office on top of that, all windows, under a copper roof.
+part('office')
 OFF_R = 6.7
 storey(OFF_R, OFF_R, Y2, Y3, CREAM, tall=2)
 for i in range(FACES):
@@ -417,6 +436,7 @@ for i in range(FACES):
     bar(polar(OFF_R + 1.0, a, Y3 + 0.09), polar(3.6, a, Y3 + 0.98), 0.09, 'coat', shade(COPPER, 0.7))
 
 # --- the control cabin, eight sided and all glass, where they watch the sky.
+part('cabin')
 CAB_R, C0, C1 = 3.1, Y3 + 0.7, Y3 + 3.3
 storey(CAB_R, CAB_R, C0, C0 + 0.95, OXBLOOD, 8, cut=2, tall=1)
 belt(CAB_R - 0.05, C0 + 0.95, 0.16, 0.2, BRASS, 'brass', 8)
@@ -439,6 +459,7 @@ for s in (-1, 1):
         put(lathe([(0.3, 0.41), (0.34, 0.0)], 12), 'glow', lambda p: mix(LAMP_HOT, LAMP, ramp(math.hypot(p.x, p.y), 0.1, 0.4)), m @ place(0, 0.2, 0, rx=0.12), closed=False, local=True)
 
 # --- the mast, up between the bags to the beacon.
+part('mast')
 BEACON = D['beaconY']
 M0 = C1 + 1.0
 legs = [(math.cos(k * TAU / 3 + 0.5), math.sin(k * TAU / 3 + 0.5)) for k in range(3)]
@@ -479,16 +500,20 @@ def flag(m, w, h, bands, blow=1.0):
 
 
 # The company's colours at the yard, and the signal that says the berth is free.
+part('spar')
 YARD_Y = lerp(M0, top, 0.36)
 bar(V(-2.3, YARD_Y, 0), V(2.3, YARD_Y, 0), 0.06, 'coat', WOOD)
 wind = math.atan2(-0.57, 0.82)
 for x, y, w, h, bands in ((-2.2, YARD_Y - 0.62, 1.5, 0.95, ((0, 0.34, OXBLOOD), (0.34, 0.66, CLOTH2), (0.66, 1, OXBLOOD))),
                           (2.2, YARD_Y - 0.55, 1.2, 0.85, ((0, 0.5, COPPER), (0.5, 1, CLOTH2)))):
+    part('flagP' if x < 0 else 'flagS')
     flag(place(x, y, 0, ry=wind), w, h, bands)
+part('spar')
 wire(V(-2.2, YARD_Y, 0), V(-2.0, C1 + 0.4, 0.8), 0.02)
 wire(V(2.2, YARD_Y, 0), V(2.0, C1 + 0.4, 0.8), 0.02)
 
 # ---------------------------------------------------------- the name board
+part('board')
 BW, BH, BY, BZ = D['boardWidth'], D['boardHeight'], D['boardY'], D['boardZ']
 put(box(BW + 0.5, BH + 0.5, 0.2), 'coat', WOOD_D, place(0, BY, BZ - 0.14))
 m = place(0, BY, BZ)
@@ -516,6 +541,7 @@ for i in range(5):
 
 # --------------------------------------------- the wings: a shed and the tanks
 for s in (-1, 1):
+    part('wingS' if s > 0 else 'wingP')
     # A platform out over the side, and what carries it.
     x0, x1, zz = s * (YARD_R - 0.9), s * 16.4, 5.2
     n = 14
@@ -530,6 +556,7 @@ for s in (-1, 1):
     rail([path[0], path[3], path[8], path[-1]], path)
 
 # To port, the goods shed: tarred boards, a tin roof, and a lamp in the window.
+part('shed')
 sx0, sx1, sz, eave, ridge = -8.9, -15.4, 4.3, DECK + 3.0, DECK + 4.7
 mid = (sx0 + sx1) / 2
 for z, d in ((sz, 1), (-sz, -1)):
@@ -570,6 +597,7 @@ for z, ry in ((sz + 0.05, 0), (-sz - 0.05, math.pi)):
     bar(V(-1.9, 2.28, 0.14), V(1.5, 2.28, 0.14), 0.05, 'iron', DARK, 4, m)
 
 # To starboard, two gas tanks in cradles, and the valves that feed the bags.
+part('tanks')
 for k, (x, z0, z1, r, c) in enumerate(((11.6, -4.2, 4.2, 1.35, CREAM), (14.6, -4.2, 4.2, 1.35, CREAM))):
     y = DECK + r + 0.45
     prof = [(z0 - 0.75, 0.0), (z0 - 0.68, r * 0.42), (z0 - 0.42, r * 0.78), (z0, r)] + [(lerp(z0, z1, i / 5), r) for i in range(1, 5)] + [(z1, r), (z1 + 0.42, r * 0.78), (z1 + 0.68, r * 0.42), (z1 + 0.75, 0.0)]
@@ -586,6 +614,7 @@ for k, (x, z0, z1, r, c) in enumerate(((11.6, -4.2, 4.2, 1.35, CREAM), (14.6, -4
     put(lathe([(z1 + 0.8, 0.3), (z1 + 0.81, 0.0)], 12), 'glow', rgb(0xe8d8a8), place(x, y + 0.1, 0), closed=False)
 
 # ---------------------------------------------------------------- stairs, up the back
+part('stairs')
 for x0, x1, y0, y1, z in ((-3.4, 3.0, DECK, 5.8, -9.5), (3.0, -3.0, 5.8, Y2 + 0.1, -10.3)):
     n = 14
     a, b = V(x0, y0, z), V(x1, y1, z)
@@ -640,6 +669,7 @@ SEWN = [(0.0, 0.09, NOSE, 4, 0), (0.09, 0.19, NOSE, 2, 1), (0.19, 0.28, NOSE, 2,
         (0.312, 0.41, CLOTH2, 2, 1), (0.41, 0.5, CLOTH2, 2, 1)]
 SEWN += [(1 - b, 1 - a, c, n, w) for a, b, c, n, w in SEWN[::-1]]
 for s in (-1, 1):
+    part('bagS' if s > 0 else 'bagP')
     runs = []
     for u0, u1, colour, n, swell in SEWN:
         rows = []
@@ -742,11 +772,15 @@ for s in (-1, 1):
         tri = [V(kx + 0.95, KEEL_Y + 0.58, z), V(kx, KEEL_Y - 1.0, z), V(kx - 0.95, KEEL_Y + 0.58, z)]
         put(solid([[p + V(0, 0, d) for p in tri] for d in (-0.09, 0.09)]), 'coat', OXBLOOD)
         put(lathe([(-0.16, 0.0), (-0.16, 0.2), (0.16, 0.2), (0.16, 0.0)], 8), 'brass', BRASS, place(kx, KEEL_Y + 0.05, z))
+        # What ties it to the ring and to the tower, where a bag of its own has neither.
+        part('stayS' if s > 0 else 'stayP')
         for reach, r in ((56, 0.10), (34, 0.10)):
             foot = polar(R, reach, DECK)
             foot = V(s * foot.x, foot.y, math.copysign(foot.z, z))
             wire(V(kx, KEEL_Y - 0.6, z), foot + UP * 0.5, r, colour=STEEL_L)
             put(lathe([(0, 0.3), (0.12, 0.3), (0.2, 0.16), (0.95, 0.12), (1.0, 0.0)], 7), 'iron', STEEL_L, aim(foot, V(kx, KEEL_Y, z) - foot), closed=False)
+        part('bagS' if s > 0 else 'bagP')
+    part('stayS' if s > 0 else 'stayP')
     # Struts in to the tower, so the bags pull straight up and not together.
     for z in (-3.4, 3.4):
         for y in (Y2 + 0.4, Y3 - 0.2):
@@ -772,13 +806,14 @@ def lettering(text, high):
 
 # Whose it is, along the outside of either bag.
 for s in (-1, 1):
+    part('lettersS' if s > 0 else 'lettersP')
     pts, faces = lettering('ODF', 3.6)
     laid = [on_cloth(s, -s * p.x, (0 if s > 0 else math.pi) + s * (p.y + 0.4) / (BR * 0.86), 0.13)[0] for p in pts]
     put((laid, faces), 'canvas', OXBLOOD, closed=False, flat=True)
 
 # ================================================================ ON THE RING
 
-def crane(m, luff, length, load, node='dock'):
+def crane(m, luff, length, load):
     """
     A slewing crane: a post, a cabin that turns on it, and a lattice jib along
     +z raised by `luff` degrees. `load` is how far down the hook hangs.
@@ -825,6 +860,7 @@ def crane(m, luff, length, load, node='dock'):
 
 
 # Starboard, swung out over the side with a crate in its slings.
+part('craneS')
 C1M = at(R, 4, DECK, 18)
 hang = crane(C1M, 38, 11.5, 5.6)
 crate(hang @ place(0, -2.6, 0, ry=0.5), 1.7, 1.3, 1.7, GOODS[1], ALL_ROUND + 'u')
@@ -833,9 +869,11 @@ for x in (-0.8, 0.8):
         q = Matrix.Rotation(0.5, 4, 'Y') @ V(x, 0, z)
         wire(hang @ V(0, -0.2, 0), hang @ (q + V(0, -1.3, 0)), 0.03, colour=ROPE)
 # Port and aft, its jib stowed high.
+part('craneP')
 crane(at(R, 197, DECK, -62), 58, 11.0, 4.2)
 
 # The dockmaster's hut, by the berth, and a store on the far side.
+part('huts')
 for a, turn, c in ((131, -20, CREAM), (312, 0, OXBLOOD)):
     m = at(R - 0.35, a, DECK, turn)
     put(box(2.5, 2.0, 1.9), 'coat', c, m @ place(0, 1.0, 0))
@@ -847,6 +885,7 @@ for a, turn, c in ((131, -20, CREAM), (312, 0, OXBLOOD)):
     window(m @ place(-0.2, 1.2, -0.96, ry=math.pi), 0.9, 0.85, a > 200)
     door(m @ place(-1.25, 0, 0, ry=-math.pi / 2), 0.7, 1.3)
 
+part('berth')
 # The berth: a winch, bollards and a coil of line either side of the gangway.
 for s in (-1, 1):
     a = 90 - s * math.degrees(math.asin(D['mooringFrom']['x'] / R_OUT))
@@ -867,12 +906,14 @@ for a in (66, 71, 97, 109, 114, 178, 230, 262, 345):
 for a, r in ((83.5, 0.45), (69, 0.38), (111.5, 0.42), (240, 0.45)):
     for k in range(1 if r < 0.44 else 2):
         put(tube([polar(R - 0.5, a, DECK + 0.09 + k * 0.16) + V(math.cos(t) * r, 0, math.sin(t) * r) for t in (i / 10 * TAU for i in range(10))], 0.1, 4, close=True), 'canvas', ROPE)
+part('fenders')
 # Fenders down the outside: old rope wound on a spar, hung on chains.
 for a in (60, 75, 90, 105, 120, 142, 165, 192, 218, 245, 272, 300, 332, 355, 20, 42):
     m = at(R_OUT + 0.62, a, -0.55)
     put(lathe([(-1.25, 0.0), (-1.18, 0.26), (-0.8, 0.41), (0.8, 0.41), (1.18, 0.26), (1.25, 0.0)], 6), 'canvas', lambda p: mix(ROPE, DARK, 0.45 + 0.3 * noise.noise(p * 3)), m @ UPRIGHT)
     wire(m @ V(0, 1.15, 0), m @ V(0, 1.75, -0.4), 0.05, colour=DARK)
 
+part('goods')
 # Goods, stacked where there is a crane to lift them and nothing to hit.
 # Big cases below and small ones on top, one trade's colour to a stack.
 for a0, a1, high in ((137, 161, 3), (323, 349, 3), (208, 226, 2), (23, 43, 2), (246, 261, 2)):
@@ -894,40 +935,49 @@ for a0, a1, high in ((137, 161, 3), (323, 349, 3), (208, 226, 2), (23, 43, 2), (
         a += wide
 for a, r, c in ((57, 26.2, OXBLOOD), (58.5, 27.0, OXBLOOD), (56.6, 27.3, COPPER), (121, 26.2, COPPER), (122.6, 26.9, OXBLOOD), (120.9, 27.2, COPPER), (186, 26.1, COPPER), (274, 27.6, OXBLOOD), (275.8, 26.8, OXBLOOD), (277, 27.7, COPPER)):
     barrel(at(r, a, DECK), shade(c, dice.uniform(0.8, 1.1)))
+part('waiting')
 # A few on the yard and the platforms, waiting to go in.
 for x, z, k in ((-10.4, 4.75, 0), (12.9, 4.6, 2), (-15.7, 4.7, 2), (13.2, -4.6, 1), (-12.6, -4.75, 1)):
     crate(place(x, DECK, z, ry=dice.uniform(-0.2, 0.2)), 0.85, 0.85, 0.85, GOODS[k])
 
+part('posts')
 # Lamp posts round the walk, and the ring's own lamps hung under its edge.
 for a in (62, 118, 168, 203, 236, 281, 328, 19):
     m = at(R_IN + 0.35, a, DECK)
     put(tube([V(0, 0, 0), V(0, 2.5, 0), V(0, 2.75, 0.2), V(0, 2.75, 0.5)], [0.075, 0.05, 0.05, 0.04], 5, caps=False), 'iron', DARK, m)
     lantern(m @ place(0, 2.35, 0.5), 0.2)
+part('lamps')
 L, LS = D['lampCount'], D['lampSize']
 for i in range(L):
     a = i / L * 360
     p = polar(R_OUT + 0.25, a, D['lampY'])
-    lantern(Matrix.Translation(p), LS, 'lamps')
+    lantern(Matrix.Translation(p), LS)
     m = at(R_OUT, a)
     put(tube([m @ V(0, FOOT + 0.1, -0.5), m @ V(0, FOOT - 0.05, 0.25), p + UP * LS * 1.9], 0.07, 4, caps=False), 'iron', DARK)
 # The signals: one at each crane's head, and one on a post either side of the berth.
 for q in D['signals']:
+    # Those on the cranes go wherever the cranes do.
+    part('berthLights' if q.get('post') else 'craneLightS' if q['x'] > 0 else 'craneLightP')
     c = rgb(q['col'])
-    lantern(place(q['x'], q['y'], q['z']), 0.3, 'lamps', mix(c, (1, 1, 1), 0.2), c)
+    lantern(place(q['x'], q['y'], q['z']), 0.3, None, mix(c, (1, 1, 1), 0.2), c)
     if q.get('post'):
         bar(V(q['x'], DECK, q['z']), V(q['x'], q['y'] - 0.3, q['z']), 0.06, colour=DARK)
 
+part('ring')
 # Hoses and a net slung under the ring, where there is room for them.
 for a0, a1, drop in ((40, 52, 1.3), (128, 141, 1.5), (188, 202, 1.2), (246, 259, 1.4), (300, 314, 1.3)):
     p, q = polar(R, a0, FOOT), polar(R, a1, FOOT)
     put(tube([p.lerp(q, i / 9) - UP * drop * 4 * (i / 9) * (1 - i / 9) for i in range(10)], 0.1, 5, caps=False), 'iron', DARK)
 
+part('folk')
 # Everybody.
 for m, coat, reach in ((at(R + 0.3, 86, DECK, 10), rgb(0x3c5560), 1.6), (at(R + 0.1, 94.5, DECK, -30), rgb(0xa8743a), 0.3), (at(R + 0.6, 104, DECK, 40), rgb(0x3c5560), 0.0),
                        (at(R - 0.2, 127, DECK, 60), rgb(0x6e2c22), 0.2), (at(R + 0.2, 48, DECK, 150), rgb(0xa8743a), 1.0), (at(R, 12.5, DECK, 70), rgb(0x3c5560), 1.8),
                        (at(R, 268, DECK, 0), rgb(0x6e2c22), 0.3), (at(R - 0.3, 173, DECK, 90), rgb(0x3c5560), 0.8), (at(18, 45.8, DECK, 0), rgb(0x6e2c22), 0.4),
                        (at(20.5, 133.6, DECK, 180), rgb(0xa8743a), 1.2), (at(GAL_R - 0.45, 62, Y2 + 0.16), rgb(0x3c5560), 0.6), (at(GAL_R - 0.45, 119, Y2 + 0.16), rgb(0x3a3a3a), 1.0),
                        (at(GAL_R - 0.45, 250, Y2 + 0.16), rgb(0xa8743a), 0.3), (place(-12.2, DECK, 4.75, ry=0.5), rgb(0x6e2c22), 0.7)):
+    # One of them stands on the port platform, and is only there if it is.
+    part('wingP' if m.translation.x == V(-12.2, 0, 0).x else 'folk' if m.translation.y < Y2 else 'folkUp')
     docker(m, coat, reach)
 
 # ================================================================ WEATHER

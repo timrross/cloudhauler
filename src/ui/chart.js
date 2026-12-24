@@ -15,19 +15,25 @@
  * is picked and when its box changes size. She is moored or the flight is
  * paused, so nothing on it can move in between.
  *
- * TO SAY MORE ABOUT A DOCK (what it buys, what ore is near, how dangerous it
- * is), add rows to `stationRows`. Nothing else needs to know.
+ * ONE DOCK AT A TIME IS TOLD IN FULL, over the map: the one under the mouse, or
+ * with the keyboard on it, or else the one she is steering for. The other six
+ * keep to a name, a time and a few small pictures, or it could not be read.
+ *
+ * TO SAY MORE ABOUT A DOCK (how dangerous it is, say), add rows to
+ * `stationRows`. Nothing else needs to know.
  */
 
-import { CHART, LEG, PLACES, STATIONS } from '../data.js';
-import { S } from '../state.js';
+import { CHART, GOOD_NAME, LEG, ORE, ORE_KEYS, PLACES, STARS, STATIONS } from '../data.js';
+import { S, boundFor, missionReady } from '../state.js';
+import { bestRound, plannedStops, sellPriceFresh, sellableCount, starsAt, toNextStar } from '../economy.js';
 import { on, emit } from '../bus.js';
 import { currentLeg, setCourse } from '../flight/leg.js';
-import { origin } from '../flight/places.js';
+import { origin, wantedAt, mainOreAt, oreAt } from '../flight/places.js';
 import { shipPos } from '../flight/pose.js';
 import { nav, bearingOf } from '../flight/nav.js';
 import { holdHands } from '../flight/input.js';
 import { $ } from './screens.js';
+import { goodMark, goodShape, oreLumps, starMarks } from './marks.js';
 
 /* ============================================================
    THE FIGURES
@@ -79,20 +85,63 @@ function higherBy(name) {
  * THE HOOK for whatever a dock comes to be known for. A row is
  * `{ key, text }`, with `label` in front of the text if it needs one, as in
  * `{ key: 'buys', label: 'Buys', text: 'Lamp Coils', more: true }`. Rows
- * marked `more` are kept for the dock she is steering for, so seven docks do
- * not become seven paragraphs.
+ * marked `more` are kept for the dock being looked at, so seven docks do not
+ * become seven paragraphs. A row with `html` is drawn with that instead of its
+ * text, for the ones with pictures in.
+ *
+ * WHAT SHE HAS NOT SEEN IS HEARSAY. Every dock says what it is short of and
+ * what rock is round it, so a trip can always be planned, but what it pays is
+ * only written down once she has been there to read the board.
  *
  * @param {string} name
- * @returns {Array<{key:string, text:string, label?:string, more?:boolean}>}
+ * @returns {Array<{key:string, text:string, label?:string, html?:string, more?:boolean}>}
  */
 export function stationRows(name) {
-  if (mooredAt(name)) return [{ key: 'here', text: 'You are moored here' }];
-  const up = higherBy(name);
-  return [
-    { key: 'far', text: farText(name) },
-    { key: 'high', text: up ? Math.abs(up) + ' m ' + (up > 0 ? 'higher' : 'lower') : 'level' },
-    { key: 'been', text: S.visited.indexOf(name) >= 0 ? 'been there' : 'new to you' }
-  ];
+  const been = S.visited.indexOf(name) >= 0, rows = [];
+  if (mooredAt(name)) rows.push({ key: 'here', text: 'You are moored here' });
+  else {
+    const up = higherBy(name);
+    rows.push({ key: 'far', text: farText(name) },
+      { key: 'high', text: up ? Math.abs(up) + ' m ' + (up > 0 ? 'higher' : 'lower') : 'level' });
+    if (!been) rows.push({ key: 'new', text: 'new to you' });
+  }
+
+  rows.push({ key: 'known', text: PLACES[name].known, more: true });
+  rows.push(wantsRow(name, been));
+
+  const main = ORE[mainOreAt(name)].name.toLowerCase();
+  rows.push({ key: 'ore', text: 'Mostly ' + main + ' rocks', html: oreLumps(name) + 'mostly ' + main, more: true });
+
+  const stars = starsAt(name), next = toNextStar(name);
+  const toGo = next + (next === 1 ? ' job' : ' jobs');
+  const text = !stars ? toGo + ' wins a star'
+    : '+' + Math.round(stars * STARS.pays * 100) + '% pay' + (next ? ', ' + toGo + ' to next' : '');
+  rows.push({ key: 'stars', text, html: starMarks(stars) + text, more: true });
+
+  for (const m of S.missions) {
+    if (m.station !== name) continue;
+    const have = Math.min(m.qty, S.goods[m.good]);
+    const job = m.qty + ' \u00D7 ' + GOOD_NAME[m.good] + ' for ' + m.pay;
+    const made = have >= m.qty ? 'aboard' : have + ' made';
+    rows.push({ key: 'job', label: 'Job', text: job + ', ' + made, more: true,
+      html: goodMark(m.good) + job + ' <span class="' + (have >= m.qty ? 'done' : '') + '">(' + made + ')</span>' });
+  }
+  return rows;
+}
+
+/** What a dock is short of, and what it gives for one if she has been to see. */
+function wantsRow(name, been) {
+  const goods = wantedAt(name);
+  if (!goods.length) return { key: 'wants', label: 'Wants', text: 'nothing special. A fair price for everything.', more: true };
+  // Against the price where she is standing, which in the air is nowhere.
+  const against = !currentLeg() && name !== S.at;
+  const say = g => GOOD_NAME[g] + (been ? ' ' + sellPriceFresh(g, name) + (against ? ' (' + sellPriceFresh(g) + ' here)' : '') : '');
+  return {
+    key: 'wants', label: been ? 'Wants' : 'They say it wants', text: goods.map(say).join(', '), more: true,
+    html: goods.map(g => '<span class="want">' + goodMark(g) + GOOD_NAME[g]
+      + (been ? ' <b>' + sellPriceFresh(g, name) + '</b>' + (against ? '<small>' + sellPriceFresh(g) + ' here</small>' : '') : '')
+      + '</span>').join('')
+  };
 }
 
 /* ============================================================
@@ -103,7 +152,8 @@ export function stationRows(name) {
  * Build a chart into a box on the page.
  * @param {HTMLElement} host
  * @param {function():void} onPick told once the course has been changed
- * @returns {{draw:function():void, step:function(number):void}}
+ * @returns {{draw:function():void, step:function(number):void, look:function(string|null):void}}
+ *   `look` shows a dock without steering for it, and null goes back to her course
  */
 export function createChart(host, onPick) {
   const map = el('div', 'chartmap');
@@ -112,6 +162,10 @@ export function createChart(host, onPick) {
   const list = el('div', 'chartlist');
   list.setAttribute('role', 'group');
   list.setAttribute('aria-label', 'Where to go');
+  // The dock being looked at, in full.
+  const card = el('div', 'chartlook');
+  card.setAttribute('aria-live', 'polite');
+  host.appendChild(card);
   host.appendChild(map);
   host.appendChild(list);
 
@@ -121,11 +175,14 @@ export function createChart(host, onPick) {
   for (let i = 0; i < STATIONS.length; i++) rows[STATIONS[i]] = makeRow(STATIONS[i]);
   const none = makeRow(null);
   let order = '';
+  /** The dock under the mouse or the keyboard. @type {string|null} */
+  let looking = null;
 
   function makeRow(name) {
     const b = el('button', 'chartrow' + (name ? '' : ' none'));
     b.type = 'button';
     b.dataset.focus = 'chart:' + (name || 'none');
+    if (name) b.dataset.look = name;
     b.addEventListener('click', () => pick(name));
     return b;
   }
@@ -136,6 +193,49 @@ export function createChart(host, onPick) {
     draw();
     onPick();
   }
+
+  function look(name) {
+    if (name === looking) return;
+    looking = name;
+    paintLook();
+  }
+
+  function paintLook() {
+    const name = looking || S.course || (currentLeg() ? nearest() : S.at);
+    card.innerHTML = lookHtml(name);
+    markLook(map, looking);
+    for (const n in rows) rows[n].classList.toggle('look', n === looking);
+  }
+
+  /**
+   * The card keeps the height of the fullest dock there is. If it grew and
+   * shrank, the map and the list would slide about under the mouse that was
+   * choosing from them.
+   */
+  function holdHeight() {
+    card.style.minHeight = '';
+    let most = 0;
+    for (const n of STATIONS) {
+      card.innerHTML = lookHtml(n);
+      most = Math.max(most, card.offsetHeight);
+    }
+    card.style.minHeight = most + 'px';
+  }
+
+  // Looking is only ever a mouse passing over, or the keyboard landing on it.
+  // A button given the focus by a click has been picked, not looked at.
+  map.addEventListener('pointerover', e => {
+    const mark = e.target.closest && e.target.closest('[data-look]');
+    look(mark ? mark.getAttribute('data-look') : null);
+  });
+  map.addEventListener('pointerleave', () => look(null));
+  list.addEventListener('pointerover', e => {
+    const row = e.target.closest('.chartrow');
+    look(row ? row.dataset.look || null : null);
+  });
+  list.addEventListener('pointerleave', () => look(null));
+  list.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) look(e.target.dataset.look || null); });
+  list.addEventListener('focusout', () => look(null));
 
   // The whole mark is the target, the name under it included.
   map.addEventListener('click', e => {
@@ -168,21 +268,41 @@ export function createChart(host, onPick) {
       for (let i = 0; i < near.length; i++) list.appendChild(rows[near[i]]);
       list.appendChild(none);
     }
+    resize();
+  }
+
+  function resize() {
+    holdHeight();
     paintMap(map);
+    paintLook();
   }
 
   // A chart drawn before its screen is showing has no size to be drawn at.
-  new ResizeObserver(() => paintMap(map)).observe(map);
+  new ResizeObserver(resize).observe(map);
 
-  return { draw, step };
+  return { draw, step, look };
+}
+
+/** The dock nearest her. */
+function nearest() {
+  return STATIONS.reduce((a, b) => (howFar(b) < howFar(a) ? b : a));
+}
+
+/** The card for one dock. @param {string} name */
+function lookHtml(name) {
+  const rows = stationRows(name);
+  const line = r => '<div class="l_' + r.key + '">' + (r.label ? '<em>' + r.label + '</em>' : '') + (r.html || r.text) + '</div>';
+  return '<div class="lookname">' + name.toUpperCase()
+    + '<span>' + rows.filter(r => r.key === 'far' || r.key === 'here').map(r => r.text).join('. ') + '</span></div>'
+    + rows.filter(r => r.more).map(line).join('');
 }
 
 /** @param {HTMLElement} b @param {string} name */
 function paintRow(b, name) {
   const steering = S.course === name;
-  const facts = stationRows(name).filter(r => !r.more || steering);
-  b.innerHTML = '<span class="cname">' + name.toUpperCase()
-    + (S.mission && S.mission.station === name ? '<span class="ctag job">CONTRACT</span>' : '')
+  const facts = stationRows(name).filter(r => !r.more), stars = starsAt(name);
+  b.innerHTML = '<span class="cname">' + name.toUpperCase() + (stars ? starMarks(stars) : '')
+    + (boundFor(name) ? '<span class="ctag job">CONTRACT</span>' : '')
     + (steering ? '<span class="ctag">COURSE</span>' : '') + '</span>'
     + '<span class="cfacts">' + facts.map(r => '<span class="f_' + r.key + '">'
       + (r.label ? r.label + ' ' : '') + r.text + '</span>').join('') + '</span>';
@@ -228,16 +348,16 @@ function paintMap(box) {
   const py = z => +(oy + z * k).toFixed(1);
 
   let s = '<svg' + (small ? ' class="small"' : '') + ' viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '">';
-  s += paintSky(w, h) + paintGrid(w, h, px, py);
+  s += paintSky(w, h) + paintRocks(w, h, px, py, box.parentNode.id) + paintGrid(w, h, px, py);
 
   // How far she gets in a minute, and in two. Worth more than a scale bar to
   // somebody who has never had to use one.
   const hx = px(at.x), hy = py(at.z);
   for (let i = 1; i <= CHART.rings; i++) {
     const r = LEG.forwardSpeed * 60 * i * k;
+    const at = terse ? null : ringSpot(hx, hy, r, w, h, px, py);
     s += '<circle class="cring" cx="' + hx + '" cy="' + hy + '" r="' + r.toFixed(1) + '"/>'
-      + (terse ? '' : '<text class="cringlab" x="' + (hx + r * 0.707 + 3).toFixed(1) + '" y="' + (hy + r * 0.707 + 9).toFixed(1) + '">'
-      + i + ' MIN</text>');
+      + (at ? '<text class="cringlab" x="' + at.x.toFixed(1) + '" y="' + (at.y + 4).toFixed(1) + '">' + i + ' MIN</text>' : '');
   }
 
   if (S.course && PLACES[S.course]) {
@@ -245,16 +365,90 @@ function paintMap(box) {
     s += '<line class="ccourse" x1="' + hx + '" y1="' + hy + '" x2="' + px(c.x) + '" y2="' + py(c.z) + '"/>';
   }
 
-  s += paintRose(w - 34, 38);
-  for (let i = 0; i < STATIONS.length; i++) s += paintDock(STATIONS[i], px, py, w, small, terse);
+  // Filled in by `markLook`: the way round everything she has said she will do.
+  s += '<g class="croute"></g>' + paintRose(w - 34, 38) + (terse ? '' : paintKey(h));
+  for (let i = 0; i < STATIONS.length; i++) s += paintDock(STATIONS[i], px, py, w, small, terse, flying ? { x: hx, y: hy } : null);
 
   // Moored she is drawn facing the way she will cast off.
   let face = nav.heading;
   if (!flying) face = S.course ? bearingOf(PLACES[S.course].x - at.x, PLACES[S.course].z - at.z) : 0;
-  s += '<g class="cship" transform="translate(' + hx + ' ' + hy + ') rotate(' + (face * 180 / Math.PI).toFixed(1) + ') scale(1.25)">'
+  s += '<g class="cship" data-at="' + hx + ' ' + hy + '" transform="translate(' + hx + ' ' + hy + ') rotate(' + (face * 180 / Math.PI).toFixed(1) + ') scale(1.25)">'
     + '<path class="fin" d="M-8 15L0 4L8 15L0 11Z"/><ellipse rx="5" ry="12"/><path class="nose" d="M-4.6 -6Q-3 -12.6 0 -14Q3 -12.6 4.6 -6Z"/></g>';
 
   box.innerHTML = s + '</svg>';
+}
+
+/**
+ * The rock out there, strewn over the whole map in its own colours, so that
+ * "the aetherite is up north" is a thing that can be seen. Each lump is what
+ * `oreAt` would really give for that spot, and is the same lump every time.
+ * `id` keeps the colours of the two charts apart: one that borrowed them from
+ * the other would lose them whenever the other was not on the screen.
+ */
+function paintRocks(w, h, px, py, id) {
+  const g = CHART.rockGap, k = px(1000) / 1000 - px(0) / 1000;
+  const d = ORE_KEYS.map(() => '');
+  // Under them, the colour of what there is most of near each dock, stronger
+  // the more of it there is.
+  let tint = '<defs>' + ORE_KEYS.map(o => '<radialGradient id="' + id + '_' + o + '"><stop offset="0" stop-color="' + ORE[o].ui
+    + '"/><stop offset="1" stop-color="' + ORE[o].ui + '" stop-opacity="0"/></radialGradient>').join('') + '</defs>';
+  for (const n of STATIONS) {
+    const p = PLACES[n], main = mainOreAt(n);
+    const share = p.ore[ORE_KEYS.indexOf(main)] / p.ore.reduce((a, b) => a + b);
+    tint += '<circle cx="' + px(p.x) + '" cy="' + py(p.z) + '" r="' + (CHART.tintReach * k).toFixed(1)
+      + '" fill="url(#' + id + '_' + main + ')" opacity="' + (CHART.tint * share).toFixed(2) + '"/>';
+  }
+  const spot = { x: 0, y: 0, z: 0 };
+  const i0 = Math.floor(-px(0) / k / g), i1 = Math.ceil((w - px(0)) / k / g);
+  const j0 = Math.floor(-py(0) / k / g), j1 = Math.ceil((h - py(0)) / k / g);
+  // A course laid from very far off would be a map of nothing but rock.
+  if ((i1 - i0) * (j1 - j0) > 3000) return tint;
+  for (let i = i0; i <= i1; i++) {
+    for (let j = j0; j <= j1; j++) {
+      const x = (i + 0.9 * dice(i, j, 1)) * g, z = (j + 0.9 * dice(i, j, 2)) * g;
+      spot.x = x - origin.x; spot.z = z - origin.z;
+      const r = 1.8 + dice(i, j, 4) * 2.2;
+      d[ORE_KEYS.indexOf(oreAt(spot, dice(i, j, 3)))] += 'M' + (px(x) - r).toFixed(1) + ' ' + py(z)
+        + 'l' + r.toFixed(1) + ' ' + (-r).toFixed(1) + 'l' + (r * 1.2).toFixed(1) + ' ' + (r * 0.7).toFixed(1)
+        + 'l' + (-r * 0.5).toFixed(1) + ' ' + (r * 1.3).toFixed(1) + 'z';
+    }
+  }
+  return tint + ORE_KEYS.map((o, i) => '<path class="crock" fill="' + ORE[o].ui + '" d="' + d[i] + '"/>').join('');
+}
+
+/** The same number between 0 and 1 for the same square, every time. */
+function dice(i, j, salt) {
+  const n = Math.sin(i * 127.1 + j * 311.7 + salt * 74.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+/** Which colour is which ore. */
+function paintKey(h) {
+  let x = 10, s = '';
+  for (const k of ORE_KEYS) {
+    s += '<circle cx="' + x + '" cy="' + (h - 11) + '" r="4" fill="' + ORE[k].ui + '"/><text x="' + (x + 8) + '" y="' + (h - 7) + '">' + ORE[k].name.toUpperCase() + '</text>';
+    x += 20 + ORE[k].name.length * 7;
+  }
+  return '<g class="ckey">' + s + '</g>';
+}
+
+/**
+ * Light the dock being looked at, and lay the shortest way round it and
+ * everywhere she is already bound. Written into the map that is there rather
+ * than drawing a new one, because the mouse is on it.
+ * @param {HTMLElement} box @param {string|null} name
+ */
+function markLook(box, name) {
+  const route = box.querySelector('.croute');
+  if (!route) return;
+  box.querySelectorAll('.cdock').forEach(d => d.classList.toggle('look', d.getAttribute('data-look') === name));
+  const stops = plannedStops();
+  if (name && !mooredAt(name) && stops.indexOf(name) < 0) stops.push(name);
+  // One stop that is her course has its own line already.
+  if (!stops.length || (stops.length === 1 && stops[0] === S.course)) { route.innerHTML = ''; return; }
+  const spot = n => box.querySelector('.cdock[data-look="' + n + '"]').getAttribute('data-at');
+  route.innerHTML = '<path d="M' + box.querySelector('.cship').getAttribute('data-at') + 'L'
+    + bestRound(stops, n => howFar(n) / LEG.forwardSpeed).order.map(spot).join('L') + '"/>';
 }
 
 /** Bands of cloud, the way the giant wears them. The same ones every time. */
@@ -283,8 +477,26 @@ function paintRose(x, y) {
     + '<path class="north" d="M0 -20L4 0L-4 0Z"/><text y="-23">N</text></g>';
 }
 
+/**
+ * Where on a ring to write how long it is: the spot furthest from any dock and
+ * its name. @returns {{x:number,y:number}|null} null if the ring is off the map
+ */
+function ringSpot(hx, hy, r, w, h, px, py) {
+  let best = null, most = 26;
+  for (let a = 0; a < 24; a++) {
+    const x = hx + Math.cos(a * Math.PI / 12) * r, y = hy + Math.sin(a * Math.PI / 12) * r;
+    // Clear of the edges, and of the compass and the key in their corners.
+    if (x < 26 || x > w - 26 || y < 16 || y > h - 30 || (x > w - 80 && y < 80)) continue;
+    // A dock's middle, for this, is between its ring and its name, and names
+    // are wide, so across counts for less than down.
+    const gap = Math.min(...STATIONS.map(n => Math.hypot((x - px(PLACES[n].x)) * 0.6, y - py(PLACES[n].z) - 14)));
+    if (gap > most) { most = gap; best = { x, y }; }
+  }
+  return best;
+}
+
 /** One dock: a ring, filled in once she has been there, and its name. */
-function paintDock(name, px, py, w, small, terse) {
+function paintDock(name, px, py, w, small, terse, ship) {
   const p = PLACES[name], x = px(p.x), y = py(p.z);
   const here = mooredAt(name), up = here ? 0 : higherBy(name);
   const cls = 'cdock' + (S.visited.indexOf(name) >= 0 ? ' been' : '')
@@ -292,16 +504,29 @@ function paintDock(name, px, py, w, small, terse) {
   // A name near the edge leans in from it rather than running off the map.
   const half = name.length * (small ? 3.4 : 3.9) + 4;
   const tx = Math.max(half, Math.min(w - half, x)) - x;
+  // Its name goes on the far side of her when she is lying across where it was.
+  const over = !!ship && Math.abs(ship.x - x - tx) < half + 8 && ship.y > y + 2 && ship.y < y + 44;
   let s = '<g class="' + cls + '" transform="translate(' + x + ' ' + y + ')"'
-    + (here ? '' : ' data-station="' + name + '"') + '>'
+    + ' data-look="' + name + '" data-at="' + x + ' ' + y + '"' + (here ? '' : ' data-station="' + name + '"') + '>'
     + '<rect class="hit" x="' + (tx - half) + '" y="-20" width="' + half * 2 + '" height="60"/>'
     + '<circle class="rim" r="' + (here ? 17 : 9) + '"/><circle class="hub" r="' + (here ? 0 : 4) + '"/>';
-  if (S.mission && S.mission.station === name) {
-    // The crate she owes them, hung over the dock.
-    s += '<g class="ccrate" transform="translate(0 ' + (here ? -27 : -19) + ')"><rect x="-6" y="-6" width="12" height="12"/><path d="M-6 -6L6 6M6 -6L-6 6"/></g>';
+  if (boundFor(name)) {
+    // The crates she owes them, hung over the dock, green once they are aboard.
+    const jobs = S.missions.filter(m => m.station === name);
+    const wide = (jobs.length - 1) * 15;
+    s += jobs.map((m, i) => '<g class="ccrate' + (missionReady(m) ? ' ready' : '') + '" transform="translate(' + (i * 15 - wide / 2) + ' ' + (here ? -27 : -19)
+      + ')"><rect x="-6" y="-6" width="12" height="12"/><path d="M-6 -6L6 6M6 -6L-6 6"/></g>').join('');
   }
-  s += '<text class="nm" x="' + tx + '" y="' + (here ? 30 : 23) + '">' + name.toUpperCase() + '</text>'
-    + (terse || (here && small) ? '' : '<text class="tm" x="' + tx + '" y="' + (here ? 44 : 36) + '">'
+  {
+    // What it is short of on one side, lit if she has one to sell, and the
+    // stars it has given her on the other.
+    const out = here ? 21 : 13, stars = starsAt(name);
+    s += wantedAt(name).map((g, i) => '<g class="cwant' + (sellableCount(g) > 0 ? ' has' : '') + '" transform="translate(' + (out + 7 + i * 15) + ' 0) scale(.8)">'
+      + '<circle class="disc" r="9"/>' + goodShape(g) + '</g>').join('');
+    if (stars) s += '<text class="cstar" x="' + -out + '" y="4">' + '\u2605'.repeat(stars) + '</text>';
+  }
+  s += '<text class="nm" x="' + tx + '" y="' + (over ? (ship.y - y + 29).toFixed(1) : here ? 30 : 23) + '">' + name.toUpperCase() + '</text>'
+    + (over || terse || (here && small) ? '' : '<text class="tm" x="' + tx + '" y="' + (here ? 44 : 36) + '">'
     + (here ? 'YOU ARE HERE' : (up ? (up > 0 ? '\u25B2 ' : '\u25BC ') : '') + timeText(howFar(name))) + '</text>');
   return s + '</g>';
 }
@@ -364,6 +589,7 @@ export function openChart() {
   askTow(false);
   $('chart').classList.add('on');
   $('hud').inert = true;
+  flightChart.look(null);
   flightChart.draw();
   paintFlying();
   // On the panel and not on a button in it. She may well be firing, and a

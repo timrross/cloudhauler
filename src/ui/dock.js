@@ -19,18 +19,20 @@
  * nothing has to live on `window`.
  */
 
-import { ORE, ORE_KEYS, GOOD_NAME, RECIPES, UPGRADES, GUN, BEAM } from '../data.js';
+import { ORE, ORE_KEYS, GOOD_NAME, RECIPES, JOBS, LEG, STARS, STATIONS, UPGRADES, GUN, BEAM, CLICK_GUARD_SEC } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import {
   sanitiseState, canCraft, craft, missingFor,
-  takeJob, returnJob, canReturnJob, missionShortfall,
-  sellPrice, sellPriceFresh, sellableCount, sellGood, cratesSoldThisVisit,
+  takeJob, returnJob, missionShortfall, jobFit, stopAfter, starsAt,
+  sellPrice, sellableCount, sellGood, cratesSoldThisVisit, betterElsewhere,
   buy, upgradeCost, upgradeUseful, fullyKitted
 } from '../economy.js';
 import { saveAvailable, saveGame } from '../save.js';
 import { deliverHere } from '../flight/leg.js';
 import { on } from '../bus.js';
-import { createChart, farText } from './chart.js';
+import { wantedAt, countryBetween } from '../flight/places.js';
+import { createChart, farText, timeText } from './chart.js';
+import { goodMark, oreDot } from './marks.js';
 import { $ } from './screens.js';
 
 /** Set by main so the deck can start a leg. @type {Function} */
@@ -39,12 +41,23 @@ let castOffHandler = null;
 /** @param {Function} fn */
 export function setCastOffHandler(fn) { castOffHandler = fn; }
 
-/** Built the first time the deck is drawn. @type {{draw:Function}|null} */
+/** Built the first time the deck is drawn. @type {{draw:Function, look:Function}|null} */
 let chart = null;
 
 /** What was last signed for on this deck, until she casts off. */
-let paid = null;
-on('leg:start', () => { paid = null; });
+let paid = [];
+/** The star that dock gave her for it, if it did. @type {{station:string, stars:number}|null} */
+let star = null;
+on('leg:start', () => { paid = []; star = null; });
+on('dock:star', p => { star = p; });
+/** When this deck came up, for the guard on cast off. See CLICK_GUARD_SEC. */
+let shownAt = 0;
+// A deck come back to is read from the top.
+on('mode', p => {
+  if (p.to !== 'dock') return;
+  shownAt = performance.now();
+  $('d_scroll').scrollTop = 0;
+});
 
 export function renderDock() {
   // The deck is the one screen every path leads back to, so it is the right
@@ -57,7 +70,9 @@ export function renderDock() {
   $('d_eyebrow').textContent = 'MOORED AT ' + S.at.toUpperCase();
 
   if (!chart) chart = createChart($('d_chart'), renderDock);
+  chart.look(null);
   chart.draw();
+  renderFound();
   renderHold();
   renderCraft();
   renderJobs();
@@ -104,19 +119,28 @@ function restoreFocus(key) {
   for (let j = i - 1; j >= 0; j--) if (!all[j].disabled) { all[j].focus(); return; }
 }
 
+/* ---------- how much of the planet knows her ---------- */
+
+function renderFound() {
+  const all = STATIONS.length * STARS.at.length;
+  const won = STATIONS.reduce((n, name) => n + starsAt(name), 0);
+  $('d_found').innerHTML = won === all
+    ? 'Every dock on the planet knows you. Well flown.'
+    : 'Pick any dock. Found <b>' + S.visited.length + ' of ' + STATIONS.length + '</b>, stars <b>' + won + ' of ' + all + '</b>.';
+}
+
 /* ---------- hold ---------- */
 
 function renderHold() {
   let h = '';
   for (let i = 0; i < ORE_KEYS.length; i++) {
     const k = ORE_KEYS[i];
-    h += '<div class="ledger"><span><span class="dot" style="background:' + ORE[k].ui + '"></span>'
-      + ORE[k].name + '</span><span>' + S.ore[k] + '</span></div>';
+    h += '<div class="ledger"><span>' + oreDot(k) + ORE[k].name + '</span><span>' + S.ore[k] + '</span></div>';
   }
   for (let i = 0; i < RECIPES.length; i++) {
     const id = RECIPES[i].id;
     if (S.goods[id] > 0) {
-      h += '<div class="ledger"><span>' + GOOD_NAME[id] + '</span><span>×' + S.goods[id] + '</span></div>';
+      h += '<div class="ledger"><span>' + goodMark(id) + GOOD_NAME[id] + '</span><span>×' + S.goods[id] + '</span></div>';
     }
   }
   h += '<div class="ledger"><span>Ore space used</span><span>' + oreTotal() + ' / ' + S.hold + '</span></div>';
@@ -143,7 +167,7 @@ function renderCraft() {
     const rec = RECIPES[i];
     const ok = canCraft(rec);
     const short = missingFor(rec);
-    const wanted = S.mission && S.mission.good === rec.id ? missionShortfall() : 0;
+    const wanted = missionShortfall(rec.id);
     const spare = sellableCount(rec.id);
 
     // The contract's crate is marked the same way the accepted job is, so the
@@ -155,13 +179,14 @@ function renderCraft() {
     // right rather than being spread across the row.
     info.style.flex = '1';
 
-    let html = '<div class="t">' + rec.name
-      + ' <span class="tally">×' + S.goods[rec.id] + '</span></div>'
-      + '<div class="d">' + costLine(rec) + '. Pays ' + rec.basePay
-      + ' scrip, spares fetch ' + sellPriceFresh(rec.id) + '.</div>';
+    let html = '<div class="t">' + goodMark(rec.id) + rec.name
+      + ' <span class="tally">×' + S.goods[rec.id] + '</span>'
+      + (wantedAt(S.at).indexOf(rec.id) >= 0 ? '<span class="ctag want">WANTED HERE</span>' : '') + '</div>'
+      + '<div class="d">Takes ' + costLine(rec.cost) + '.</div>'
+      + '<div class="d">' + sellLine(rec.id) + '</div>';
 
     if (wanted > 0) {
-      html += '<div class="d" style="color:var(--glass)">The contract wants '
+      html += '<div class="d" style="color:var(--glass)">Your contracts want '
         + wanted + ' more.</div>';
     }
     if (short.length) {
@@ -195,13 +220,25 @@ function renderCraft() {
 }
 
 /**
- * "3 ferrite and 1 cobalt"
- * @param {{cost:Record<string,number>}} rec
+ * "A spare sells for 28 here. Low Hollow gives 47."
+ * The second half only when it is worth holding on to the crate for.
+ * @param {string} id recipe id
+ */
+function sellLine(id) {
+  const there = betterElsewhere(id);
+  return 'A spare sells for ' + sellPrice(id) + ' here.'
+    + (there ? ' <b class="tip">' + (there.price ? there.station + ' gives ' + there.price : 'They say ' + there.station + ' wants these') + '.</b>' : '');
+}
+
+/**
+ * "3 ferrite and 1 cobalt", with the colours of the rocks they come out of.
+ * @param {Record<string,number>} cost
+ * @param {number} [times] for this many of them
  * @returns {string}
  */
-function costLine(rec) {
+function costLine(cost, times = 1) {
   const parts = [];
-  for (const k in rec.cost) parts.push(rec.cost[k] + ' ' + oreName(k));
+  for (const k in cost) parts.push('<span class="cost">' + oreDot(k) + cost[k] * times + ' ' + oreName(k) + '</span>');
   return joinWords(parts);
 }
 
@@ -232,96 +269,117 @@ function renderJobs() {
   const root = $('d_jobs');
   root.innerHTML = '';
 
-  if (paid) {
+  if (paid.length) {
     const note = el('div', 'paidnote');
     note.setAttribute('role', 'status');
-    note.textContent = 'Signed for. ' + paid.station + ' paid you ' + paid.pay + ' scrip for '
-      + paid.qty + ' × ' + GOOD_NAME[paid.good] + '.';
+    note.textContent = 'Signed for. ' + paid[0].station + ' paid you '
+      + paid.reduce((n, m) => n + m.pay, 0) + ' scrip for '
+      + joinWords(paid.map(m => m.qty + ' × ' + GOOD_NAME[m.good])) + '.'
+      + (star ? ' It gave you a star, and will pay you a little more from now on.' : '');
     root.appendChild(note);
   }
 
-  if (S.mission) {
-    const m = S.mission;
-    const have = S.goods[m.good];
+  // What can be handed over right now, as one button for the lot.
+  let due = 0;
+  for (let i = 0; i < S.missions.length; i++) {
+    const m = S.missions[i];
+    const have = Math.min(m.qty, S.goods[m.good]);
     const ready = have >= m.qty;
     // Already where the crates are wanted, so this is a counter and not a trip.
     const here = m.station === S.at;
+    if (ready && here) due += m.pay;
 
     const row = el('div', 'item accepted' + (ready ? ' ready' : ''));
-    row.innerHTML = '<div><div class="t">ACCEPTED. ' + m.qty + ' × ' + GOOD_NAME[m.good] + '</div>'
-      + '<div class="d">' + (here ? 'This is the dock that wants it' : 'Bound for ' + m.station + ', ' + farText(m.station))
-      + '. In the hold: ' + have + ' of ' + m.qty
-      + (ready ? (here ? '. Ready to hand over.' : '. Ready to fly.') : '. Make ' + missionShortfall() + ' more.') + '</div></div>'
-      + '<div class="price">' + m.pay + '</div>';
-    root.appendChild(row);
-
-    if (ready && here) {
-      const hand = el('button', 'btn handover');
-      hand.type = 'button';
-      hand.dataset.focus = 'handover';
-      hand.textContent = 'HAND IT OVER FOR ' + m.pay + ' SCRIP';
-      hand.addEventListener('click', () => {
-        const done = deliverHere();
-        if (!done) return;
-        paid = done;
-        saveGame();
-        renderDock();
-      });
-      root.appendChild(hand);
-      return;
-    }
-
-    if (!here && S.course !== m.station) {
-      const astray = el('div', 'sub');
-      astray.textContent = S.course
-        ? 'You are steering for ' + S.course + ' first. The contract will wait.'
-        : 'You have no course set. The contract will wait.';
-      root.appendChild(astray);
-    }
-
-    if (!ready) {
-      const hint = el('div', 'sub');
-      hint.textContent = here
-        ? 'Make it in the workshop and hand it over right here. Short of ore? Cast off, mine some and come back.'
-        : 'Cast off anyway if you like. She carries a workshop, so you can mine on the way and make it in the air.';
-      root.appendChild(hint);
-    }
-
-    const canBack = canReturnJob();
-    if (!canBack) {
-      const why = el('div', 'sub');
-      why.textContent = 'You have crates aboard for this one, so it is yours now.';
-      root.appendChild(why);
-    }
+    const info = el('div');
+    info.style.flex = '1';
+    info.innerHTML = '<div class="t">' + goodMark(m.good) + 'YOURS. ' + m.qty + ' × ' + GOOD_NAME[m.good] + '</div>'
+      + '<div class="d">' + (here ? 'This is the dock that wants it' : 'Bound for <b>' + m.station + '</b>, ' + farText(m.station))
+      + '. ' + (ready ? 'Crated and aboard.' : have + ' of ' + m.qty + ' made.')
+      + '<span class="worth"> Pays ' + m.pay + '.</span></div>';
+    row.appendChild(info);
 
     const back = el('button', 'quiet');
     back.type = 'button';
-    back.dataset.focus = 'back';
-    back.textContent = 'HAND THE CONTRACT BACK';
-    back.disabled = !canBack;
-    back.addEventListener('click', () => { if (returnJob()) renderDock(); });
-    root.appendChild(back);
-    return;
+    back.dataset.focus = 'back:' + i;
+    back.textContent = 'HAND BACK';
+    back.addEventListener('click', () => { paid = []; star = null; if (returnJob(i)) renderDock(); });
+    row.appendChild(back);
+    if (!here) lights(row, m.station);
+    root.appendChild(row);
+  }
+
+  if (due > 0) {
+    const hand = el('button', 'btn handover');
+    hand.type = 'button';
+    hand.dataset.focus = 'handover';
+    hand.textContent = 'HAND IT OVER FOR ' + due + ' SCRIP';
+    hand.addEventListener('click', () => {
+      star = null;
+      const done = deliverHere();
+      if (!done.length) return;
+      paid = done;
+      saveGame();
+      renderDock();
+    });
+    root.appendChild(hand);
+  }
+
+  const full = S.missions.length >= JOBS.carry;
+  if (S.missions.length) {
+    const more = el('div', 'sub room');
+    more.textContent = full
+      ? 'That is all the contracts one ship can hold. Fly some of them.'
+      : 'Room for ' + (JOBS.carry - S.missions.length) + ' more. Look for one that is on your way.';
+    root.appendChild(more);
   }
 
   for (let i = 0; i < S.jobs.length; i++) {
     const job = S.jobs[i];
-    const row = el('div', 'item');
+    const fit = full ? null : jobFit(job.station);
+    const row = el('div', 'item' + (fit ? ' fits' : ''));
 
     const info = el('div');
     info.style.flex = '1';
-    info.innerHTML = '<div class="t">' + job.qty + ' × ' + GOOD_NAME[job.good] + '</div>'
-      + '<div class="d">Deliver to ' + job.station + ', ' + farText(job.station) + '. ' + jobOreLine(job) + '</div>';
+    info.innerHTML = '<div class="t">' + goodMark(job.good) + job.qty + ' × ' + GOOD_NAME[job.good] + '</div>'
+      + '<div class="d">Deliver to <b>' + job.station + '</b>, ' + farText(job.station) + '. ' + jobOreLine(job) + '</div>'
+      + riskLine(job.station)
+      + (fit ? '<div class="d fit">' + fitLine(fit) + '</div>' : '');
     row.appendChild(info);
+    lights(row, job.station);
 
     const btn = el('button', 'btn mini');
     btn.type = 'button';
     btn.dataset.focus = 'job:' + i;
     btn.textContent = 'TAKE · ' + job.pay;
-    btn.addEventListener('click', () => { if (takeJob(i)) renderDock(); });
+    btn.disabled = full;
+    btn.addEventListener('click', () => { paid = []; star = null; if (takeJob(i)) renderDock(); });
     row.appendChild(btn);
     root.appendChild(row);
   }
+}
+
+/**
+ * Light a dock on the chart while the mouse or the keyboard is on the job for
+ * it, so that where two jobs lie from each other can be seen and not worked out.
+ * @param {HTMLElement} row @param {string} station
+ */
+function lights(row, station) {
+  row.addEventListener('pointerenter', () => chart.look(station));
+  row.addEventListener('pointerleave', () => chart.look(null));
+  row.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) chart.look(station); });
+  row.addEventListener('focusout', () => chart.look(null));
+}
+
+/** Which drifter country the straight way there crosses, and that the pay allows for it. */
+function riskLine(station) {
+  const country = countryBetween(S.at, station);
+  return country ? '<div class="d risk">Straight through ' + country + ', so it pays ' + JOBS.risk + ' more.</div>' : '';
+}
+
+/** "On the way to Stormhook. Adds 20 s." @param {{kind:string, by:string, extra:number}} fit */
+function fitLine(fit) {
+  if (fit.kind === 'same') return 'You are going there already.';
+  return (fit.kind === 'before' ? 'On the way to ' : 'Just past ') + fit.by + '. Adds ' + timeText(fit.extra * LEG.forwardSpeed) + '.';
 }
 
 /**
@@ -332,11 +390,10 @@ function renderJobs() {
 function jobOreLine(job) {
   const rec = RECIPES.find(r => r.id === job.good);
   if (!rec) return '';
-  const owed = Math.max(0, job.qty - (S.goods[job.good] || 0));
+  // Crates that are spoken for already are no use to this one.
+  const owed = Math.max(0, job.qty - sellableCount(job.good));
   if (owed === 0) return 'Already crated and ready.';
-  const parts = [];
-  for (const k in rec.cost) parts.push((rec.cost[k] * owed) + ' ' + oreName(k));
-  return 'Takes ' + joinWords(parts) + '.';
+  return 'Takes ' + costLine(rec.cost, owed) + '.';
 }
 
 /* ---------- engineering ---------- */
@@ -412,10 +469,14 @@ function renderUpgrades() {
 function renderCastOff() {
   const btn = $('d_castoff');
   btn.dataset.focus = 'castoff';
-  btn.textContent = S.course
-    ? 'CAST OFF FOR ' + S.course.toUpperCase()
-    : 'CAST OFF AND EXPLORE';
-  btn.onclick = () => { if (castOffHandler) castOffHandler(); };
+  const after = stopAfter();
+  btn.textContent = S.course ? 'CAST OFF FOR ' + S.course.toUpperCase() : 'CAST OFF AND EXPLORE';
+  if (after) {
+    const then = el('small', 'then');
+    then.textContent = 'then ' + after;
+    btn.appendChild(then);
+  }
+  btn.onclick = () => { if (castOffHandler && performance.now() - shownAt > CLICK_GUARD_SEC * 1000) castOffHandler(); };
 }
 
 /* ---------- the not saving note ---------- */

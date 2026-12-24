@@ -1,5 +1,5 @@
 /* Targeted trials. Each one drives the real modules and asserts a fact. */
-import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, POSE, NAVMOD, PLACE, CHART, HANDS, GUIDE } from './sim.bundle.mjs';
+import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, POSE, NAVMOD, PLACE, ECON, WORK, resetState, CHART, HANDS, GUIDE, YARD } from './sim.bundle.mjs';
 const hands = () => { for (const k of Object.keys(KEYS)) KEYS[k] = false; };
 
 let fails = 0;
@@ -28,7 +28,7 @@ const ok = (name, cond, extra) => {
   for (const k of D.ORE_KEYS) st.ore[k] = 0;
   for (const k of D.GOOD_KEYS) st.goods[k] = 0;
   st.goods.coil = 1;                                   // ONLY the mission crate
-  st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+  st.missions = [{ good: 'coil', qty: 1, station: 'Vaneport', pay: 80 }];
 
   U.resetFlight();
   moorHome(); L.startLeg();
@@ -66,7 +66,7 @@ const ok = (name, cond, extra) => {
   for (const k of D.GOOD_KEYS) st.goods[k] = 0;
   st.goods.coil = 1;      // the contract crate
   st.goods.valve = 1;     // a spare, and the cheapest
-  st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+  st.missions = [{ good: 'coil', qty: 1, station: 'Vaneport', pay: 80 }];
 
   U.resetFlight(); moorHome(); L.startLeg();
   const g = E.spawnFoe('grabber');
@@ -96,7 +96,7 @@ const ok = (name, cond, extra) => {
   for (const k of D.ORE_KEYS) st.ore[k] = 0;
   for (const k of D.GOOD_KEYS) st.goods[k] = 0;
   st.goods.coil = 1;
-  st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+  st.missions = [{ good: 'coil', qty: 1, station: 'Vaneport', pay: 80 }];
 
   U.resetFlight(); moorHome(); L.startLeg();
   const g = E.spawnFoe('grabber');
@@ -533,7 +533,7 @@ const ok = (name, cond, extra) => {
   ok('but the screen is told there is ore aboard, so it cannot say EMPTY',
     full.res.oreAboard > 0, `oreAboard=${full.res.oreAboard}`);
   ok('and it is not a tow either', full.res.towed === false);
-  ok('and the contract is still hers', S.mission && S.mission.good === 'coil');
+  ok('and the contract is still hers', S.missions[0] && S.missions[0].good === 'coil');
 }
 
 /* ---- 8b. ...and flying it properly still pays ---- */
@@ -588,28 +588,35 @@ const ok = (name, cond, extra) => {
     onFrame: l => { if (!turned && l.t > 20) { turned = true; L.setCourse('Kettle Bay'); } return false; }
   });
   ok('the course can be changed in the air', !swap.crashed && S.at === 'Kettle Bay', S.at);
-  ok('and the wrong dock does not pay the contract', S.scrip === 0 && S.mission && S.mission.station === 'Vaneport');
+  ok('and the wrong dock does not pay the contract', S.scrip === 0 && S.missions[0] && S.missions[0].station === 'Vaneport');
   ok('which is still where she is steered for next', S.course === 'Vaneport', `${S.course}`);
 
   // At the right dock without the crates: made on the deck, handed over there.
   S.at = 'Vaneport';
   S.goods.valve = 0;
-  ok('nothing is signed for without the crates', L.deliverHere() === null && !!S.mission);
+  ok('nothing is signed for without the crates', L.deliverHere().length === 0 && S.missions.length === 1);
   S.goods.valve = 1;
-  ok('and with them made on the deck, it is', !!L.deliverHere() && S.scrip > 0 && !S.mission && S.at === 'Vaneport');
+  ok('and with them made on the deck, it is', L.deliverHere().length === 1 && S.scrip > 0 && !S.missions.length && S.at === 'Vaneport');
 }
 
 /* ---- WHAT THE CHART SAYS ABOUT A DOCK ---- */
 {
-  const said = n => CHART.stationRows(n).map(r => r.text).join('; ');
+  const said = n => CHART.stationRows(n).filter(r => !r.more).map(r => r.text).join('; ');
+  const row = (n, key) => { const r = CHART.stationRows(n).find(x => x.key === key); return r ? (r.label ? r.label + ' ' : '') + r.text : ''; };
   hands(); setEnd(() => {}); moorHome();
   S.mode = 'dock'; S.visited = ['Cinder Dock'];
   ok('the chart knows where she is moored', said('Cinder Dock') === 'You are moored here', said('Cinder Dock'));
   // 400 across, 2500 north and 300 up is 2550 units, which is 75 seconds at 34.
   ok('and how far, how long and how high another dock is',
     said('Vaneport') === '2.5 km, 1 min 15 s; 300 m higher; new to you', said('Vaneport'));
-  S.visited.push('Vaneport');
-  ok('and that she has been there', said('Vaneport').endsWith('been there'));
+  S.visited.push('Vaneport'); S.deliveries.Vaneport = 0;
+  ok('and stops calling it new once she has been', !said('Vaneport').includes('new to you'));
+  ok('it says what a dock wants, and what for against here', row('Vaneport', 'wants') === 'Wants Ballast Charge 52 (32 here)', row('Vaneport', 'wants'));
+  ok('but only hearsay of one she has not seen', row('Low Hollow', 'wants') === 'They say it wants Lamp Coil', row('Low Hollow', 'wants'));
+  ok('and what rock is round it either way', row('Low Hollow', 'ore').includes('ferrite') && row('Vaneport', 'ore').includes('aetherite'));
+  S.missions = [{ good: 'valve', qty: 2, station: 'Vaneport', pay: 100 }]; S.goods.valve = 1;
+  ok('and which of her contracts are bound there', row('Vaneport', 'job') === 'Job 2 × Pressure Valve for 100, 1 made' && !row('Low Hollow', 'job'), row('Vaneport', 'job'));
+  S.missions = []; S.goods.valve = 0;
   ok('times read as a person would say them',
     CHART.timeText(0) === '5 s' && CHART.timeText(34 * 58) === '1 min' && CHART.timeText(34 * 134) === '2 min 15 s',
     [0, 34 * 58, 34 * 134].map(CHART.timeText).join(' / '));
@@ -628,6 +635,233 @@ const ok = (name, cond, extra) => {
   ok('opening the chart lets go of the helm', HANDS.readSteering().ay === 0 && !HANDS.readFire());
   HANDS.holdHands(false);
   L.endLeg(false); moorHome();
+}
+
+/* ---- 8e. REASONS TO CHOOSE: what docks pay, what the sky is made of, and the book of contracts ---- */
+{
+  resetState(); S.mode = 'dock';
+  const names = D.STATIONS;
+
+  // The first board of all is an easy one, wherever she is.
+  let single = true, near = true, cheap = true;
+  for (let i = 0; i < 300; i++) {
+    S.at = names[i % names.length]; ECON.rollJobs();
+    if (S.jobs.some(j => j.qty !== 1)) single = false;
+    if (names.some(n => n !== S.at && PLACE.secondsBetween(S.at, n) < PLACE.secondsBetween(S.at, S.jobs[0].station) - 0.01)) near = false;
+    if (S.at === 'Cinder Dock' && S.jobs[0].good !== 'valve') cheap = false;
+  }
+  ok('a new pilot is only asked for single crates', single);
+  ok('and the first of them is for the nearest dock, and quick to make', near && cheap);
+  S.runs = 9; S.at = 'Cinder Dock'; let most = 0;
+  for (let i = 0; i < 100; i++) { ECON.rollJobs(); for (const j of S.jobs) most = Math.max(most, j.qty); }
+  ok('later there are bigger ones', most === D.JOBS.qtyMax);
+
+  // Every route, by what its contracts pay for a minute of a pilot's time: the
+  // flying at full ahead, and a minute and a bit to mine and make the crates.
+  const MAKING = 70, rates = [];
+  for (const a of names) {
+    const sum = {}, n = {};
+    S.at = a;
+    for (let i = 0; i < 1500; i++) {
+      ECON.rollJobs();
+      for (const j of S.jobs) { sum[j.station] = (sum[j.station] || 0) + j.pay; n[j.station] = (n[j.station] || 0) + 1; }
+    }
+    for (const b of names) if (b !== a) rates.push([a, b, (sum[b] / n[b]) / ((PLACE.secondsBetween(a, b) + MAKING) / 60)]);
+  }
+  const mean = rates.reduce((t, r) => t + r[2], 0) / rates.length;
+  rates.sort((x, y) => x[2] - y[2]);
+  const lo = rates[0], hi = rates[rates.length - 1];
+  ok('no route pays more than a quarter over the average, for the time it takes', hi[2] < mean * 1.25,
+    `best ${hi[0]} to ${hi[1]} ${hi[2].toFixed(0)}, average ${mean.toFixed(0)} scrip a minute`);
+  ok('and none pays less than three quarters of it', lo[2] > mean * 0.75, `worst ${lo[0]} to ${lo[1]} ${lo[2].toFixed(0)}`);
+
+  // Danger is paid for, and it is still a choice and not the only one worth making.
+  const risky = rates.filter(r => PLACE.countryBetween(r[0], r[1])), quiet = rates.filter(r => !PLACE.countryBetween(r[0], r[1]));
+  const avg = list => list.reduce((t, r) => t + r[2], 0) / list.length;
+  ok('some routes cross drifter country and most do not', risky.length >= 6 && risky.length < quiet.length, `${risky.length} of ${rates.length}`);
+  ok('and those pay better for the time', avg(risky) > avg(quiet) * 1.02, `${avg(risky).toFixed(0)} against ${avg(quiet).toFixed(0)} scrip a minute`);
+
+  S.at = 'Cinder Dock';
+  let choice = true;
+  for (let i = 0; i < 200; i++) { ECON.rollJobs(); if (new Set(S.jobs.map(j => j.station)).size !== D.JOBS.count) choice = false; }
+  ok('a board never offers the same dock twice', choice);
+
+  ok('every dock wants something', names.every(n => PLACE.wantedAt(n).length > 0 || n === 'Cinder Dock'), names.map(n => n + ':' + PLACE.wantedAt(n).join('+')).join(' '));
+  for (const g of D.GOOD_KEYS) ok(`somebody wants ${g}, and somebody does not`,
+    names.some(n => D.PLACES[n].pays[g] >= D.WANTS) && names.some(n => D.PLACES[n].pays[g] < 1));
+  // What a dock that knows her adds must not make its route the only one worth
+  // flying. The best route there is, with all its stars, against the average.
+  S.at = hi[0];
+  for (let i = 0; i < 9; i++) ECON.countDelivery(hi[1]);
+  let starred = 0, seenJobs = 0;
+  for (let i = 0; i < 3000; i++) { ECON.rollJobs(); for (const j of S.jobs) if (j.station === hi[1]) { starred += j.pay; seenJobs++; } }
+  starred = starred / seenJobs / ((PLACE.secondsBetween(hi[0], hi[1]) + MAKING) / 60);
+  ok('three stars at the end of the best route still keep it within a quarter', starred > hi[2] * (1 + 3 * D.STARS.pays * 0.6) && starred < mean * 1.25,
+    `${starred.toFixed(0)} against ${mean.toFixed(0)}`);
+  resetState(); S.mode = 'dock'; S.runs = 9;
+  const stars = [];
+  for (let i = 0; i <= 7; i++) { stars.push(ECON.starsAt('Vaneport')); ECON.countDelivery('Vaneport'); }
+  ok('stars come at the first delivery, the third and the sixth, and stop', stars.join('') === '01122233' && ECON.toNextStar('Vaneport') === 0, stars.join(''));
+  ok('and are only that dock\u0027s', ECON.starsAt('Kettle Bay') === 0 && ECON.toNextStar('Kettle Bay') === 1);
+  ok('and lift what it gives for a spare', ECON.sellPriceFresh('ballast', 'Vaneport') === Math.round(95 * D.SPOT.fraction * 1.6 * (1 + 3 * D.STARS.pays)));
+
+  // Does one job lie on the way to another.
+  resetState(); S.mode = 'dock';
+  ok('with nowhere to go, nothing is on the way', ECON.jobFit('Vaneport') === null);
+  S.missions = [{ good: 'coil', qty: 1, station: 'Stormhook', pay: 1 }];
+  const way = ECON.jobFit('Vaneport');
+  ok('Vaneport is on the way to Stormhook', way && way.kind === 'before' && way.by === 'Stormhook' && way.extra < 20, JSON.stringify(way));
+  ok('Low Hollow is not', ECON.jobFit('Low Hollow') === null);
+  ok('and another for Stormhook adds nothing', ECON.jobFit('Stormhook').extra === 0);
+  S.missions[0].station = 'Vaneport';
+  ok('Stormhook is just past Vaneport', ECON.jobFit('Stormhook').kind === 'after' && ECON.jobFit('Stormhook').by === 'Vaneport');
+  let pairs = 0;
+  for (let i = 0; i < 1000; i++) {
+    S.missions = []; S.course = null; S.at = names[i % names.length]; ECON.rollJobs(); ECON.takeJob(0);
+    if (S.jobs.some(j => ECON.jobFit(j.station))) pairs++;
+  }
+  ok('most boards have a second job that fits the first', pairs > 500, `${pairs} in 1000`);
+
+  // Where else a spare would do better.
+  resetState(); S.mode = 'dock';
+  ok('of a dock she has not seen, only the word is out', JSON.stringify(ECON.betterElsewhere('coil')) === '{"station":"Low Hollow","price":0}', JSON.stringify(ECON.betterElsewhere('coil')));
+  S.visited.push('Low Hollow');
+  ok('of one she has, the price', ECON.betterElsewhere('coil').price === ECON.sellPriceFresh('coil', 'Low Hollow'));
+  S.at = 'Low Hollow'; S.visited = [...names];
+  ok('and nothing is said where it already sells best', ECON.betterElsewhere('coil') === null);
+
+  S.at = 'Low Hollow'; const there = ECON.sellPrice('coil');
+  S.at = 'Kettle Bay'; const here = ECON.sellPrice('coil');
+  ok('the same crate is worth more where it is wanted', there > here * 2, `${there} against ${here}`);
+
+  // The sky round a dock is mostly that dock's ore, and the way between is a blend.
+  PLACE.setOrigin('Cinder Dock');
+  const share = (at, ore) => { let c = 0; for (let i = 0; i < 2000; i++) if (PLACE.oreAt(at, (i + 0.5) / 2000) === ore) c++; return c / 2000; };
+  const reach = PLACE.berthOf('Ochre Reach'), hook = PLACE.berthOf('Stormhook');
+  ok('there is ferrite round Ochre Reach', share(reach, 'ferrite') > 0.6, share(reach, 'ferrite').toFixed(2));
+  ok('and aetherite round Stormhook', share(hook, 'aetherite') > 0.55, share(hook, 'aetherite').toFixed(2));
+  ok('and little of the other at either', share(reach, 'aetherite') < 0.2 && share(hook, 'ferrite') < 0.2);
+  const seen = share(hook, 'aetherite');
+  PLACE.setOrigin('Vaneport');
+  ok('wherever she cast off from', Math.abs(share(PLACE.berthOf('Stormhook'), 'aetherite') - seen) < 1e-9);
+
+  // The book.
+  resetState(); S.mode = 'dock'; ECON.rollJobs();
+  let took = 0;
+  while (ECON.takeJob(0)) took++;
+  ok('she can carry three contracts and no more', took === D.JOBS.carry && S.missions.length === D.JOBS.carry && S.jobs.length === D.JOBS.count - D.JOBS.carry, `${took}`);
+  ok('and steers for the first stop on the quickest way round them', S.course === ECON.bestRound(S.missions.map(m => m.station)).order[0], S.course);
+  // What the deck called on the way has to be flown to on the way.
+  S.missions = [{ good: 'coil', qty: 1, station: 'Ochre Reach', pay: 1 }]; S.at = 'Vaneport'; S.course = 'Ochre Reach';
+  S.jobs = [{ good: 'valve', qty: 1, station: 'Kettle Bay', pay: 1 }];
+  const said = ECON.jobFit('Kettle Bay'); ECON.takeJob(0);
+  ok('a job on the way to where she is going is steered for first', said.kind === 'before' && S.course === 'Kettle Bay' && ECON.stopAfter() === 'Ochre Reach', `${S.course}, then ${ECON.stopAfter()}`);
+  ECON.returnJob(1);
+  ok('and handed back, she is steered as she was', S.course === 'Ochre Reach' && ECON.stopAfter() === '', `${S.course}`);
+  S.at = 'Cinder Dock';
+  S.missions = [
+    { good: 'valve', qty: 2, station: 'Vaneport', pay: 100 },
+    { good: 'valve', qty: 1, station: 'Kettle Bay', pay: 60 },
+    { good: 'coil', qty: 1, station: 'Vaneport', pay: 70 }];
+  S.goods.valve = 4; S.goods.coil = 1; S.scrip = 0;
+  ok('crates for all of them are held back from sale', ECON.sellableCount('valve') === 1 && ECON.sellableCount('coil') === 0);
+  S.at = 'Vaneport';
+  const paid = L.deliverHere();
+  ok('mooring pays every contract bound for that dock', paid.length === 2 && S.scrip === 170 && S.missions.length === 1);
+  ok('and leaves the crates for the others', S.goods.valve === 2 && S.missions[0].station === 'Kettle Bay');
+  S.jobs = []; ECON.returnJob(0);
+  ok('a contract handed back goes back on the board', S.missions.length === 0 && S.jobs.length === 1);
+  resetState();
+}
+
+/* ---- 8f. SHE IS TRIMMED FOR THE DOCK, AND THE AIR IS NOT THE SAME EVERYWHERE ---- */
+{
+  const names = D.STATIONS;
+  const cast = (at, course) => {
+    resetState(); hands(); S.mode = 'flight'; S.at = at; S.course = course;
+    S.hullMax = 50; S.hull = 50;
+    U.resetFlight(); L.startLeg(); L.leg.rockTimer = 1e9; L.leg.countdown = 1e9;
+  };
+  let ended = null, clock = 0;
+  setEnd(c => { ended = c; });
+  const fly = (secs, each) => { for (let i = 0; i < secs * 30 && ended === null; i++) { U.stepFlight(1 / 30, (clock += 1 / 30)); if (each && L.leg) each(L.leg); } };
+
+  let there = 0; const lost = [];
+  for (const a of names) for (const b of names) {
+    if (a === b) continue;
+    cast(a, b); ended = null; KEYS.arrowup = true;
+    fly(240);
+    if (ended === false && L.leg.arrived === b) there++; else lost.push(a + ' to ' + b);
+    L.endLeg(false);
+  }
+  // The wind may carry a ship nobody is steering off her line, which is what steering is for.
+  ok('with a course set, full ahead and hands off the helm nearly always gets there', there >= 34, `${there}/42, not ${lost.join(', ')}`);
+
+  cast('Cinder Dock', null); ended = null; KEYS.arrowup = true; KEYS.w = true;
+  let top = 0;
+  fly(12, () => { top = Math.max(top, Math.asin(POSE.shipFwd.y)); });
+  ok('holding the climb key takes her nose up and stops short of standing on her tail', top > 0.7 && top < 1.05, `${(top * 57.3).toFixed(0)} degrees`);
+  KEYS.w = false; fly(6);
+  ok('and with no course she settles back to level', Math.abs(POSE.shipFwd.y) < 0.02);
+  L.endLeg(false);
+
+  cast('Cinder Dock', 'Vaneport'); ended = null;
+  POSE.faceShip(Math.PI); fly(0.1);
+  ok('with the dock behind her she is told to turn round', /TURN ROUND/.test(GUIDE.readGuide(L.leg).words) && GUIDE.guide.lit, GUIDE.guide.words);
+  L.endLeg(false);
+
+  // The winds: near no berth, and worth getting into.
+  const gaps = names.map(n => { PLACE.setOrigin(n); return PLACE.windAt({ x: 0, y: 0, z: 0 }).gap; });
+  const closest = Math.min(...gaps);
+  ok('no wind blows through a berth', closest > D.WIND.edge + D.LEG.arriveWithin, names.map((n, i) => n + ' ' + gaps[i].toFixed(0)).join(', '));
+  cast('Cinder Dock', null); ended = null;
+  const river = PLACE.rivers[0].points;
+  // Somewhere on it well out of the shelter of any dock.
+  const at = river.findIndex((p, i) => i > 5 && names.every(n => Math.hypot(p.x - D.PLACES[n].x, p.z - D.PLACES[n].z) > D.WIND.shelter + 300));
+  const mid = river[at], next = river[at + 1];
+  POSE.shipPos.copy(mid).sub(PLACE.origin);
+  POSE.faceShip(Math.atan2(next.x - mid.x, -(next.z - mid.z)));
+  KEYS.arrowup = true; fly(6);
+  const from = POSE.shipPos.clone(); fly(1);
+  ok('in the middle of one she makes nearly twice her best', POSE.shipPos.distanceTo(from) > 55, `${POSE.shipPos.distanceTo(from).toFixed(0)} a second`);
+  fly(20);
+  ok('and is held in it with no hand on the helm for a while', L.leg.wind > 0.3, L.leg.wind.toFixed(2));
+  KEYS.arrowup = false; KEYS.arrowdown = true; fly(5);
+  const still = POSE.shipPos.clone(); fly(3);
+  ok('but stopped, she is not blown off her rock', POSE.shipPos.distanceTo(still) < 0.5);
+  L.endLeg(false); hands();
+
+  // Drifter country.
+  PLACE.setOrigin('Cinder Dock');
+  const safe = ['Kettle Bay', 'Vaneport', 'Low Hollow', 'Ochre Reach'];
+  ok('no country lies on the short runs out of Cinder Dock', safe.every(b => PLACE.countryBetween('Cinder Dock', b) === ''));
+  ok('no dock stands in any', names.every(n => PLACE.dangerAt(PLACE.berthOf(n)).level === 0));
+  ok('and some of it lies across the long hauls', PLACE.countryBetween('Kettle Bay', 'Stormhook') === 'The Teeth' && PLACE.countryBetween('Low Hollow', 'Brass Pillar') === 'Rust Shoals');
+  const waves = where => {
+    cast('Cinder Dock', null); ended = null; L.leg.countdown = D.LEG.firstWaveGap;
+    let n = 0, size = 0;
+    const off = BUS.on('wave:start', p => { n++; size += p.total; });
+    for (let i = 0; i < 300 * 10; i++) {
+      POSE.shipPos.set(where.x, 0, where.z); L.leg.rockTimer = 1e9; S.hull = 50;
+      U.stepFlight(0.1, (clock += 0.1));
+      if (L.leg.active) { for (const f of E.foes) E.despawn(f); E.foes.length = 0; L.waveCleared(); }
+    }
+    off(); L.endLeg(false);
+    return [n, size / n];
+  };
+  const wild = waves(D.COUNTRY[0]), calm = waves({ x: 900, z: -900 });
+  ok('drifters come much oftener there, and more of them', wild[0] > calm[0] * 1.6 && wild[1] > calm[1] * 1.6,
+    `${wild[0]} of ${wild[1].toFixed(1)} in five minutes against ${calm[0]} of ${calm[1].toFixed(1)}`);
+
+  // The deep.
+  ok('no dock is under pressure', names.every(n => D.PLACES[n].y > D.DEEP.warn));
+  const press = y => { cast('Cinder Dock', null); ended = null; const h = S.hull; let said = 0; const off = BUS.on('deep:in', () => said++);
+    for (let i = 0; i < 300; i++) { POSE.shipPos.set(900, y, -900); U.stepFlight(0.1, (clock += 0.1)); } off(); const lost = h - S.hull; L.endLeg(false); return [lost, said]; };
+  const shallow = press(-440), deep = press(-520), abyss = press(-760);
+  ok('she is warned before the pressure costs her anything', shallow[0] === 0 && shallow[1] === 1);
+  ok('then it takes a plate now and again', deep[0] >= 2 && deep[0] <= 4, `${deep[0]} in half a minute`);
+  ok('and a good many further down', abyss[0] >= 9, `${abyss[0]} in half a minute`);
+  resetState(); hands();
 }
 
 /* ---- TWO TOOLS: THE GUN BREAKS ORE AND WASTES IT, THE BEAM BREAKS IT AND GATHERS IT ---- */
@@ -953,7 +1187,7 @@ const ok = (name, cond, extra) => {
 /* ---- WHAT THE INSTRUMENTS SAY ABOUT THE WAY THERE ---- */
 {
   const { readGuide, distanceWords, climbWords, whereWords } = GUIDE;
-  const says = leg => { const g = readGuide(leg); return [g.name, distanceWords(g.gap), climbWords(g.up)].join(' ').trim(); };
+  const says = leg => { const g = readGuide(leg); return [g.name, distanceWords(g.gap), g.words].join(' ').trim(); };
   S.at = 'Cinder Dock'; S.course = null; S.mode = 'flight';
   U.resetFlight();
   L.startLeg();
@@ -961,11 +1195,11 @@ const ok = (name, cond, extra) => {
   ok('with no course the guide names the nearest dock', !readGuide(leg).bound && says(leg) === 'Cinder Dock 0 m', says(leg));
   ok('and never says infinity', !/Inf|NaN|null|undefined/.test(says(leg) + distanceWords(Infinity) + distanceWords(NaN) + climbWords(NaN)));
   L.setCourse('Vaneport');
-  ok('a course set in flight changes it at once', readGuide(leg).bound && says(leg) === 'Vaneport 2.5 km \u25B2 CLIMB 300 m', says(leg));
+  ok('a course set in flight changes it at once', readGuide(leg).bound && says(leg) === 'Vaneport 2.5 km \u25B2 300 m UP', says(leg));
   L.setCourse('Low Hollow');
-  ok('and a dock below her says to dive', says(leg) === 'Low Hollow 2.2 km \u25BC DIVE 300 m', says(leg));
+  ok('and a dock below her says how far down it is', says(leg) === 'Low Hollow 2.2 km \u25BC 300 m DOWN', says(leg));
   L.setCourse('Kettle Bay');
-  ok('one at about her height says neither', climbWords(readGuide(leg).up) === '', says(leg));
+  ok('one at about her height says neither', readGuide(leg).words === '', says(leg));
   ok('level with a berth is inside where she moors', D.WAYPOINT.levelWithin < D.LEG.arriveWithin);
 
   // Called out truly, from whichever way she comes.
@@ -988,6 +1222,43 @@ const ok = (name, cond, extra) => {
   const reach = D.DOCK.ringRadius + D.DOCK.ringTube;
   ok('nothing solid is inside the berth she moors in', D.DOCK.holdOff - reach > D.LEG.arriveWithin, `${D.DOCK.holdOff - reach}`);
   ok('nor where the camera is at cast off', D.DOCK.holdOff - reach > D.CAMERA.chase.distance);
+
+  // Only the two nearest are drawn far off, so no third may be near enough to see.
+  let third = Infinity;
+  const P = D.PLACES, apart = (x, z, y) => D.STATIONS.map(n => Math.hypot(P[n].x - x, P[n].z - z, P[n].y - y)).sort((a, b) => a - b)[2];
+  for (let x = -3000; x <= 4000; x += 50) for (let z = -5000; z <= 2000; z += 50) for (const y of [0, 150, 300]) third = Math.min(third, apart(x, z, y));
+  ok('no third dock is ever near enough to be seen', third + D.DOCK.holdOff > D.DOCK.haze.gone - 5, `${third.toFixed(0)}, gone by ${D.DOCK.haze.gone}`);
+
+  // The seven are put together out of parts, each its own way, so each is
+  // measured, corner by corner. Seen from the front they must not be mistaken
+  // for each other either: `same` is how much of two outlines is shared, 1 being all.
+  ok('every station has a look of its own', D.STATIONS.every(n => D.STATION_LOOKS[n]) && Object.keys(D.STATION_LOOKS).length === D.STATIONS.length);
+  const near = [], outline = {};
+  for (const name of D.STATIONS) {
+    let least = Infinity;
+    const seen = outline[name] = new Set();
+    for (const made of YARD.MADE_OF) {
+      const g = YARD.layOut(name, made), p = g.attributes.position.array, i = g.index.array;
+      for (let v = 0; v < p.length; v += 3) least = Math.min(least, Math.hypot(p[v], p[v + 1], p[v + 2] - D.DOCK.holdOff));
+      for (let t = 0; t < i.length; t += 3) {
+        const [a, b, c] = [i[t] * 3, i[t + 1] * 3, i[t + 2] * 3];
+        for (let u = 0; u <= 6; u++) for (let w = 0; w <= 6 - u; w++) {
+          const x = (p[a] * u + p[b] * w + p[c] * (6 - u - w)) / 6, y = (p[a + 1] * u + p[b + 1] * w + p[c + 1] * (6 - u - w)) / 6;
+          seen.add(Math.round(x) + ',' + Math.round(y));
+        }
+      }
+    }
+    near.push([name, least]);
+  }
+  const close = near.reduce((a, b) => a[1] < b[1] ? a : b);
+  ok('no part of any of the seven reaches into the berth', close[1] > D.LEG.arriveWithin, `nearest is ${close[0]}, ${close[1].toFixed(1)}`);
+  let alike = ['', 0];
+  for (const a of D.STATIONS) for (const b of D.STATIONS) {
+    if (a >= b) continue;
+    const both = [...outline[a]].filter(c => outline[b].has(c)).length, same = both / (outline[a].size + outline[b].size - both);
+    if (same > alike[1]) alike = [`${a} and ${b}`, same];
+  }
+  ok('and no two have the same outline', alike[1] < 0.7, `most alike are ${alike[0]}, ${alike[1].toFixed(2)}`);
   U.resetFlight();
   L.endLeg(true);
   S.course = null;
@@ -995,7 +1266,6 @@ const ok = (name, cond, extra) => {
 }
 
 /* ---- THE WORKSHOP: four rows, and every one of them says why ---- */
-import { ECON, WORK, resetState } from './sim.bundle.mjs';
 {
   /*
    * The panel, the cockpit's benches and the training all draw from these rows,
@@ -1011,7 +1281,7 @@ import { ECON, WORK, resetState } from './sim.bundle.mjs';
     S.hullMax = D.START.hullMax;
     S.hull = hull === undefined ? S.hullMax : hull;
     S.ore.ferrite = ore[0]; S.ore.cobalt = ore[1]; S.ore.aetherite = ore[2];
-    S.mission = mission || null;
+    S.missions = mission ? [mission] : [];
   };
   const row = id => WORK.workshopRows().find(r => r.id === id);
   const said = r => `ready=${r.ready} reason="${r.reason}" mark="${r.mark}" warning="${r.warning}"`;
@@ -1146,10 +1416,10 @@ import { ECON, WORK, resetState } from './sim.bundle.mjs';
     st.hullMax = 40; st.hull = 40; st.hold = 24; st.gunLevel = 1; st.runs = B.fromRun;
     for (const k of D.ORE_KEYS) st.ore[k] = 0;
     for (const k of D.GOOD_KEYS) st.goods[k] = 0;
-    st.mission = { good: 'coil', qty: 1, station: 'Vaneport', pay: 80 };
+    st.missions = [{ good: 'coil', qty: 1, station: 'Vaneport', pay: 80 }];
     U.resetFlight();
     moorHome(); L.startLeg();
-    L.leg.wave = L.leg.maxWaves - 1;
+    L.leg.danger = 1;
     const dice = Math.random; Math.random = () => 0.3;
     L.startWave();
     Math.random = dice;

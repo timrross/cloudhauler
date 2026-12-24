@@ -2,15 +2,21 @@
  * The floating dock she is nearest, whichever of them that is.
  *
  * Seven stations stand at fixed places (PLACES in data.js) and no two of them
- * are ever in sight at once, so there is one model, and it stands at the
- * nearest, with that name on its board. It makes no odds whether she has set a
- * course for it: a dock she comes upon while looking round is as much there as
- * one she was sent to.
+ * are ever in sight at once, so there is one of these, and it stands at the
+ * nearest, dressed as that one. It makes no odds whether she has set a course
+ * for it: a dock she comes upon while looking round is as much there as one
+ * she was sent to.
  *
- * She may come from anywhere, so it is TURNED TO FACE THE WAY SHE COMES as she
- * gets within range of it, while it is still lost in the murk, and then holds
- * still. Leaving is the same thing backwards. She casts off with it astern of
- * her, and it falls away into the fog behind.
+ * EACH OF THE SEVEN IS A PLACE OF ITS OWN, put together from the one model's
+ * parts by scene/yard.js as STATION_LOOKS in data.js says. They are laid out
+ * ahead of time, a little a frame, and changing from one to another is only a
+ * matter of handing the same few meshes a different shape. That is done when
+ * a station becomes the nearest, which is long before it can be seen.
+ *
+ * She may come from anywhere, so it FACES THE WAY SHE COMES. From further off
+ * than DOCK.approachDistance what she sees is its far shape, in
+ * scene/faroff.js, and that turns with her. Within it this takes over, facing
+ * as that did, and holds still. Leaving is the same thing backwards.
  *
  * It is a real object at a real place. It is put into the world for the last
  * stretch and she flies up to it, so it comes out of the fog on its own and
@@ -20,10 +26,12 @@
  */
 
 import * as THREE from 'three';
-import { DOCK, SHIP } from '../data.js';
+import { DOCK, SHIP, STATIONS, STATION_LOOKS } from '../data.js';
 import { scene, camera, renderer } from './setup.js';
 import { dress } from './surface.js';
-import { modelPiece } from './models.js';
+import { MADE_OF, layFar, layLights, layOut } from './yard.js';
+import { blobOf, clock, glowPaint, hang } from './dockair.js';
+import { buildFarOff, facingOf, hideFarOff, updateFarOff } from './faroff.js';
 import { ship } from './ship.js';
 import { shipPos, shipFwd } from '../flight/pose.js';
 import { S } from '../state.js';
@@ -37,7 +45,7 @@ import { renderPost } from './post.js';
 export let station = null;
 
 /** Parts that need driving each frame. */
-const parts = { beacon: null, halo: null, glows: null, lines: null, boardCtx: null, boardTex: null };
+const parts = { made: {}, beacon: null, halo: null, glows: null, lines: null, boardCtx: null, boardTex: null };
 
 /**
  * 'away' the dock is not in the world, 'run' she is flying within range of it,
@@ -46,8 +54,8 @@ const parts = { beacon: null, halo: null, glows: null, lines: null, boardCtx: nu
  */
 let phase = 'away';
 
-/** Name currently painted on the board, so it is repainted only on a change. */
-let boardName = '';
+/** The station it is dressed as, name board and all, so that is only done on a change. */
+let worn = '', look = STATION_LOOKS[STATIONS[0]];
 
 /** The station it is standing at. */
 let standing = '';
@@ -58,8 +66,14 @@ const berth = new THREE.Vector3(), out = new THREE.Vector3(0, 0, 1);
 /** Has the pilot been told this one is in sight, since it came into range. */
 let hailed = false;
 
+/** How strong the beacon's beam is. */
+const BEAM = 0.26;
+
 /** Has the graphics card been shown what it is made of. Once is enough. */
 let warmed = false;
+
+/** How this one's lamps breathe. See `hang` in scene/dockair.js. */
+const beat = { value: new THREE.Vector3() };
 
 const reduceMotion =
   typeof window !== 'undefined' && window.matchMedia
@@ -67,65 +81,11 @@ const reduceMotion =
     : false;
 
 /**
- * What the air does to the dock, and the clock its lamps breathe by.
- *
- * THE AIR IS THINNER IN FRONT OF THE DOCK than in front of anything else.
- * SKY.fogDensity is set by how soon a rock or a drifter ought to be seen, and
- * at that density three hundred units is a wall: the place she has flown a
- * minute and a half to reach was a stain on the sky until she was nearly in
- * it. So each distance is counted short before the fog is worked out, the
- * lamps' shorter still, because light carries further than paint does. Both
- * start from nothing off at the range she first sees it, so it still comes up
- * out of the murk and does not appear all at once.
- */
-const air = { solid: { value: 1 }, lamp: { value: 1 }, time: { value: 0 } };
-
-/**
- * Hang a material in that air.
- * @template {THREE.Material} M
- * @param {M} mat
- * @param {{value:number}} thin which of the two distances it is seen through
- * @param {{pulse?:boolean, streaks?:boolean}} [how]
- *   `pulse` breathes as the ring's lamps do. `streaks` is what a decade of rain
- *   does to a painted wall: the grain it already wears, drawn out downward.
- *   It is done here and not in the model because it is finer than the corners
- *   a wall has to carry it on.
- * @returns {M}
- */
-function hang(mat, thin, how = {}) {
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.uThin = thin;
-    shader.uniforms.uClock = air.time;
-    let v = 'uniform float uThin;\nuniform float uClock;\n' + shader.vertexShader
-      .replace('#include <fog_vertex>', '#include <fog_vertex>\n#ifdef USE_FOG\n vFogDepth *= uThin;\n#endif');
-    if (how.pulse) {
-      // Each lamp a step behind the one before it, going round by its bearing.
-      v = v.replace('#include <color_vertex>', `#include <color_vertex>
-        vColor.rgb *= 1.0 + 0.45 * sin(uClock * 2.4 + floor(atan(position.z, position.x) * ${(DOCK.lampCount / 2 / Math.PI).toFixed(4)} + 0.5));`);
-    }
-    if (how.streaks) {
-      v = v.replace('void main() {', 'varying vec3 vWallAt;\nvarying vec3 vWallOut;\nvoid main() {\n vWallAt = position; vWallOut = normal;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', 'varying vec3 vWallAt;\nvarying vec3 vWallOut;\nvoid main() {')
-        .replace('#include <color_fragment>', `#include <color_fragment>
-          vec3 facing = abs(vWallOut);
-          float along = facing.x > facing.z ? vWallAt.z : vWallAt.x;
-          float run = texture2D(map, vec2(along * 0.19, vWallAt.y * 0.013)).r * 0.6 + texture2D(map, vec2(along * 0.61, vWallAt.y * 0.05)).r * 0.4;
-          float stain = clamp((run - 0.80) / 0.13, 0.0, 1.0);
-          diffuseColor.rgb *= mix(1.0, mix(0.66, 1.14, stain), 1.0 - smoothstep(0.35, 0.8, facing.y));`);
-    }
-    shader.vertexShader = v;
-  };
-  mat.customProgramCacheKey = () => 'dock' + (how.pulse ? 'P' : '') + (how.streaks ? 'S' : '');
-  return mat;
-}
-
-/**
  * Build the dock. Call once at boot. It sits hidden until a leg needs it.
  *
  * IT IS A MODEL NOW, like the ships: models/station.py builds it in Blender
- * from the numbers in DOCK, and it comes in as one mesh for each thing it is
- * made of. What is left here is what moves, gives light, or has to be written
+ * from the numbers in DOCK, in parts, and scene/yard.js makes one mesh of them
+ * for each thing it is made of. What is left here is what moves, gives light, or has to be written
  * on: the beacon, the lamps, the halo, the name and the mooring lines.
  * @returns {THREE.Group}
  */
@@ -138,20 +98,18 @@ export function buildStation() {
   // The colour is in the model, corner by corner. These carry the shine.
   const made = (roughness, metalness, how, wear) => hang(dress(new THREE.MeshStandardMaterial({
     color: 0xffffff, vertexColors: true, roughness, metalness
-  }), how), air.solid, wear);
+  }), how), 0, wear);
   const M = {
     canvas: made(0.95, 0, { grain: 'cloth', bump: 0.35, sky: 0.9 }),
     coat: made(0.72, 0.08, { grain: 'metal', bump: 0.3, sky: 0.9 }, { streaks: true }),
     brass: made(0.36, 0.9, { sky: 1.4 }),
     iron: made(0.55, 0.55, { sky: 1.15 }),
-    glow: hang(new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1.35, 1.25, 1.15) }), air.lamp)
+    glow: hang(new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1.35, 1.25, 1.15) }), 1)
   };
-  layGrain(modelPiece('station', 'dock.coat'));
-  for (const k in M) station.add(new THREE.Mesh(modelPiece('station', 'dock.' + k), M[k]));
-  station.add(new THREE.Mesh(modelPiece('station', 'lamps.glow'),
-    hang(new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1.5, 1.4, 1.3) }), air.lamp, { pulse: true })));
+  M.lamps = hang(new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1.5, 1.4, 1.3) }), 1, { beat });
+  for (const k of MADE_OF) station.add(parts.made[k] = new THREE.Mesh(new THREE.BufferGeometry(), M[k]));
 
-  parts.glows = lampGlows();
+  parts.glows = new THREE.Points(new THREE.BufferGeometry(), glowPaint(beat));
   station.add(parts.glows);
 
   /* ---------- the name board ---------- */
@@ -164,7 +122,6 @@ export function buildStation() {
   parts.boardTex.colorSpace = THREE.SRGBColorSpace;
   // Read at a slant and from far off, which is where letters turn to mush.
   parts.boardTex.anisotropy = 8;
-  drawBoard('DOCK');
 
   const board = new THREE.Mesh(
     new THREE.PlaneGeometry(DOCK.boardWidth, DOCK.boardHeight),
@@ -175,7 +132,7 @@ export function buildStation() {
       // The board has to punch through a lot of fog, so it is lit from within.
       emissiveIntensity: 1.1,
       roughness: 0.6
-    }), air.lamp)
+    }), 1)
   );
   board.position.set(0, DOCK.boardY, DOCK.boardZ);
   station.add(board);
@@ -183,7 +140,7 @@ export function buildStation() {
   /* ---------- the beacon ---------- */
 
   parts.beacon = new THREE.Mesh(beamGeometry(), new THREE.MeshBasicMaterial({
-    color: 0x7fd1a6, vertexColors: true, transparent: true, opacity: 0.26,
+    color: 0x7fd1a6, vertexColors: true, transparent: true, opacity: BEAM,
     side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false
   }));
   parts.beacon.position.y = DOCK.beaconY;
@@ -215,13 +172,17 @@ export function buildStation() {
   // Laid out from the berth's two winches once the ship is actually stopped.
   parts.lines = new THREE.Mesh(ropeGeometry(), hang(dress(new THREE.MeshStandardMaterial({
     color: 0xb59a68, roughness: 0.9, metalness: 0
-  })), air.solid));
+  })), 0));
   parts.lines.visible = false;
   // It is rewritten as the ship and the dock drift, so its bounds are never right.
   parts.lines.frustumCulled = false;
   station.add(parts.lines);
 
   scene.add(station);
+  wear(S.at);
+  buildFarOff(shapeOf, S.at);
+  // The letters may not have come yet. When they have, it is lettered again.
+  if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => drawBoard(worn));
   // Its paint is mixed while the title is up, on another thread where there is
   // one, and it is not shown on the deck until that is done.
   const done = () => { warmed = true; };
@@ -229,65 +190,53 @@ export function buildStation() {
   return station;
 }
 
-/**
- * Coordinates for the grain on whatever is painted, worked out from where each
- * corner is. The model carries none: see `put` in models/station.py.
- */
-function layGrain(g) {
-  const p = g.attributes.position, uv = new Float32Array(p.count * 2);
-  for (let i = 0; i < p.count; i++) {
-    // Leaned over on all three, so no wall and no floor has it drawn out into lines.
-    uv[i * 2] = (p.getX(i) + p.getZ(i)) * 0.31;
-    uv[i * 2 + 1] = p.getY(i) * 0.31 + (p.getX(i) - p.getZ(i)) * 0.07;
+/* ---------- one station or another ---------- */
+
+/** The shapes of each station laid out so far, by its name. */
+const laid = {};
+
+/** What is still to be laid out: [station, which of its shapes], then the lights, then all of it as seen from far off. */
+const toLay = [];
+for (const name of STATIONS) for (const made of MADE_OF.concat('lights', 'far')) toLay.push([name, made]);
+
+/** One shape of one station, laid out now if it has not been. */
+function shapeOf(name, made) {
+  const all = laid[name] = laid[name] || {};
+  return all[made] = all[made] || (made === 'lights' ? layLights(name, reduceMotion) : made === 'far' ? layFar(name) : layOut(name, made));
+}
+
+/** Lay out one more, if there is any left to do. About a millisecond, and five at the worst. */
+function layAhead() {
+  while (toLay.length) {
+    const [name, made] = toLay.shift();
+    if (laid[name] && laid[name][made]) continue;
+    shapeOf(name, made);
+    return;
   }
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+/**
+ * Dress the dock as one station: its shape, its lamps, its beacon and its board.
+ * @param {string} name
+ */
+function wear(name) {
+  if (worn === name) return;
+  worn = name;
+  look = STATION_LOOKS[name];
+  for (const made of MADE_OF) parts.made[made].geometry = shapeOf(name, made);
+  parts.glows.geometry = shapeOf(name, 'lights');
+  beat.value.set(...look.lamps.beat);
+  parts.beacon.position.set(...look.beacon.at);
+  parts.beacon.material.color.set(look.beacon.col);
+  parts.halo.material.color.set(look.halo);
+  drawBoard(name);
 }
 
 let blob = null;
 
-/** Soft warm blob, for the halo. */
+/** Soft blob, for the halo. White, or nearly: the station says what colour its light is. */
 function softBlob() {
-  return blob = blob || blobOf('rgba(255,226,180,0.85)', 'rgba(240,160,63,0.35)', 'rgba(200,110,40,0)');
-}
-
-/** A soft round spot, from its middle to its edge. */
-function blobOf(middle, part, edge) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  const rg = g.createRadialGradient(64, 64, 2, 64, 64, 62);
-  rg.addColorStop(0, middle);
-  rg.addColorStop(0.3, part);
-  rg.addColorStop(1, edge);
-  g.fillStyle = rg;
-  g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-/**
- * The glow round each lamp on the ring, each signal and the beacon: one set of
- * points, so one thing to draw. It is these that are seen first, a string of
- * lights with a gap in the middle, while the girder is still only a shade.
- */
-function lampGlows() {
-  const at = [], col = [], c = new THREE.Color();
-  const put = (x, y, z, hex, k) => { at.push(x, y, z); c.setHex(hex).multiplyScalar(k); col.push(c.r, c.g, c.b); };
-  for (let i = 0; i < DOCK.lampCount; i++) {
-    const a = i / DOCK.lampCount * Math.PI * 2, r = DOCK.ringRadius + DOCK.lampOut;
-    put(Math.cos(a) * r, DOCK.lampY, Math.sin(a) * r, 0xffb860, 0.8);
-  }
-  for (const q of DOCK.signals) put(q.x, q.y, q.z, q.col, 0.55);
-  put(0, DOCK.beaconY, 0, 0xa8ffd4, 1);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  return new THREE.Points(g, hang(new THREE.PointsMaterial({
-    // White, so each is the colour of its own lamp and the green one is green.
-    map: blobOf('rgba(255,255,255,0.8)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0)'), size: DOCK.lampGlow, vertexColors: true, transparent: true,
-    depthWrite: false, blending: THREE.AdditiveBlending, fog: false
-  }), air.lamp, { pulse: true }));
+  return blob = blob || blobOf('rgba(255,245,225,0.85)', 'rgba(255,225,190,0.32)', 'rgba(255,205,160,0)');
 }
 
 /** Two beams back to back out of the beacon, fading along their length. */
@@ -391,15 +340,14 @@ function layLines() {
 function drawBoard(name) {
   const g = parts.boardCtx;
   if (!g) return;
-  boardName = name;
 
-  const { w, h } = DOCK.boardCanvas;
+  const { w, h } = DOCK.boardCanvas, sign = look.sign;
   const back = g.createLinearGradient(0, 0, 0, h);
-  back.addColorStop(0, '#1a2226');
-  back.addColorStop(1, '#10161a');
+  back.addColorStop(0, sign.back);
+  back.addColorStop(1, '#0b0f12');
   g.fillStyle = back;
   g.fillRect(0, 0, w, h);
-  g.strokeStyle = '#c9a227';
+  g.strokeStyle = sign.trim;
   g.lineWidth = 7;
   g.strokeRect(15, 15, w - 30, h - 30);
   g.lineWidth = 2;
@@ -408,13 +356,13 @@ function drawBoard(name) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
 
-  g.fillStyle = '#c9a227';
+  g.fillStyle = sign.trim;
   g.font = '600 42px "Share Tech Mono", ui-monospace, monospace';
-  g.fillText('ORDO DEEP FREIGHT', w / 2, 62);
+  g.fillText(sign.owner, w / 2, 62);
 
   // As big as the plate will take, since it is what she is looking for, and a
   // long name must not run off the end.
-  g.fillStyle = '#ffdf9c';
+  g.fillStyle = sign.name;
   let size = DOCK.boardNameSize;
   g.font = '600 ' + size + 'px "Black Ops One", Impact, sans-serif';
   while (g.measureText(name.toUpperCase()).width > DOCK.boardNameMaxWidth && size > DOCK.boardNameMin) {
@@ -423,9 +371,9 @@ function drawBoard(name) {
   }
   g.fillText(name.toUpperCase(), w / 2, 168);
 
-  g.fillStyle = '#7fd1a6';
+  g.fillStyle = sign.low;
   g.font = '600 38px "Share Tech Mono", ui-monospace, monospace';
-  g.fillText('MOORING BERTH OPEN', w / 2, 266);
+  g.fillText(sign.line, w / 2, 266);
 
   // A wall sign that has been out in the weather: streaked, and rubbed at the
   // bolts. Laid over the letters as well, thinly, or they look printed on air.
@@ -447,6 +395,8 @@ function drawBoard(name) {
    PER FRAME
    ============================================================ */
 
+let last = 0;
+
 /**
  * Bring the dock in, park it, and put it away again. Safe to call in every mode.
  *
@@ -454,10 +404,19 @@ function drawBoard(name) {
  */
 export function updateStation(t) {
   if (!station) return;
+  layAhead();
+  const dt = Math.min(0.1, Math.max(0, t - last));
+  last = t;
+  // The lamps breathe and the smoke drifts off. A player who asked for less
+  // movement has neither, nor the beacon sweeping round.
+  if (!reduceMotion) clock.value = t;
 
   if (S.mode === 'flight') {
     const leg = currentLeg();
-    if (leg) runIn(leg);
+    if (leg) {
+      runIn(leg);
+      updateFarOff(dt, phase === 'run' ? standing : '', out);
+    }
   } else if (S.mode === 'dock') {
     // Moored at a place is being AT it, so it is out there behind the deck.
     if (phase !== 'moor' || standing !== S.at) moorAt(S.at);
@@ -465,14 +424,12 @@ export function updateStation(t) {
     if (station.visible) showByDeck(t);
   } else if (S.mode === 'title' && phase !== 'away') putAway();
 
+  if (S.mode !== 'flight') hideFarOff();
   if (!station.visible) return;
 
-  // The beacon sweeps, the lamps breathe. Both are decoration, so both stop
-  // for a player who asked for less movement.
-  if (phase === 'moor' && S.mode !== 'dock') station.position.y = DOCK.moor.y + DOCK.tallLift * THREE.MathUtils.clamp((1 - camera.aspect) / 0.5, 0, 1);
+  if (phase === 'moor' && S.mode !== 'dock') station.position.y = moorY() + DOCK.tallLift * THREE.MathUtils.clamp((1 - camera.aspect) / 0.5, 0, 1);
   if (!reduceMotion) {
-    parts.beacon.rotation.y = t * DOCK.beaconRate;
-    air.time.value = t;
+    parts.beacon.rotation.y = t * look.beacon.rate;
     if (phase === 'moor' && S.mode !== 'dock') {
       station.position.y += Math.sin(t * DOCK.driftRate) * DOCK.driftAmp;
       station.rotation.y = Math.sin(t * DOCK.driftRate * 0.6) * DOCK.driftYaw;
@@ -494,13 +451,8 @@ export function updateStation(t) {
     parts.halo.material.opacity = o;
     parts.halo.visible = o > 0.01;
 
-    // The air clears in front of it over the first stretch. See `air`.
-    const near = THREE.MathUtils.smoothstep(phase === 'moor' ? 1e4 : DOCK.approachDistance + DOCK.holdOff - d, 0, DOCK.clearOver);
-    air.solid.value = 1 + (DOCK.haze - 1) * near;
-    air.lamp.value = 1 + (DOCK.lampHaze - 1) * near;
-    parts.glows.material.opacity = near;
-    // Fog spreads a light out as well as dimming it.
-    parts.glows.material.size = DOCK.lampGlow * (1 + d / 220);
+    // The beam comes up as the flash it was seen as from further off goes. See DOCK.far.
+    parts.beacon.material.opacity = BEAM * (phase === 'moor' ? 1 : 1 - THREE.MathUtils.smoothstep(d, DOCK.far.lightFrom, DOCK.approachDistance + DOCK.holdOff));
 
     // Call it out the moment there is actually something to look at, not when
     // the dock is still a rumour four hundred units off in the fog.
@@ -525,8 +477,8 @@ function runIn(leg) {
   // Lettered as soon as it becomes the nearest, which is a thousand units off
   // and more. The board is a big picture to paint and send to the card, and in
   // the frame it came into sight it would have been felt.
-  if (leg.near !== boardName) {
-    drawBoard(leg.near);
+  if (leg.near !== worn) {
+    wear(leg.near);
     renderer.initTexture(parts.boardTex);
   }
 
@@ -540,7 +492,8 @@ function runIn(leg) {
     hailed = false;
     station.visible = true;
     parts.lines.visible = false;
-    standAt(leg.near);
+    // Just as it has stood while she could see it from further off.
+    standAt(leg.near, facingOf(leg.near));
     emit('dock:approach', { station: leg.near });
     return;
   }
@@ -570,11 +523,13 @@ function putAway() {
  * board facing her, whatever quarter she comes from.
  *
  * @param {string} name
+ * @param {THREE.Vector3|null} [facing] which way it is to face, if that is settled
  */
-function standAt(name) {
+function standAt(name, facing) {
   standing = name;
   berthOf(name, berth);
-  out.subVectors(shipPos, berth).setY(0);
+  if (facing) out.copy(facing);
+  else out.subVectors(shipPos, berth).setY(0);
   // Coming straight down on it, or up at it, or sat on the berth: there is no
   // side she is on, so it goes ahead of her, the way she is pointing.
   if (out.lengthSq() < 144) out.copy(shipFwd).setY(0).negate();
@@ -589,6 +544,9 @@ function setOut() {
   station.rotation.set(0, Math.atan2(out.x, out.z), 0);
 }
 
+/** How high it hangs once she is moored. A tall one is stood further off and lower, to be seen whole. */
+function moorY() { return DOCK.moor.y - (look.moor ? look.moor.down : 0); }
+
 /**
  * Lay her alongside, for the deck and for the ledger. Both are staged at the
  * world's zero, with a camera that looks north, so the dock is stood there.
@@ -597,8 +555,8 @@ function setOut() {
 function moorAt(name) {
   phase = 'moor';
   standing = name;
-  if (name !== boardName) drawBoard(name);
-  station.position.set(DOCK.moor.x, DOCK.moor.y, DOCK.moor.z);
+  wear(name);
+  station.position.set(DOCK.moor.x, moorY(), DOCK.moor.z - (look.moor ? look.moor.back : 0));
   station.rotation.set(0, 0, 0);
   parts.lines.visible = true;
 }
@@ -684,7 +642,7 @@ on('leg:start', () => {
   station.visible = true;
   parts.lines.visible = false;
   standing = S.at;
-  if (S.at !== boardName) drawBoard(S.at);
+  wear(S.at);
   berthOf(S.at, berth);
   out.copy(shipFwd).setY(0);
   setOut();

@@ -29,11 +29,11 @@
  * never take the game down.
  */
 
-import { TUTORIAL, CAMERA, GOOD_NAME } from '../data.js';
-import { S, missionReady } from '../state.js';
+import { TUTORIAL, CAMERA, CLICK_GUARD_SEC, GOOD_NAME } from '../data.js';
+import { S, missionReady, leadMission } from '../state.js';
 import { on, emit } from '../bus.js';
 import { saveGame } from '../save.js';
-import { missionRecipe, canCraft } from '../economy.js';
+import { recipeById, canCraft } from '../economy.js';
 import { workshopState, PATCH_ROW } from '../workshop-rows.js';
 import { viewBlend } from '../scene/camera.js';
 import { isWorkshopOpen, workshopRowId } from './workshop.js';
@@ -72,31 +72,32 @@ const LESSONS = [
     where: 'dock',
     text: 'Take a job, or pick any dock on the chart.',
     anchor: 'card_jobs',
-    gate: () => !S.mission,
+    gate: () => !leadMission(),
     // Either is an answer. She may cast off with a job, with a course, or with
     // neither, so nothing after this may count on there being a contract.
     doneOn: ['ui:job', 'course:set'],
-    doneWhen: p => !!S.mission || !!p.station,
-    reward: ctx => ctx.event === 'ui:job' ? 'Contract signed. It has set your course.' : 'Course set.'
+    // Taking a job sets the course too, and says so first. The job is the news.
+    doneWhen: p => p.job ? true : !!p.station && !leadMission(),
+    reward: ctx => ctx.event === 'ui:job' ? 'Signed, and your course is set. You can hold three.' : 'Course set.'
   },
   {
     id: 'craft',
     where: 'dock',
     text: () => craftLine(),
     anchor: 'card_craft',
-    gate: () => !!S.mission && !missionReady() && missionCraftable(),
+    gate: () => !!thisJob() && !jobReady() && missionCraftable(),
     doneOn: ['ui:craft'],
     // Only the contract's own good counts, and a contract can want three of
     // them, so keep asking until the hold is right or the ore runs out.
-    doneWhen: p => isMissionCraft(p) && (missionReady() || !missionCraftable()),
-    reward: () => missionReady() ? 'Cargo ready for the run.' : 'Ore in, cargo out.'
+    doneWhen: p => isMissionCraft(p) && (jobReady() || !missionCraftable()),
+    reward: () => dueHere() ? 'Made. Now hand it over.' : jobReady() ? 'Cargo ready for the run.' : 'Ore in, cargo out.'
   },
   {
     id: 'needore',
     where: 'dock',
     text: 'No ore for that yet. Cast off and mine some.',
     anchor: 'd_castoff',
-    gate: () => !!S.mission && !missionReady() && !missionCraftable(),
+    gate: () => !!thisJob() && !jobReady() && !missionCraftable(),
     doneOn: ['mode'],
     doneWhen: p => !!p && p.to === 'flight'
   },
@@ -105,7 +106,7 @@ const LESSONS = [
     where: 'dock',
     text: () => S.course ? 'Cast off for ' + S.course + ' when you are ready.' : 'Cast off and see what is out there.',
     anchor: 'd_castoff',
-    gate: () => !S.mission || (missionReady() && !atContractDock()),
+    gate: () => !leadMission() || (jobReady() && !dueHere()),
     // The chart is under `doneOn` so the line is rewritten if she changes her
     // mind. Only leaving answers it.
     doneOn: ['mode', 'course:set'],
@@ -116,7 +117,11 @@ const LESSONS = [
     where: 'dock',
     text: 'This is the dock that wants your cargo. Hand it over.',
     anchor: 'card_jobs',
-    gate: () => missionReady() && atContractDock(),
+    gate: () => dueHere(),
+    // She may well make the last of the crates here, long after the card that
+    // would have said this had its turn.
+    armOn: ['ui:craft'],
+    armWhen: () => dueHere(),
     doneOn: ['deliver'],
     reward: 'Signed for and paid. That is the whole job.',
     finishes: true
@@ -227,7 +232,7 @@ const LESSONS = [
     armOnly: true,
     armOn: ['wave:clear'],
     armWhen: p => !!(p && p.last),
-    text: () => 'Skies clear. ' + (S.course ? 'Run it in to ' + S.course + '.' : 'Any dock will take you in.'),
+    text: () => 'That is them gone for now. ' + (S.course ? 'On to ' + S.course + '.' : 'Any dock will take you in.'),
     advisory: true
   },
 
@@ -274,17 +279,13 @@ const LESSONS = [
     doneOn: ['ship:patch', 'workshop:toggle'],
     doneWhen: p => !isToggle(p),
     reward: 'Patched. Ore well spent.'
-  },
-
-  /* ---------- the payoff ---------- */
-  {
-    id: 'paid',
-    where: 'arrival',
-    text: 'Signed for and paid. That is the whole job.',
-    gate: () => delivered,
-    advisory: true,
-    finishes: true
   }
+
+  /*
+   * There is no card on the ledger. It is the payday, it is all words already,
+   * and a card there covered the pay and the way on. The first money she makes
+   * ends the training, and ui/arrival.js says so in the ledger itself.
+   */
 ];
 
 /* ---------- lesson helpers ---------- */
@@ -294,28 +295,41 @@ const LESSONS = [
  * "Make 2 more lamp coils" beats "craft the required goods".
  */
 function craftLine() {
-  if (!S.mission) return 'Make the cargo in the workshop.';
-  const name = (GOOD_NAME[S.mission.good] || 'cargo').toLowerCase();
-  const need = Math.max(1, S.mission.qty - (S.goods[S.mission.good] || 0));
+  const job = thisJob();
+  if (!job) return 'Make the cargo in the workshop.';
+  const name = (GOOD_NAME[job.good] || 'cargo').toLowerCase();
+  const need = Math.max(1, job.qty - (S.goods[job.good] || 0));
   return need > 1
     ? 'Make ' + need + ' more ' + name + 's in the workshop.'
     : 'Make a ' + name + ' in the workshop.';
 }
 
+/**
+ * The one contract a card on the deck is about. With three in the book there
+ * is still only one instruction at a time: what this dock wants, if it wants
+ * something she has not made yet, and otherwise the one she is steering for.
+ */
+function thisJob() {
+  return S.missions.find(m => m.station === S.at && !missionReady(m)) || leadMission();
+}
+
+/** Are the crates for that one aboard. */
+function jobReady() { return missionReady(thisJob()); }
+
 /** Was that craft the one the contract asked for. */
 function isMissionCraft(p) {
-  return !!S.mission && !!p && p.id === S.mission.good;
+  return !!p && S.missions.some(m => m.good === p.id);
 }
 
-/** Is she already moored where the contract is bound. */
-function atContractDock() {
-  return !!S.mission && S.mission.station === S.at;
+/** Has she the crates for any contract that is bound for the dock she is at. */
+function dueHere() {
+  return S.missions.some(m => m.station === S.at && missionReady(m));
 }
 
-/** Can the accepted contract's good be crafted with the ore aboard. */
+/** Can that contract's good be crafted with the ore aboard. */
 function missionCraftable() {
-  if (!S.mission || missionReady()) return false;
-  const r = safe(missionRecipe, null);
+  if (!thisJob() || jobReady()) return false;
+  const r = recipeById(thisJob().good);
   return !!r && !!safe(() => canCraft(r), false);
 }
 
@@ -472,14 +486,18 @@ export default Tutorial;
  *
  * In the cockpit the brass console IS the instrument. A second flat copy of it
  * in the corner tells the player the real one is decoration, so it goes away.
- * In chase view there is no console to read, so it stays. It also stays while
- * the training is running, because a lesson rings the hull dial.
+ * In chase view there is no console to read, so it stays. In the cabin it
+ * comes back only for the one lesson that rings the hull dial, because the
+ * rest of the time it is lying over the real ones.
  */
 function syncGauges() {
   const el = document.querySelector('.gauges');
   if (!el) return;
-  const keep = viewBlend() < 0.85 || isActive();
-  el.classList.toggle('stowed', !keep);
+  const cabin = viewBlend() >= 0.85;
+  el.classList.toggle('stowed', cabin && !(ringAnchor && el.contains($(ringAnchor))));
+  // And the ore lies down out of the way of the speed dial. See style.css.
+  const side = $('sidecol');
+  if (side) side.classList.toggle('cabin', cabin);
   // The compass goes the same way for the same reason: the cabin has its own
   // on the glass. No lesson points at it, so it does not wait for the training.
   const compass = document.getElementById('compass');
@@ -598,7 +616,7 @@ function cacheDom() {
 }
 
 function wireControls() {
-  if (dom.skip) dom.skip.addEventListener('click', e => { e.stopPropagation(); skip(); });
+  if (dom.skip) dom.skip.addEventListener('click', e => { e.stopPropagation(); if (now() - cardUpAt > CLICK_GUARD_SEC * MS) skip(); });
   // One button, both ways. An adult testing repeatedly needs to put the
   // training back, and a child who already knows it needs it gone.
   if (dom.replay) dom.replay.addEventListener('click', e => {
@@ -610,6 +628,8 @@ function wireControls() {
 
 /** Keep the deck button honest about what pressing it will do. */
 function syncReplayLabel() {
+  // The deck keeps half its bottom strip for the card while there may be one.
+  if (document.body) document.body.classList.toggle('tut-school', teaching());
   if (!dom.replay) return;
   dom.replay.textContent = teaching() ? 'TURN THE TRAINING OFF' : 'SHOW THE TRAINING AGAIN';
 }
@@ -704,9 +724,9 @@ function onMode(p) {
   applyUrlForce();
   retireOnMode(p);
 
-  // The payoff lesson is the last one. Leaving the ledger ends the training
-  // whether or not the player sat and read it.
-  const finishing = !!(current && current.finishes && (current.advisory || phase === 'reward'));
+  // Paid is taught. That is the end of it, whether she was paid on the ledger
+  // or on the deck and left before the well done line had gone.
+  const finishing = teaching() && ((to === 'arrival' && delivered) || !!(current && current.finishes && phase === 'reward'));
   mode = to;
   if (finishing) { finish(); return; }
   // Paid on the deck, and then off again. The next ledger is about that trip.
@@ -769,6 +789,8 @@ function retireOnMode(p) {
  */
 function start(to) {
   stop();
+  // Whatever it was about, it was about somewhere else.
+  hideCard();
   syncReplayLabel();
 
   if (!teaching() || to === 'title') { queue = []; return; }
@@ -952,7 +974,8 @@ function now() {
 function refreshText() {
   if (!current) return;
   const body = isTouch() && current.touch ? current.touch : current.text;
-  setCard(resolve(body, currentCtx), resolveKeys(current.keys), false);
+  // A finger has no keys to be shown.
+  setCard(resolve(body, currentCtx), isTouch() ? null : resolveKeys(current.keys), false);
   const anchor = resolve(current.anchor, currentCtx) || null;
   if (anchor !== ringAnchor) setRing(anchor);
 }
@@ -985,9 +1008,16 @@ function setCard(text, keys, isReward) {
   }
 }
 
+/** When the card last came up from nothing, for the guard on its button. */
+let cardUpAt = 0;
+
 function showCard() {
+  if (dom.root && !dom.root.classList.contains('on')) cardUpAt = now();
   if (dom.root) dom.root.classList.add('on');
-  if (document.body) document.body.classList.add('tut-on');
+  if (!document.body) return;
+  document.body.classList.add('tut-on');
+  // On a narrow deck the strip makes room for it, however many lines it is.
+  if (dom.card) document.body.style.setProperty('--tut-h', dom.card.offsetHeight + 'px');
 }
 
 function hideCard() {
@@ -1010,6 +1040,7 @@ let ringIsFrame = false;
  */
 function setRing(id) {
   ringAnchor = id;
+  syncGauges();
   if (!id) { stopRing(); return; }
 
   // The deck scrolls and the job board grows, so the target may well be off
@@ -1068,7 +1099,10 @@ function syncRing() {
   dom.ring.style.left = (r.left - pad) + 'px';
   dom.ring.style.top = (r.top - pad) + 'px';
   dom.ring.style.width = (r.width + pad * 2) + 'px';
-  dom.ring.style.height = (r.height + pad * 2) + 'px';
+  // A tall card runs on under the strip at the foot of the deck. Its ring stops there.
+  const deck = mode === 'dock' ? $('d_scroll') : null;
+  const foot = deck && deck.contains(el) ? Math.min(r.bottom, deck.getBoundingClientRect().bottom - pad * 2) : r.bottom;
+  dom.ring.style.height = Math.max(0, foot - r.top + pad * 2) + 'px';
   dom.ring.classList.add('on');
 }
 

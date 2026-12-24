@@ -31,7 +31,7 @@
 import * as THREE from 'three';
 import { COCKPIT, CAMERA, LEG, NAV, ORE, ORE_KEYS, RECIPES, FLIGHT_WORK } from '../data.js';
 import { nav } from '../flight/nav.js';
-import { readGuide, distanceWords, climbWords } from '../flight/guide.js';
+import { readGuide, distanceWords } from '../flight/guide.js';
 import { ship } from './ship.js';
 import { dress } from './surface.js';
 import { modelPiece } from './models.js';
@@ -75,7 +75,7 @@ const inst = {
 };
 
 /** The projected head up display. */
-const hud = { canvas: null, ctx: null, tex: null, mesh: null, lastText: '' };
+const hud = { canvas: null, ctx: null, tex: null, mesh: null, full: 1, lastText: '' };
 
 /** The compass card, its dock pip and the height readout under it. */
 const compass = { tape: null, tex: null, pip: null, readCtx: null, readTex: null, lastRead: null };
@@ -708,6 +708,7 @@ function buildHud() {
   hud.ctx = ctx;
   hud.tex = tex;
   hud.mesh = mesh;
+  hud.full = mesh.material.opacity;
   updateHud(null);
   repaints.push(() => { hud.lastText = ''; updateHud(null); });
 }
@@ -778,7 +779,7 @@ function drawHud(to, range, climb, progress) {
     g.font = '600 20px ' + MONO;
     const wide = climb ? g.measureText(climb).width : 0;
     if (climb) {
-      if (to.steep) {
+      if (to.lit) {
         // Lit up solid. Flying on level she will miss the place altogether.
         g.shadowBlur = 0;
         g.fillStyle = '#ffd36b';
@@ -822,9 +823,11 @@ function drawHud(to, range, climb, progress) {
  */
 function updateHud(leg) {
   if (!hud.ctx) return;
+  // With the dock itself coming up in the glass, the plate stands back from it.
+  hud.mesh.material.opacity = hud.full * (leg && leg.away ? Math.max(0.3, Math.min(1, (leg.nearGap - 90) / 200)) : 1);
   const to = readGuide(leg);
-  const range = distanceWords(to.gap), climb = climbWords(to.up);
-  const text = (to.flying ? to.bound ? 'C' : 'O' : 'M') + to.name + '|' + range + '|' + climb + (to.steep ? '!' : '');
+  const range = distanceWords(to.gap), climb = to.words;
+  const text = (to.flying ? to.bound ? 'C' : 'O' : 'M') + to.name + '|' + range + '|' + climb + (to.lit ? '!' : '');
   if (text === hud.lastText) return;
   hud.lastText = text;
   drawHud(to, range, climb, legProgress(leg));

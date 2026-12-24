@@ -62,10 +62,10 @@
             aria-controls="workshop" aria-expanded="false"><kbd>E</kbd><span id="workchiplab">WORKSHOP</span></button>
 
     <div id="cargo" class="plate">
-      <div class="cap">MANIFEST</div>
-      <div class="orerow"><span><span class="dot" style="background:#e0603f"></span>FERRITE</span><span class="n" id="c_ferrite">0</span></div>
-      <div class="orerow"><span><span class="dot" style="background:#69a6e8"></span>COBALT</span><span class="n" id="c_cobalt">0</span></div>
-      <div class="orerow"><span><span class="dot" style="background:#7fd1a6"></span>AETHERITE</span><span class="n" id="c_aetherite">0</span></div>
+      <div class="cap">ORE ABOARD</div>
+      <div class="orerow"><span><span class="dot" style="background:#e0603f"></span><span class="orename">FERRITE</span></span><span class="n" id="c_ferrite">0</span></div>
+      <div class="orerow"><span><span class="dot" style="background:#69a6e8"></span><span class="orename">COBALT</span></span><span class="n" id="c_cobalt">0</span></div>
+      <div class="orerow"><span><span class="dot" style="background:#7fd1a6"></span><span class="orename">AETHERITE</span></span><span class="n" id="c_aetherite">0</span></div>
     </div>
   </div>
 
@@ -82,6 +82,9 @@
       <h1 class="display">CLOUD<br>HAULER</h1>
       <p>One little diesel airship, a gas giant full of amber cloud, and drifters who want your cargo.</p>
     </div>
+
+    <button class="btn big" id="t_start" type="button">BOARD THE SHIP</button>
+    <p class="smallprint">Your first run comes with training. You can turn it off any time.</p>
 
     <ol class="loop" role="list" aria-label="The run">
       <li><span class="loopnum">1</span><span class="loopname">MINE</span><span class="loopwhat">Cut ore out of the rocks</span></li>
@@ -143,15 +146,12 @@
         <div class="keylab">Hold a finger on the glass for ahead, and drag to steer. The gun and the mining beam work by themselves. Tap VIEW to swap the camera. Tap CHART to pick where to go. Tap WORKSHOP to build cargo and patch the hull.</div>
       </div>
     </div>
-
-    <button class="btn big" id="t_start" type="button">BOARD THE SHIP</button>
-    <p class="smallprint">Your first run comes with training. You can skip it any time.</p>
   </div>
 </div>
 
 <!-- DOCK -->
 <div id="s_dock" class="screen">
-  <div class="wrap">
+  <div id="d_scroll"><div class="wrap">
     <div class="hero deckhero">
       <div class="eyebrow" id="d_eyebrow">MOORED</div>
       <h1 class="display">THE DECK</h1>
@@ -162,13 +162,13 @@
 
     <div class="card plate" id="card_chart">
       <h2>WHERE TO?</h2>
-      <div class="sub">Pick any dock, and the marker in the sky will show you the way.</div>
+      <div class="sub" id="d_found">Pick any dock.</div>
       <div id="d_chart"></div>
     </div>
 
     <div class="card plate" id="card_jobs">
       <h2>JOB BOARD</h2>
-      <div class="sub">One contract at a time. Take one and it sets your course.</div>
+      <div class="sub">Take up to three. Point at one to see where it goes.</div>
       <div id="d_jobs"></div>
     </div>
 
@@ -189,13 +189,15 @@
       <div id="d_upgrades"></div>
     </div>
 
-    <button class="btn big" id="d_castoff" type="button">CAST OFF</button>
-
     <div class="quietrow">
       <button class="quiet" id="d_replay" type="button">SHOW THE TRAINING AGAIN</button>
       <button class="quiet" id="d_wipe" type="button">START A NEW LOGBOOK</button>
     </div>
-  </div>
+  </div></div>
+
+  <!-- Its own strip under the deck, so nothing is ever read through it or
+       lost behind it. The training card has the other half of it. -->
+  <div id="d_bar"><button class="btn big" id="d_castoff" type="button">CAST OFF</button></div>
 </div>
 
 <!-- ARRIVAL -->
@@ -205,7 +207,9 @@
       <div class="eyebrow" id="a_eyebrow">MOORING LINES ACROSS</div>
       <h1 class="display" id="a_title">ARRIVED</h1>
     </div>
+    <p id="a_first" hidden>That is the whole job. Mine it, make it, haul it, get paid.</p>
     <div id="a_fresh" class="plate" hidden></div>
+    <div id="a_star" class="plate" hidden></div>
     <div class="card plate">
       <h2>DOCK LEDGER</h2>
       <div id="a_ledger"></div>
@@ -243,7 +247,7 @@
     <div id="tut_eyebrow">FLIGHT SCHOOL</div>
     <div id="tut_text" role="status" aria-live="polite"></div>
     <div id="tut_keys" aria-hidden="true"></div>
-    <button id="tut_skip" class="quiet" type="button">SKIP</button>
+    <button id="tut_skip" class="quiet" type="button">TURN TRAINING OFF</button>
   </div>
 </div>
 

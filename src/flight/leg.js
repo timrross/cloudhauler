@@ -11,11 +11,11 @@
 
 import { Vector3 } from 'three';
 import { LEG, FOES, ABORT, ORE_KEYS, ORE, GOOD_NAME, PLACES } from '../data.js';
-import { S } from '../state.js';
+import { S, leadMission } from '../state.js';
 import { emit } from '../bus.js';
 import { clearWorld, spawnFoe } from '../scene/entities.js';
 import { saveGame } from '../save.js';
-import { rollJobs } from '../economy.js';
+import { rollJobs, countDelivery, bestRound } from '../economy.js';
 import { oreTotal } from '../state.js';
 import { berthOf, setOrigin } from './places.js';
 import { shipPos, faceShip } from './pose.js';
@@ -36,7 +36,13 @@ import { bearingOf } from './nav.js';
  * @property {string|null} arrived the station whose berth she has reached
  * @property {boolean} towed     did the pilot call for a tow
  * @property {number} wave       waves started so far
- * @property {number} maxWaves
+ * @property {number} danger     how far into drifter country she is, 0 to 1
+ * @property {string} country    and which, empty in open sky
+ * @property {number} wind       how much of a river of wind has hold of her, 0 to 1
+ * @property {string} river      and which one is nearest
+ * @property {number} pressure   0 where the deep starts to bite, 1 at its worst, below nought above it
+ * @property {number} creak      seconds to the next plate the pressure takes
+ * @property {boolean} hadBoss   has a barge come out this trip
  * @property {number} countdown  seconds to the next wave
  * @property {number} gap        the gap that countdown started from
  * @property {boolean} active    is a wave live
@@ -90,7 +96,16 @@ export function startLeg() {
     pocketLeft: 0,
     pocketAt: new Vector3(),
     wave: 0,
-    maxWaves: LEG.maxWaves,
+    danger: 0,
+    country: '',
+    wind: 0,
+    river: '',
+    pressure: -1,
+    creak: 0,
+    hadBoss: false,
+    /** have the wind, and the deep, been called out, so each is said once a visit */
+    riding: false,
+    deep: false,
     countdown: LEG.firstWaveGap,
     gap: LEG.firstWaveGap,
     active: false,
@@ -116,7 +131,7 @@ export function startLeg() {
   setCourse(S.course);
   if (leg.dest) faceShip(bearingOf(leg.dest.x, leg.dest.z));
   S.stats.legsFlown++;
-  emit('leg:start', { mission: S.mission, station: leg.course, from: leg.from });
+  emit('leg:start', { mission: leadMission(), station: leg.course, from: leg.from });
 }
 
 /**
@@ -156,11 +171,10 @@ export function setCourse(name) {
  * be announced and then moored past. With too little of the run left it is
  * simply not a barge wave, and the player gets an ordinary one instead.
  *
- * @param {number} wave
  * @returns {boolean}
  */
-function bossWave(wave) {
-  if (wave < leg.maxWaves) return false;
+function bossWave() {
+  if (leg.hadBoss || leg.danger < 0.5) return false;
   if (S.runs < FOES.barge.fromRun) return false;
   // And only now and then. See FOES.barge.chance.
   if (Math.random() >= FOES.barge.chance) return false;
@@ -173,9 +187,10 @@ function bossWave(wave) {
 export function startWave() {
   leg.wave++;
 
-  if (bossWave(leg.wave)) {
+  if (bossWave()) {
     leg.boss = spawnFoe('barge');
     leg.bossReady = false;
+    leg.hadBoss = true;
     emit('foe:spawn', { kind: 'barge' });
     // Its escort casts off from the barge itself, so the drifters of this
     // wave come from somewhere a pilot can see.
@@ -185,7 +200,8 @@ export function startWave() {
     }
     leg.total = 1 + FOES.barge.escorts;
   } else {
-    const n = LEG.waveSizeBase + leg.wave;
+    // Few in open sky, and more the further into drifter country she is.
+    const n = LEG.waveSizeBase + Math.round(leg.danger * LEG.waveSizeWild + Math.random() * 0.98);
     // Grabbers get commoner as the leg runs on, so the last waves are the
     // ones that come for the hold rather than the hull.
     const grabWeight = FOES.grabber.weight +
@@ -208,7 +224,6 @@ export function startWave() {
   emit('wave:start', {
     wave: leg.wave,
     total: leg.total,
-    last: leg.wave >= leg.maxWaves,
     boss: !!leg.boss
   });
 }
@@ -229,27 +244,48 @@ export function waveCleared() {
   leg.gap = Math.max(LEG.waveGapMin, LEG.waveGap - leg.wave * LEG.waveGapStep);
   leg.countdown = leg.gap;
 
-  emit('wave:clear', { wave: leg.wave, last: leg.wave >= leg.maxWaves });
+  // `last` is whether that is the end of it for now: it is in open sky, and
+  // in drifter country it is not.
+  emit('wave:clear', { wave: leg.wave, last: leg.danger < 0.5 });
 }
 
 /**
- * Sign for the contract, if she is moored where it is bound with the crates
- * aboard. The one place a contract is ever paid, whether she has just come
+ * Sign for every contract bound for the dock she is moored at that she has the
+ * crates for. The one place a contract is ever paid, whether she has just come
  * alongside or finished the crates on the deck after she did.
  *
- * @returns {{good:string, qty:number, pay:number, station:string}|null} what was paid for
+ * The board is not touched: what is on it is this dock's until she moors at
+ * another. Except when it is bare, because a dock with no work is a dead end.
+ *
+ * @returns {Array<{good:string, qty:number, pay:number, station:string}>} what was paid for
  */
 export function deliverHere() {
-  const m = S.mission;
-  if (!m || m.station !== S.at || S.goods[m.good] < m.qty) return null;
-  S.goods[m.good] -= m.qty;
-  S.scrip += m.pay;
-  S.runs++;
-  S.mission = null;
-  if (S.course === m.station) S.course = null;
-  emit('deliver', { good: m.good, qty: m.qty, pay: m.pay, station: m.station });
-  rollJobs();
-  return m;
+  const paid = [];
+  for (let i = 0; i < S.missions.length; i++) {
+    const m = S.missions[i];
+    if (m.station !== S.at || S.goods[m.good] < m.qty) continue;
+    S.goods[m.good] -= m.qty;
+    S.scrip += m.pay;
+    S.runs++;
+    S.missions.splice(i--, 1);
+    paid.push(m);
+    emit('deliver', { good: m.good, qty: m.qty, pay: m.pay, station: m.station });
+    countDelivery(m.station);
+  }
+  if (paid.length && !S.jobs.length) rollJobs();
+  return paid;
+}
+
+/** Where she will most likely want to go next: the first stop on the quickest way round her contracts. */
+function nextCourse() {
+  const bound = S.missions.map(m => m.station).filter((n, i, all) => n !== S.at && all.indexOf(n) === i);
+  return bestRound(bound).order[0] || null;
+}
+
+/** How her open contracts stand, for the ledger. */
+function openContracts() {
+  const n = S.missions.length;
+  return n ? n + ' still open' : 'none';
 }
 
 /**
@@ -275,7 +311,6 @@ export function endLeg(crashed) {
    * price, and that is enough of one.
    */
   const towed = !!(leg && leg.towed);
-  const contract = S.mission ? { ...S.mission } : null;
   const home = leg ? leg.from : S.at;
   S.at = (crashed ? home : (leg && (leg.arrived || leg.course))) || home;
   const fresh = S.visited.indexOf(S.at) < 0;
@@ -286,7 +321,7 @@ export function endLeg(crashed) {
     rows.push(['Back at', S.at]);
     rows.push(['Ore kept aboard', oreTotal() + ' / ' + S.hold]);
     rows.push(['Hull', S.hull + ' / ' + S.hullMax]);
-    rows.push(['Contract', S.mission ? 'still open' : 'none']);
+    rows.push(['Contracts', openContracts()]);
   } else if (crashed) {
     S.stats.aborts++;
     const lost = {};
@@ -307,21 +342,23 @@ export function endLeg(crashed) {
     rows.push(['Ore jettisoned to stay airborne',
       lostKeys.length ? lostKeys.map(k => lost[k] + ' ' + ORE[k].name).join(', ') : 'none']);
     rows.push(['Patched hull', S.hull + ' / ' + S.hullMax]);
-    rows.push(['Contract', S.mission ? 'still open' : 'none']);
+    rows.push(['Contracts', openContracts()]);
   } else {
-    const m = deliverHere();
-    if (m) {
-      pay = m.pay;
-      delivered = true;
-      rows.push(['Delivered', m.qty + ' × ' + GOOD_NAME[m.good]]);
-      rows.push(['Paid by ' + m.station, '+' + m.pay + ' scrip']);
-    } else if (contract && contract.station === S.at) {
-      rows.push(['<span class="stamp">NOT LOADED</span>', '']);
-      rows.push(['Still owed', (contract.qty - S.goods[contract.good]) + ' × ' + GOOD_NAME[contract.good]]);
-      rows.push(['Note', 'Make it on the deck and hand it over here.']);
-    } else if (contract) {
-      rows.push(['Contract', 'still bound for ' + contract.station]);
+    if (S.at !== home) rollJobs();
+    const paid = deliverHere();
+    delivered = paid.length > 0;
+    for (const m of paid) {
+      pay += m.pay;
+      rows.push(['Delivered ' + m.qty + ' × ' + GOOD_NAME[m.good], '+' + m.pay + ' scrip']);
     }
+    let elsewhere = 0;
+    for (const m of S.missions) {
+      if (m.station !== S.at) { elsewhere++; continue; }
+      rows.push(['<span class="stamp soft">NO CRATES YET</span>', '']);
+      rows.push(['This dock is waiting for', (m.qty - S.goods[m.good]) + ' × ' + GOOD_NAME[m.good]]);
+      rows.push(['What to do', 'Make it on the deck and hand it over.']);
+    }
+    if (elsewhere) rows.push(['Bound for other docks', elsewhere + (elsewhere === 1 ? ' contract' : ' contracts')]);
     rows.push(['Ore in the hold', oreTotal() + ' / ' + S.hold]);
     rows.push(['Hull', S.hull + ' / ' + S.hullMax]);
   }
@@ -336,11 +373,7 @@ export function endLeg(crashed) {
     oreAboard: oreTotal()
   };
 
-  // An open contract is what she will want to steer for next. If it is bound
-  // for here it is waiting on crates, not on a flight.
-  S.course = S.mission && S.mission.station !== S.at ? S.mission.station : null;
-  // What was on the board belonged to the station she left.
-  if (!S.mission && (!delivered && S.at !== home)) rollJobs();
+  S.course = nextCourse();
 
   // The scene is staged round the berth she is at now.
   setOrigin(S.at);

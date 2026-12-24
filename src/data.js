@@ -49,6 +49,9 @@ export const STATIONS = [
   'Stormhook', 'Brass Pillar', 'Kettle Bay'
 ];
 
+/** A dock that pays this much over the rate for a crate is said to want it. */
+export const WANTS = 1.3;
+
 /**
  * WHERE THE STATIONS ARE, on the planet, in units. x is east, z is SOUTH (north
  * is -z), y is height above the altimeter's datum.
@@ -60,15 +63,95 @@ export const STATIONS = [
  * HEIGHTS ARE WHOLE STEPS OF SKY.cloudLayerGap, give or take a few units. That
  * puts every berth at the same place between two decks of cloud, which is
  * clear air. Half a step would moor her inside one.
+ *
+ * `ore` is what the sky round a station is made of, as weights in the order of
+ * ORE_KEYS. Between two docks it is a blend, so a pilot who wants aetherite
+ * flies where the aetherite is. `pays` is what a dock gives for a spare crate,
+ * against the going rate: above WANTS it says so on the chart. Kept so that no
+ * station both sits on an ore and pays most for what is made of it, or there
+ * would be no reason to leave. `known` is the line a pilot would say about it.
  */
 export const PLACES = {
-  'Cinder Dock':  { x: 0,     y: 0,    z: 0 },
-  'Kettle Bay':   { x: -1500, y: 10,   z: -1250 },
-  'Vaneport':     { x: 400,   y: 300,  z: -2500 },
-  'Low Hollow':   { x: 2100,  y: -300, z: 500 },
-  'Ochre Reach':  { x: -2000, y: -10,  z: 1300 },
-  'Brass Pillar': { x: 3200,  y: 5,    z: -2300 },
-  'Stormhook':    { x: -1100, y: 600,  z: -4400 }
+  'Cinder Dock':  { x: 0,     y: 0,    z: 0,     ore: [5, 3, 2], pays: { valve: 1.0, coil: 1.0, ballast: 1.0 }, known: 'Where every pilot starts. Buys a bit of everything.' },
+  'Kettle Bay':   { x: -1500, y: 10,   z: -1250, ore: [2, 6, 2], pays: { valve: 1.7, coil: 0.6, ballast: 1.0 }, known: 'Steam and pipework. Always short of valves.' },
+  'Vaneport':     { x: 400,   y: 300,  z: -2500, ore: [2, 3, 5], pays: { valve: 1.0, coil: 0.7, ballast: 1.6 }, known: 'High and windy. Pays well for ballast.' },
+  'Low Hollow':   { x: 2100,  y: -300, z: 500,   ore: [6, 2, 2], pays: { valve: 0.7, coil: 1.7, ballast: 0.8 }, known: 'Deep and dark. Pays well for lamp coils.' },
+  'Ochre Reach':  { x: -2000, y: -10,  z: 1300,  ore: [8, 1, 1], pays: { valve: 0.6, coil: 1.4, ballast: 1.3 }, known: 'Miners. Red rock as far as you can see.' },
+  'Brass Pillar': { x: 3200,  y: 5,    z: -2300, ore: [2, 7, 1], pays: { valve: 1.5, coil: 1.3, ballast: 0.6 }, known: 'A rich old dock with a lot of engines.' },
+  'Stormhook':    { x: -1100, y: 600,  z: -4400, ore: [1, 2, 7], pays: { valve: 1.4, coil: 1.6, ballast: 1.4 }, known: 'The far edge. Pays more, because few go.' }
+};
+
+/**
+ * DRIFTER COUNTRY. Danger is a place, not a clock.
+ *
+ * Each is a round patch of sky, by its middle and its radius over the ground,
+ * at any height. Drifters come often and in numbers inside, and seldom
+ * outside. It is on the chart, so going through is a pilot's own decision, and
+ * there is a reason to: the ore there has not been picked over, and the
+ * contracts for docks beyond it pay for the trouble.
+ *
+ * Placed across the long hauls and the Long Wind, and never on the four short
+ * runs out of Cinder Dock, which are where a new pilot learns.
+ */
+export const COUNTRY = [
+  { name: 'The Teeth',     x: -1350, z: -2850, r: 780 },
+  { name: 'The Long Dark', x: -330,  z: -3450, r: 560 },
+  { name: 'Rust Shoals',   x: 2650,  z: -950,  r: 760 }
+];
+
+/**
+ * THE WINDS. Rivers of fast air that a pilot can get into and ride.
+ *
+ * Each is a line of planet positions it flows along, in order. `loop` joins
+ * the end to the start. In the middle she is carried at `push` on top of her
+ * own way, which nearly doubles it; it fades to nothing between `core` and
+ * `edge` units from the line. `hold` draws her gently to the middle while she
+ * is flying along it, so staying in takes a light hand. It only carries a ship
+ * under way: one that has stopped to mine is not blown off her rock.
+ *
+ * They go ONE WAY, which is the point: the fast way to a dock is often not
+ * the short way. They pass every station at a distance, never through a berth.
+ */
+export const WIND = {
+  push: 30,
+  core: 62,
+  edge: 120,
+  hold: 0.12,
+  /** how much of her way has to be along the wind, as a cosine, for it to take her at all, and wholly */
+  across: 0.45,
+  along: 0.8,
+  /** and none of it takes her this near a dock, which stands out of the wind */
+  shelter: 380,
+  /** units between the points the line is worked out at */
+  step: 90,
+  rivers: [
+    { name: 'The Long Wind', loop: true, path: [
+      [-2290, 40, 1420], [-2280, 60, 900], [-1980, 90, -200], [-1760, 90, -1300], [-1600, 260, -2700], [-1440, 540, -4250],
+      [-1180, 610, -4740], [-720, 600, -4600], [-300, 520, -3900], [620, 380, -2700], [1900, 200, -2620], [3300, 90, -2540],
+      [3480, 60, -2000], [2900, -120, -700], [2540, -230, 420], [2180, -240, 840], [1600, -190, 760], [700, -60, 330],
+      [-900, 40, 1080], [-1720, 40, 1600]
+    ] },
+    { name: 'The Drop', loop: false, path: [
+      [190, 330, -2560], [150, 260, -1900], [210, 130, -1000], [200, 60, -150]
+    ] }
+  ]
+};
+
+/**
+ * THE DEEP. Below the lowest deck the ore is as thick as it ever was, because
+ * nobody stays long: past `from` the pressure starts taking plates off her, a
+ * plate every `slow` seconds at first and every `fast` by `full`. All heights
+ * are planet heights. The altimeter reads NAV.altitudeDatum more.
+ */
+export const DEEP = {
+  /** the ore gets thick from here down */
+  ore: -390,
+  /** she starts to creak, and is told so, before anything is lost */
+  warn: -430,
+  from: -480,
+  full: -760,
+  slow: 9,
+  fast: 2.5
 };
 
 /* ============================================================
@@ -179,19 +262,25 @@ export const LEG = {
    * in which nothing was coming. That is a shooting game with some ore in it.
    * The game this is meant to be is the other way up: she mines, she builds
    * cargo on the way, and now and then something turns up that has to be seen
-   * off. So a leg has two visits at most, small ones, with most of a minute
+   * off. So in open sky the visits are small ones, with most of a minute
    * of clear sky around them, and the sky says CLEAR while it is.
    *
-   * Everything about a wave is still here to be turned back up. `maxWaves` is
-   * how many may come in a leg, `firstWaveGap` the quiet before the first and
-   * `waveGap` the quiet after one is cleared. `waveGapStep` shortens that gap
+   * Everything about a wave is still here to be turned back up.
+   * `firstWaveGap` is the quiet before the first and `waveGap` the quiet after
+   * one is cleared, both by a clock that runs at a rate set by where she is. `waveGapStep` shortens that gap
    * with each wave cleared, and is nought now, so the run does not wind
    * itself up. `waveSizeBase` plus the wave's number is how many arrive.
    *
    * `firstWaveGap` must stay above about seven seconds: the chunk warning
    * trial flies for that long and counts every blow as a chunk.
    */
-  maxWaves: 2,
+  /**
+   * How fast that clock runs, which is where danger being a place comes in:
+   * `quiet` in open sky, `wild` in the middle of drifter country, and stopped
+   * altogether within `noWavesWithin` of a dock, whose guns see to it.
+   */
+  quietRate: 0.55,
+  wildRate: 1.35,
   /** seconds of quiet before the first wave */
   firstWaveGap: 24,
   /** seconds between a clear and the next wave, before the ramp below */
@@ -209,8 +298,12 @@ export const LEG = {
    * the mining is only the wait between fights.
    */
   waveAlertAt: 9,
-  /** hostiles in wave n = base + n */
+  /**
+   * How many come: one, or two half the time, in open sky, and up to
+   * `waveSizeWild` more in the middle of drifter country.
+   */
   waveSizeBase: 1,
+  waveSizeWild: 2,
 
   /**
    * Waves stop being launched once she is this near the dock, so a run cannot
@@ -258,12 +351,17 @@ export const CHART = {
   /** squares of the grid, units */
   grid: 1000,
   /** room left round the outermost docks for their names, pixels */
-  pad: { side: 48, top: 46, bottom: 50 },
+  pad: { side: 48, top: 46, bottom: 60 },
   /** a map narrower than this is a phone's, and its names are set smaller, pixels */
   smallBelow: 400,
   /** and one shorter than this has room for names and nothing else */
   terseBelow: 320,
-  padTerse: { side: 48, top: 26, bottom: 34 }
+  padTerse: { side: 48, top: 36, bottom: 34 },
+  /** how far apart the lumps of rock are strewn on it, units. Each is the ore she would find there. */
+  rockGap: 460,
+  /** how far a dock's own ore colours the sky round it, units, and how strongly at the most */
+  tintReach: 1700,
+  tint: 0.85
 };
 
 /** The box the player may fly inside. */
@@ -318,6 +416,22 @@ export const SHIP = {
   levelRoll: 3,
   levelPitch: 1.1,
   levelPitchBelow: 0.12,
+  /**
+   * SHE IS TRIMMED FOR THE DOCK. With a course set, and her nose within
+   * `trimAhead` of it, what she settles back to is not the horizon but the
+   * line to the berth, as much as `trimMost` up or down. Docks stand at
+   * different heights, and without this a climb of a few degrees had to be
+   * tapped in by hand all the way there: 68 presses to the furthest one. The
+   * pilot still points her at it, and still flies her anywhere else.
+   */
+  trimAhead: 0.9,
+  trimMost: 0.46,
+  /**
+   * As far up or down as the helm will take her nose, and how much short of
+   * that it starts to go heavy. An airship does not loop.
+   */
+  noseMost: 0.96,
+  noseHeavy: 0.3,
   /**
    * Seconds she goes on holding her nose where it is after the mining beam
    * was last held or last had hold of a chunk. A chunk is a few seconds of
@@ -749,6 +863,8 @@ export const ROCKS = {
    * full ahead that is a pocket every couple of hundred units.
    */
   maxLive: 9,
+  /** where the ore is thick, in drifter country and the deep: more of it at once, in bigger pockets, sooner */
+  rich: { maxLive: 15, pocketMin: 4, pocketMax: 6, hurry: 1.8 },
   spawnMin: 5,
   spawnMax: 8,
   /** geometry radius range */
@@ -922,6 +1038,8 @@ export const ROCKS = {
   /** chunks laid down before the field moves on to another pocket */
   pocketMin: 2,
   pocketMax: 4,
+  /** seconds a pocket takes to come up out of the haze, so four chunks do not appear from nothing */
+  growIn: 1.4,
   /** how tightly a pocket clumps, units either side of its centre */
   pocketSpread: 26,
   /**
@@ -1255,12 +1373,12 @@ export const FOES = {
     /** it only shows up once the player has this many deliveries behind them */
     fromRun: 2,
     /**
-     * How often the last visit of a leg is the barge, once they have started
-     * turning up at all. Not every time: a thing that happens every run is
+     * How often a visit in drifter country is a barge, once they have started
+     * turning up at all. At most one a trip, and not every time: a thing that happens every run is
      * not an event. Commoner than the old boss was, because this one can be
      * left alone and is good news to a pilot with room in the hold.
      */
-    chance: 0.5,
+    chance: 0.4,
     /** stingers that cast off from it as it arrives */
     escorts: 2,
     /** and how far off its own deck they start, so they are not one blob */
@@ -1468,17 +1586,61 @@ export const ABORT = {
    ECONOMY
    ============================================================ */
 
+/**
+ * What a contract pays is part CRATES and part JOURNEY:
+ *
+ *   pay = basePay * qty * crateShare + perSecond * seconds at full ahead + jitter
+ *         + risk, if there is drifter country in the way
+ *
+ * so a long haul is worth the time it takes, and no dock is the one that a
+ * pilot who only wants the money should always fly to. The harness holds every
+ * route to within a quarter of the average, scrip for minutes.
+ */
 export const JOBS = {
   /** contracts offered on the board at once */
-  count: 3,
+  count: 4,
+  /** and how many she may have open at once. Two for the same way round is a plan. */
+  carry: 3,
   qtyMin: 1,
   qtyMax: 3,
-  /** pay = basePay * qty + random(0, payJitter) */
-  payJitter: 25
+  /**
+   * Until she has signed for this many, every job is for a single crate, and
+   * the first on the board is the easiest one there is: the nearest dock, and
+   * the crate that wants least of the ore that is scarce round here.
+   */
+  easyUntil: 1,
+  crateShare: 0.6,
+  perSecond: 0.9,
+  /** and this much more when the straight way there crosses drifter country */
+  risk: 12,
+  payJitter: 20
 };
 
 /**
- * Spare goods sold over the side at the home buoy.
+ * A DOCK THAT KNOWS HER. Every contract signed for at a dock is counted, and at
+ * these counts it gives her a star. Each star lifts what that dock pays, for
+ * contracts bound there and for spares sold there, by `pays` of the price.
+ *
+ * Kept small on purpose. All three stars must not make any one route worth more
+ * than a quarter over the average, or the best trip would be the same trip
+ * every time. The trials hold it to that.
+ */
+export const STARS = {
+  /** contracts signed for at one dock, for the first star, the second and the third */
+  at: [1, 3, 6],
+  /** what each one adds, as a share of the price */
+  pays: 0.03
+};
+
+/** When the deck says that a job fits the trip she is already making. */
+export const TRIP = {
+  /** a job is on the way if it adds less than this share of flying there and nowhere else */
+  fits: 0.6
+};
+
+/**
+ * Spare goods sold at whatever dock she is moored at. What each dock gives for
+ * each crate is its `pays` (PLACES), as a share of the going rate below.
  *
  * A contract only ever buys one to three units, so without a spot market a
  * bigger hold earns the player nothing and the hold upgrade is dead weight.
@@ -1504,7 +1666,9 @@ export const SPOT = {
    */
   decay: 0.62,
   /** the buoy never pays less than this for a crate */
-  floor: 2
+  floor: 2,
+  /** another dock is worth pointing out when it gives this many times the price here */
+  tellAt: 1.4
 };
 
 export const UPGRADES = {
@@ -1739,9 +1903,10 @@ export const CAMERA = {
     /**
      * The view leans with the ship, scaled well down from the hull's own roll.
      * A pilot's head is not bolted to the frame, and too much of this reads
-     * as a wobbly camera rather than a heavy ship.
+     * as a wobbly camera rather than a heavy ship. Too little, though, and the
+     * cabin was seen to tip over against a horizon that stayed where it was.
      */
-    leanScale: 0.22,
+    leanScale: 0.5,
     /** head sway under acceleration, units per unit of velocity */
     swayX: 0.004,
     swayY: 0.003,
@@ -2439,12 +2604,15 @@ export const COCKPIT = {
 /**
  * The floating dock: whichever of the stations she is nearest.
  *
- * It fades up out of the murk in the last stretch, falls away into it behind
- * her as she leaves, and the deck and the ledger read over the moored view.
+ * It is a pale shape on the sky from more than a thousand units off, comes up
+ * out of the haze as she nears it, falls away into it behind her as she leaves,
+ * and the deck and the ledger read over the moored view. What sets the seven
+ * apart is in STATION_LOOKS, below this.
  */
 export const DOCK = {
   /**
    * How near a berth she must be for its dock to be in the world, in units.
+   * Further off than this it is the far shape of it that she sees: see `haze`.
    *
    * A DISTANCE, not a countdown. The leg has been measured in distance since
    * she got a throttle, and this was the last thing still reading the clock:
@@ -2469,8 +2637,8 @@ export const DOCK = {
    */
   holdOff: 64,
   /**
-   * The dock is turned to face her as she comes into range, in the murk, and
-   * then holds still. If she goes right round behind it, further round than
+   * The dock always faces her while it is far off, and once she is in range it
+   * holds still. If she goes right round behind it, further round than
    * `turnBeyond` (the cosine of the angle from its face), it is turned again,
    * but only while she is looking elsewhere: more than `unseen` (a cosine) off
    * the way the camera points, and not nearer than `turnClear`. The straight
@@ -2540,21 +2708,37 @@ export const DOCK = {
    * faded by the time the dock itself is legible.
    */
   haloSize: 150,
-  haloPeak: 210,
-  haloFalloff: 130,
-  haloOpacity: 0.85,
+  haloPeak: 285,
+  haloFalloff: 105,
+  haloOpacity: 0.7,
   /**
-   * How much of the fog in front of it the dock is seen through, and how much
-   * its lamps are, both as a share of the distance. They ease in from 1 over
-   * the first `clearOver` units of the run in. See `air` in scene/station.js.
+   * THE DOCKS' OWN HAZE. See scene/dockair.js.
+   *
+   * Near to, a dock is seen through the same fog as everything else with the
+   * distance counted short: `solid` of it for paint and `lamp` of it for lights.
+   * That alone would have it gone by 350 units, so it is never less clear than
+   * `farSolid` and `farLamp`, falling away over `fall` units, and it fades out
+   * for good between `goneFrom` and `gone`. That works out for paint at 0.40
+   * of it seen at 200 units, 0.38 at 340, 0.36 at 500, 0.33 at 800 and 0.30 at 1200.
+   *
+   * `gone` is as far as it can be: only two docks are ever drawn far off, and
+   * there are spots between Cinder Dock, Vaneport and Kettle Bay that are 1330
+   * from all three of them.
    */
-  haze: 0.62,
-  lampHaze: 0.4,
-  clearOver: 70,
+  haze: { solid: 0.62, lamp: 0.4, farSolid: 0.42, farLamp: 0.7, fall: 3500, goneFrom: 1230, gone: 1390 },
+  /**
+   * The lights of one far off, in scene/faroff.js: the beacon's flash and the
+   * glow behind the whole place come up between `lightFrom` and `lightFull`,
+   * as the near dock's beam and halo go. The lamps are down to `lampDim` by a
+   * thousand units. `glowSize` is how wide the glow is, and never less
+   * than `glowLeast` of its distance, `glow` how strong,
+   * `flash` how big the beacon is, against its distance, so it is a star of the
+   * same size however far off, and `turn` how fast the shape may come round, radians a second.
+   */
+  far: { lightFrom: 330, lightFull: 560, lampDim: 0.6, glowSize: 130, glowLeast: 0.17, glow: 0.55, flash: 0.1, turn: 0.3 },
   /** how close the dock must be before the pilot is told it is in sight */
   hailDistance: 260,
-  /** slow idle turn of the beacon, radians per second, and how far it throws */
-  beaconRate: 0.9,
+  /** how far the beacon throws */
   beaconReach: 22,
   /**
    * Station keeping drift, applied in every phase. While the dock is holding
@@ -2577,6 +2761,172 @@ export const DOCK = {
   boardNameSize: 150,
   boardNameMin: 48,
   boardNameMaxWidth: 930
+};
+
+/** What nearly every station has: something to walk on, and somewhere to tie up. */
+const WALK = 'ring bridges yard board huts berth berthLights fenders posts folk';
+/** Which way a flag out on the wind is turned to be seen broadside. */
+const ABROAD = 35;
+
+/**
+ * THE SEVEN STATIONS, AND WHAT EACH IS LIKE TO LOOK AT.
+ *
+ * All of them are built from the parts of one model (models/station.py names
+ * them) by scene/yard.js. A player should know which one it is by its outline
+ * before the name can be read, so no two hang from the same balloons in the
+ * same way: that is what is seen first. After that, colour.
+ *
+ *   parts    [names, how]. `how` may have `at`, where the middle of the part
+ *            goes, `size`, a number or one for each way with a minus to turn it
+ *            over, `turn`, `lean` and `nod` in degrees, `about`, to turn it
+ *            round some other spot than its own middle, and `paint` or `bag` of its own
+ *   bars     [from, to, how thick], to tie on whatever has been moved
+ *   paint    a pot in the model's paint shop, and what is in it here
+ *   bag      the balloons' cloth, and how it is sewn: see SEWN in scene/yard.js
+ *   lamps    round the ring. `two` is every other one. `beat` is how fast they
+ *            breathe, how deep, and how far each is behind the one before it
+ *   smoke    [n] puffs of `col` out of `at`, blown `drift` away as they fade
+ *   glows    more spots of light: x, y, z, colour, how big, how bright
+ *   moor     how much further back and lower than DOCK.moor it is stood
+ *
+ * NOTHING MAY REACH INTO THE BERTH, which is the ball of air LEG.arriveWithin
+ * about a spot DOCK.holdOff in front. The trials measure that for all seven.
+ */
+export const STATION_LOOKS = {
+  // The one every other is measured against, and just as it always was: two
+  // tan balloons, a crane at either end, and a bit of everything on the deck.
+  'Cinder Dock': {
+    parts: [[WALK + ' pipe engine hopper flues house office cabin mast spar flagS flagP wingS wingP shed tanks stairs bagS bagP stayS stayP'
+      + ' lettersS lettersP craneS craneLightS craneP craneLightP goods waiting lamps folkUp']],
+    paint: {}, windows: 0xffb14a, halo: 0xffb060,
+    lamps: { col: 0xffb860, beat: [2.4, 0.45, 1] },
+    beacon: { at: [0, 28.4, 0], col: 0x9cf0c4, rate: 0.9 },
+    sign: { owner: 'ORDO DEEP FREIGHT', line: 'MOORING BERTH OPEN', back: '#1a2226', trim: '#c9a227', name: '#ffdf9c', low: '#7fd1a6' }
+  },
+
+  // Steam and pipework: one long balloon broadside on, four fat chimneys going
+  // full blast, tanks two deep, and a great coil of pipe hung underneath.
+  'Kettle Bay': {
+    parts: [[WALK + ' engine house office stairs lamps folkUp wingS wingP pipe'],
+      ['bagS', { at: [0, 26.5, -2], turn: 90, size: [1, 1, 1.3] }],
+      ['pipe', { at: [0, -3.4, 0], size: [0.86, 1.5, 0.86] }], ['pipe', { at: [0, -6.6, 0], size: [0.7, 1.5, 0.7] }],
+      ['pipe', { at: [0, -9.6, 0], size: [0.54, 1.5, 0.54] }],
+      ['tanks'], ['tanks', { at: [-13.1, 1.2, 0] }], ['tanks', { at: [13.1, 4.4, 0] }], ['tanks', { at: [-13.1, 4.4, 0] }],
+      ['flues', { at: [0, -17, 0], size: [2.4, -3.4, 2.4], paint: { steel: 0xb06a3c } }],
+      ['mast', { at: [-26.5, 1.2, 1] }]],
+    bars: [[[14, 18.4, -2], [23, 1.5, 9], 0.12], [[14, 18.4, -2], [23, 1.5, -11], 0.12], [[-14, 18.4, -2], [-23, 1.5, 9], 0.12], [[-14, 18.4, -2], [-23, 1.5, -11], 0.12],
+      [[5, 18.4, -2], [4, 14, 0], 0.16], [[-5, 18.4, -2], [-4, 14, 0], 0.16]],
+    paint: { oxblood: 0xb9582a, cream: 0x3f8580, copper: 0xd6803c, brass: 0xe08a48, steel: 0x6d5c52, cloth: 0xe4d8bc },
+    bag: { sewn: 'hoops', col: [0x23857f, 0xf0e4c6] }, goods: 0xc87a3c, windows: 0xffa040, halo: 0xffe0c0,
+    lamps: { col: 0xffd9a0, beat: [1.2, 0.3, 0.5] },
+    beacon: { at: [-26.5, 11.9, 1], col: 0xffb070, rate: 0.6 },
+    smoke: [[20.4, 18, 7.4], [-20.4, 18, 7.4], [7.4, 18, -20.4], [-7.4, 18, -20.4]].map(at => ({ at, n: 18, col: 0xfff3e2, rate: 0.12, size: 40, solid: 2, drift: [9, 27, -3] })),
+    sign: { owner: 'KETTLE BAY STEAM WORKS', line: 'MIND THE PIPES', back: '#0f3331', trim: '#e08a48', name: '#ffe9c8', low: '#8fe0d2' }
+  },
+
+  // High and windy: small blue and white balloons let out on long lines, three
+  // tall masts, and pennants standing straight out from all of them.
+  'Vaneport': {
+    parts: [[WALK + ' house stairs lamps folkUp'],
+      ['engine', { size: [1, 0.45, 1] }],
+      ['office', { at: [0, 7.7, 0], size: [1, 0.25, 1] }], ['cabin', { at: [0, 11, 0], size: 1.25 }],
+      ['mast', { at: [0, 15.6, 0], size: [1.5, 2.1, 1.5] }],
+      ['mast', { at: [-25.5, 1.2, -4], size: [1.3, 2.1, 1.3] }], ['mast', { at: [25.5, 1.2, -4], size: [1.3, 2.1, 1.3] }],
+      ['bagS', { at: [-19, 31, -5], size: [0.52, 0.66, 0.34] }], ['bagS', { at: [-9, 40, -8], size: [0.46, 0.58, 0.3] }],
+      ['bagS', { at: [10.5, 42, -8], size: [0.5, 0.62, 0.32] }], ['bagS', { at: [20, 32, -5], size: [0.46, 0.58, 0.3] }],
+      ['flagS', { at: [0.4, 36.4, 0], size: [9, 3.6, 4], turn: ABROAD, paint: { copper: 0x2f86c4, cloth2: 0xffffff } }],
+      ['flagP', { at: [0.4, 31.6, 0], size: [5, 3, 4], turn: ABROAD, paint: { oxblood: 0x2f86c4, cloth2: 0xffffff } }],
+      ['flagS', { at: [-25.2, 21.6, -4], size: [8, 3.4, 4], turn: ABROAD, paint: { copper: 0x2f86c4, cloth2: 0xffffff } }],
+      ['flagS', { at: [25.8, 21.6, -4], size: [6.4, 3.4, 4], turn: ABROAD, paint: { copper: 0x2f86c4, cloth2: 0xffffff } }]],
+    bars: [[[-19, 25.6, -5], [-26, 1.5, -6], 0.07], [[-19, 25.6, -5], [-6, 15, 0], 0.07], [[-9, 35.3, -8], [-19, 1.5, -19], 0.07], [[-9, 35.3, -8], [-3, 16, 0], 0.07],
+      [[10.5, 37, -8], [19, 1.5, -19], 0.07], [[10.5, 37, -8], [3, 16, 0], 0.07], [[20, 27.3, -5], [26, 1.5, -6], 0.07], [[20, 27.3, -5], [6, 15, 0], 0.07]],
+    paint: { oxblood: 0x2f7fb8, cream: 0xf4f2ea, copper: 0x9fb8c4, steel: 0x9fb0b6, brass: 0xd9d3c0 },
+    bag: { sewn: 'strips', col: [0xfafaf4, 0x3b93cf] }, windows: 0xffe2a0, halo: 0xe8f0ff,
+    lamps: { col: 0xfff0d0, two: 0x9ad8ff, beat: [3, 0.35, 2] },
+    beacon: { at: [0, 38.1, 0], col: 0xe8f6ff, rate: 1.4 },
+    smoke: [[-20, 10, -12], [-24, 26, -10]].map(at => ({ at, n: 9, col: 0xfff3e2, rate: 0.2, size: 28, solid: 0.35, drift: [58, 3, 6] })),
+    moor: { back: 22, down: 6 },
+    sign: { owner: 'VANEPORT HIGH STATION', line: 'HOLD ON TO YOUR HAT', back: '#123a5c', trim: '#cfe6f2', name: '#ffffff', low: '#9ad8ff' }
+  },
+
+  // Deep and dark: built downward. Its tower hangs under the deck, the
+  // balloons are black and low at either side, and every lamp is green.
+  'Low Hollow': {
+    parts: [[WALK + ' house stairs wingS wingP goods lamps'],
+      ['house', { at: [0, 0.4, 0], size: [1.15, -1, 1.15], turn: 180 }], ['office', { at: [0, 0.4, 0], size: [1.3, -1, 1.3] }], ['office', { at: [0, 7.7, 0], size: [1, 0.25, 1] }],
+      ['cabin', { at: [0, -13.9, 0], size: [1.4, -1.2, 1.4] }], ['mast', { at: [0, -18.4, 0], size: [1.4, -1, 1.4] }],
+      ['cabin', { at: [18, -4.5, 0], size: [1.1, -1.5, 1.1] }], ['cabin', { at: [-18, -4.5, 0], size: [1.1, -1.5, 1.1] }],
+      ['lamps', { at: [0, -7, 0], size: [0.76, 1, 0.76] }], ['lamps', { at: [0, -14, 0], size: [0.46, 1, 0.46] }],
+      ['pipe', { at: [0, -8.2, 0], size: [1.13, 0.7, 1.13] }], ['pipe', { at: [0, -15.2, 0], size: [0.69, 0.7, 0.69] }],
+      ['bagS', { at: [22.5, 13.5, -5], size: [0.88, 0.84, 1] }], ['bagS', { at: [-22.5, 13.5, -5], size: [-0.88, 0.84, 1] }]],
+    bars: [[[18, -4.6, 0], [18, -1.5, 0], 0.7], [[-18, -4.6, 0], [-18, -1.5, 0], 0.7],
+      ...[22.5, -22.5].flatMap(x => [[[x, 6.9, 5.5], [x, 1.2, 16], 0.14], [[x, 6.9, -15.5], [x, 1.2, -16], 0.14], [[x, 6.9, 0], [x * 1.15, 1.2, 0], 0.14]]),
+      ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].flatMap(([a, b]) => [[[a * 18, -1.8, b * 18], [a * 15.5, -8.7, b * 15.5], 0.12], [[a * 15.5, -8.7, b * 15.5], [a * 9.5, -15.7, b * 9.5], 0.12]])],
+    paint: { oxblood: 0x33363f, cream: 0x4c5560, copper: 0x2f4a48, steel: 0x3a4248, brass: 0x6f7f68, wood: 0x4a3c34 },
+    bag: { sewn: 'strips', col: [0x12162a, 0x2a3354] }, goods: 0x3f4f4c, windows: 0x63ffb0, halo: 0x58ff9c,
+    lamps: { col: 0x4dffa6, beat: [0.8, 0.6, 0.5], size: 1.2 },
+    beacon: { at: [0, -29.1, 0], col: 0x4dffa6, rate: 0.35, lamp: 0xa8ffd0, size: 2 },
+    moor: { back: 14, down: 1 },
+    sign: { owner: 'LOW HOLLOW', line: 'KEEP A LAMP LIT', back: '#0c1a18', trim: '#4f7f6c', name: '#7dffbe', low: '#4fae86' }
+  },
+
+  // Miners: one fat patched balloon nose on, cranes at both ends, crates two
+  // deep all round, and three hoppers underneath letting go red dust.
+  'Ochre Reach': {
+    parts: [[WALK + ' engine house stairs lamps folkUp wingS wingP goods waiting'],
+      ['goods', { at: [0, 3.4, 0], size: [1, 1.15, 1] }],
+      ['office', { at: [0, 7.7, 0], size: [1, 0.25, 1] }], ['cabin', { at: [0, 11, 0] }],
+      ['bagS', { at: [0, 29, -4], size: [1.4, 1.35, 1] }],
+      ['hopper', { size: 1.1 }], ['hopper', { at: [18, -1.6, 0], size: [1.35, 2, 1.35] }], ['hopper', { at: [-18, -1.6, 0], size: [1.35, 2, 1.35] }],
+      ['shed'], ['shed', { at: [13, 1.2, 0], size: [-1, 1, 1] }],
+      ['craneS craneLightS'], ['craneS craneLightS', { at: [-26.93, 1.2, 1.88], size: [-1, 1, 1] }],
+      ['craneP craneLightP', { size: 1.3 }], ['mast', { at: [22, 1.2, -14], size: [1.4, 1.9, 1.4] }]],
+    bars: [[[0, 18, 7], [18, 1.5, 19], 0.14], [[0, 18, 7], [-18, 1.5, 19], 0.14], [[0, 18, -14], [18, 1.5, -19], 0.14], [[0, 18, -14], [-18, 1.5, -19], 0.14],
+      [[0, 18.6, 0], [2, 14, 0], 0.16], [[0, 18.6, 0], [-2, 14, 0], 0.16]],
+    paint: { oxblood: 0x8c2f18, cream: 0xc78442, copper: 0xa84c24, steel: 0x7c4a38, brass: 0xb87838, wood: 0x8a5230 },
+    bag: { sewn: 'patches', col: [0xb23c1c, 0xe39a42] }, goods: 0xb4461e, windows: 0xffa63c, halo: 0xff6a34,
+    lamps: { col: 0xff9838, beat: [1.6, 0.4, 3] },
+    beacon: { at: [22, 21.5, -14], col: 0xffa850, rate: 0.8 },
+    smoke: [[18, -11.8, 0], [-18, -11.8, 0], [0, -15, 0]].map(at => ({ at, n: 18, col: 0xb0540e, rate: 0.15, size: 32, solid: 0.9, drift: [5, -21, -2] })),
+    moor: { back: 8, down: 3 },
+    sign: { owner: 'OCHRE REACH MINERS', line: 'WIPE YOUR BOOTS', back: '#3a150b', trim: '#e39a42', name: '#ffd9a0', low: '#ff9a5c' }
+  },
+
+  // Rich, tall and polished: a house on a house on a house, a second ring half
+  // way up, lamps on every floor, and navy balloons sewn with gold.
+  'Brass Pillar': {
+    parts: [[WALK + ' pipe engine hopper house stairs lamps folkUp'],
+      ['house', { at: [0, 9.2, 0], size: [0.82, 0.85, 0.82], turn: 180 }], ['house', { at: [0, 17.1, 0], size: [0.64, 0.75, 0.64], turn: 180 }],
+      ['office', { at: [0, 15.6, 0], size: [0.72, 0.9, 0.72] }], ['cabin', { at: [0, 28.4, 0] }], ['mast', { at: [0, 32, 0], size: [1.2, 0.8, 1.2] }],
+      ['ring', { at: [0, 16.6, 0], size: [0.52, 0.7, 0.52] }],
+      ['lamps', { at: [0, 18.4, 0], size: [0.52, 0.9, 0.52] }], ['lamps', { at: [0, 1.2, 0], size: [0.68, 1, 0.68] }],
+      ['bagS', { at: [21, 28, -4], size: [0.84, 0.9, 1] }], ['bagS', { at: [-21, 28, -4], size: [-0.84, 0.9, 1] }],
+      ['spar', { at: [0, 32, 0] }], ['flagS', { at: [2.2, 34.4, 0], size: [3, 2, 2], turn: ABROAD, paint: { copper: 0x1f3f86, cloth2: 0xf2c04a } }]],
+    bars: [21, -21].flatMap(x => [[[x, 20.6, 6], [x * 0.95, 1.5, 17], 0.12], [[x, 20.6, -14], [x * 0.95, 1.5, -17], 0.12], [[x, 20.6, 0], [x * 0.62, 17, 0], 0.16], [[x, 20.6, -6], [x * 0.5, 17, -8], 0.16]]),
+    paint: { oxblood: 0x23407e, cream: 0xf3e6bc, copper: 0xe2ac38, steel: 0xc09a4a, brass: 0xf2c04a, wood: 0x7a4a28 }, barCol: 0xd8ab3c,
+    bag: { sewn: 'wedges', col: [0x1c3a80, 0xf0bc40] }, windows: 0xffdc8c, halo: 0xffd458,
+    lamps: { col: 0xffe6a8, beat: [1.4, 0.2, 1] },
+    beacon: { at: [0, 40.6, 0], col: 0xffe9a8, rate: 0.7, lamp: 0xfff2c8 },
+    moor: { back: 24, down: 8 },
+    sign: { owner: 'THE BRASS PILLAR COMPANY', line: 'WELCOME ABOARD', back: '#14254c', trim: '#f2c04a', name: '#ffe9a8', low: '#f2c04a' }
+  },
+
+  // The far edge, and it has been in a storm: one balloon striped like a
+  // hazard sign and pulling to the side, a tower knocked crooked, and a crane
+  // as big as the dock reaching out over the other end like a hook.
+  'Stormhook': {
+    parts: [[WALK + ' engine flues house stairs lamps folkUp wingS tanks'],
+      ['office cabin mast spar', { about: [0, 10.2, 0], at: [0, 10.2, 0], lean: 8 }],
+      ['bagS', { at: [15, 26.5, -5], size: [1.2, 1.2, 1.05], lean: -9 }],
+      ['craneP craneLightP', { at: [-19, 1.2, -9], size: 2.2, turn: 79 }]],
+    bars: [[[13.4, 17, 6], [21, 1.5, 17], 0.14], [[13.4, 17, -16], [20, 1.5, -18], 0.14], [[13.4, 17, 0], [26, 1.5, 3], 0.14], [[13, 17, -15], [-9, 1.5, -25], 0.1], [[13, 17, 0], [5, 13, 0], 0.18]],
+    paint: { oxblood: 0xd99a1c, cream: 0x7d8384, copper: 0x3a4246, steel: 0x474f54, brass: 0x8d8468, wood: 0x5c5148 },
+    bag: { sewn: 'strips', col: [0x24262a, 0xecb01c] }, windows: 0xff8a3c, halo: 0xff4a30,
+    lamps: { col: 0xff4a24, two: 0xffc040, beat: [5, 0.95, Math.PI], size: 1.3 },
+    beacon: { at: [-2.5, 28.2, 0], col: 0xff5a3c, rate: 2.6, lamp: 0xff8a6a, size: 1.6 },
+    smoke: [[-8, -9, -3], [8, -9, -3]].map(at => ({ at, n: 22, col: 0x3d2c1e, rate: 0.16, size: 34, solid: 0.8, drift: [38, 6, -6] })),
+    sign: { owner: 'STORMHOOK, THE FAR EDGE', line: 'TIE UP WELL', back: '#1c1d20', trim: '#ecb01c', name: '#ffd25a', low: '#ff7a50' }
+  }
 };
 
 /**
@@ -3224,6 +3574,14 @@ export const MAX_DELTA = 0.05;
 /* ============================================================
    TUTORIAL
    ============================================================ */
+
+/**
+ * How long after a screen or a card comes up before the buttons that cannot be
+ * taken back will answer, seconds. They come up where another button has just
+ * been, and the second click of a double click must not cast her off or turn
+ * the training off.
+ */
+export const CLICK_GUARD_SEC = 0.7;
 
 /**
  * Flight school pacing. One instruction at a time, in the moment it is needed,
@@ -4468,9 +4826,12 @@ export const WAYPOINT = {
 
   /** the ring on the dock she is bound for */
   ringSize: 40,
-  /** the brackets round it, at cast off and when she is there */
+  /** which is gone by here, and whole from here: a dock can be seen from about 1,300 */
+  ringGone: 1000,
+  ringWhole: 1300,
+  /** the brackets round it, pixels, and how fast they open as it comes nearer: pixels times units */
   bracketsFar: 92,
-  bracketsNear: 54,
+  frame: 44000,
   labelWidth: 300,
   labelDrop: 4,
   /** the chevrons that say it is above her or below */
@@ -4484,7 +4845,6 @@ export const WAYPOINT = {
    */
   fadeFrom: 260,
   fadeTo: 130,
-  ringNear: 0.45,
 
   /**
    * THE OTHER DOCKS. They are there to be found by a pilot looking round, so
@@ -4509,13 +4869,15 @@ export const WAYPOINT = {
 
   /** this near her own height a dock is level with her. Inside LEG.arriveWithin. */
   levelWithin: 25,
-  /** steeper than this, as a slope, and flying level she will miss it: the call
-      to climb or dive is lit up solid */
-  steepSlope: 0.3,
-  /** from the pilot's seat the name backs out from behind the plate on the
-      glass: how far up it starts to and is gone, and how far round, radians */
-  plateFrom: 0.28,
-  plateTo: 0.33,
+  /** a dock this far round from her nose, radians, is behind her, and she is told to turn */
+  behind: 1.75,
+  /**
+   * The arrow at the edge of the glass that points at the dock she is bound for
+   * whenever it is out of view: how far in from each edge it stays, pixels.
+   */
+  arrow: { top: 178, cabinTop: 128, side: 86, bottom: 190, cabinBottom: 330, behindAt: 0.12 },
+  /** in the cabin the name in the sky waits until she looks this far round
+      from the plate on the glass, radians */
   plateAcross: 0.5,
 
   /** calling out where a dock is, radians: this near the nose is ahead, this

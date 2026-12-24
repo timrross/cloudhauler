@@ -10,8 +10,10 @@
  * left, which is nothing to look at, and the screen keeps its solid plate.
  */
 
-import { STATIONS } from '../data.js';
+import { STARS, STATIONS } from '../data.js';
 import { S } from '../state.js';
+import { on } from '../bus.js';
+import { starMarks } from './marks.js';
 import { $, show } from './screens.js';
 import { isMoored } from '../scene/station.js';
 
@@ -25,6 +27,12 @@ const MOORED_BG =
   'rgba(8,10,11,0.15) 26%,' +
   'rgba(8,10,11,0.72) 44%,' +
   'rgba(8,10,11,0.93) 58%)';
+
+/** What was signed for on the way in, and the star it earned. Both are this trip's only. */
+let signed = 0, star = null;
+on('leg:start', () => { signed = 0; star = null; });
+on('deliver', () => { signed++; });
+on('dock:star', p => { star = p; });
 
 /**
  * @param {{crashed:boolean, rows:Array<[string,string]>, delivered:boolean,
@@ -43,7 +51,7 @@ export function renderArrival(result) {
   } else if (result.crashed) {
     $('a_title').textContent = 'LIMPED HOME';
   } else if (result.delivered) {
-    $('a_title').textContent = 'CARGO SIGNED FOR';
+    $('a_title').textContent = signed > 1 ? signed + ' JOBS PAID' : 'CARGO SIGNED FOR';
   } else if (fresh) {
     $('a_title').textContent = 'A NEW DOCK';
   } else {
@@ -57,11 +65,19 @@ export function renderArrival(result) {
     $('a_title').textContent = result.oreAboard > 0 ? 'ORE ABOARD' : 'ARRIVED EMPTY';
   }
 
-  $('a_ledger').innerHTML = result.rows.map(
+  const lines = result.rows.map(
     r => '<div class="ledger"><span>' + r[0] + '</span><span>' + r[1] + '</span></div>'
-  ).join('');
+  );
+  // Two at once is a trip that was planned, so it gets its sum, under the
+  // deliveries it is the sum of. They are always the first lines there are.
+  if (signed > 1) lines.splice(signed, 0, '<div class="ledger sum"><span>All together</span><span>+' + result.pay + ' scrip</span></div>');
+  $('a_ledger').innerHTML = lines.join('');
 
+  // The very first money she makes is what the training was for, and this says
+  // so in the ledger itself. A card over the top of it hid the pay.
+  $('a_first').hidden = !signed || S.runs !== signed;
   renderFresh(fresh);
+  renderStar(result.delivered);
   dressScreen(!result.crashed && isMoored());
   show('s_arrival');
 }
@@ -81,6 +97,16 @@ function renderFresh(fresh) {
     + '</div><small>' + (left
       ? been + ' of ' + STATIONS.length + ' docks on your chart. ' + left + ' still to find.'
       : 'That is every dock on the planet. Well flown.') + '</small>';
+}
+
+/** A dock that has got to know her says so, and says what it is worth. @param {boolean} delivered */
+function renderStar(delivered) {
+  const box = $('a_star');
+  box.hidden = !delivered || !star;
+  if (box.hidden) return;
+  box.innerHTML = '<b>' + starMarks(star.stars) + '</b><small>'
+    + (star.stars < STARS.at.length ? star.station + ' knows you' : star.station + ' knows you as well as any dock can')
+    + ' now, and pays you ' + Math.round(star.stars * STARS.pays * 100) + '% more.</small>';
 }
 
 /**

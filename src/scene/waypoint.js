@@ -29,7 +29,8 @@ import { S } from '../state.js';
 import { currentLeg } from '../flight/leg.js';
 import { shipPos, shipFwd, shipUp, shipRight } from '../flight/pose.js';
 import { berthOf } from '../flight/places.js';
-import { distanceWords, climbWords } from '../flight/guide.js';
+import { guide, readGuide, distanceWords } from '../flight/guide.js';
+import { nav } from '../flight/nav.js';
 
 const DEG = Math.PI / 180;
 const MONO = '"Share Tech Mono", ui-monospace, monospace';
@@ -83,6 +84,7 @@ function twice(fn) { fn(); fn(); }
 /** Build the marks. Call once, after the scene exists. */
 export function buildWaypoint() {
   if (mark) return mark;
+  buildArrow();
 
   mark = new THREE.Group();
   mark.visible = false;
@@ -206,6 +208,78 @@ export function updateWaypoint(t) {
 
   markCourse(leg, t);
   markOthers(leg, dt);
+  pointAt(leg);
+}
+
+/* ============================================================
+   THE ARROW AT THE EDGE OF THE GLASS
+   ============================================================ */
+
+/** @type {{box:HTMLElement, head:HTMLElement, name:HTMLElement}|null} */
+let arrow = null;
+let arrowOn = false, arrowSays = '', cardRight = 0, cardFoot = 0;
+
+/** Laid over the picture and not in it, so that it is never behind anything. */
+function buildArrow() {
+  const root = document.getElementById('hud');
+  if (!root) return;
+  const box = document.createElement('div');
+  box.id = 'dockarrow';
+  box.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;text-align:center;'
+    + 'font:600 15px ' + MONO + ';color:#8ff0bd;text-shadow:0 0 4px #0a1a14,0 0 8px #0a1a14,0 1px 2px #0a1a14;will-change:transform';
+  const head = document.createElement('div');
+  head.innerHTML = '<svg width="34" height="34" viewBox="-17 -17 34 34" style="display:block;margin:0 auto;overflow:visible">'
+    + '<path d="M0 -14L11 9L0 3L-11 9Z" fill="#8ff0bd" stroke="#0a1a14" stroke-width="2.5" paint-order="stroke"/></svg>';
+  const name = document.createElement('div');
+  box.append(head, name);
+  root.appendChild(box);
+  arrow = { box, head, name };
+}
+
+/**
+ * Point at the dock she is bound for whenever it is out of view, for as long
+ * as it is. She may be told once that it is high above her, but the thing that
+ * brings her back to it has to stay there until she is.
+ */
+function pointAt(leg) {
+  if (!arrow) return;
+  let show = false;
+  if (leg.dest && leg.arrivedAt < 0) {
+    _dir.subVectors(leg.dest, camera.position);
+    const ahead = _dir.dot(_fwd), W = window.innerWidth, H = window.innerHeight, A = WAYPOINT.arrow;
+    const px = H / 2 / Math.tan(camera.fov * DEG / 2);
+    let x = _dir.dot(_right), y = -_dir.dot(_up);
+    const small = Math.min(1, H / 700), cabin = viewBlend() > 0.5;
+    const top = (cabin ? A.cabinTop * small : Math.min(A.top, H * 0.45)) - H / 2, foot = H / 2 - (cabin ? A.cabinBottom * H / 800 : A.bottom * small), side = W / 2 - A.side;
+    if (ahead > 0) { x *= px / ahead; y *= px / ahead; }
+    show = ahead <= 0 || Math.abs(x) > W / 2 - 24 || y < 24 - H / 2 || y > (cabin ? foot + 60 : H / 2 - 24);
+    if (show) {
+      if (ahead <= 0) { const n = Math.hypot(x, y) || 1; x *= 1e4 / n; y *= 1e4 / n; }
+      const k = Math.min(1, side / Math.max(1, Math.abs(x)), y < 0 ? top / y : foot / Math.max(1, y));
+      let atX = x * k, atY = y * k, turn = Math.atan2(x, -y);
+      if (guide.behind) {
+        // The same way round as the words say, at the side and level with her,
+        // and not over the top because the dock happens to be a little higher.
+        const s = nav.dockOff < 0 ? -1 : 1;
+        atX = s * side; atY = cabin ? 0 : H * A.behindAt; turn = s * Math.PI / 2;
+      }
+      const says = leg.course.toUpperCase() + ' ' + distanceWords(leg.toGo);
+      if (says !== arrowSays) {
+        arrowSays = says; arrow.name.textContent = says;
+        // Where the training card is, asked only as often as the words change.
+        const card = document.getElementById('tut_card'), box = card && card.getBoundingClientRect();
+        cardRight = box ? box.right : 0; cardFoot = box ? box.bottom : 0;
+      }
+      if (cardRight > 0 && W / 2 + atX - A.side < cardRight && H / 2 + atY - 40 < cardFoot) {
+        // Under the card, or beside it where there is no room for that.
+        if (cardFoot + 70 < H * 0.7) atY = cardFoot + 40 - H / 2;
+        else atX = cardRight + A.side - W / 2;
+      }
+      arrow.box.style.transform = 'translate(' + Math.round(W / 2 + atX) + 'px,' + Math.round(H / 2 + atY) + 'px) translate(-50%,-50%)';
+      arrow.head.style.transform = 'rotate(' + turn.toFixed(2) + 'rad)';
+    }
+  }
+  if (show !== arrowOn) { arrowOn = show; arrow.box.style.display = show ? '' : 'none'; }
 }
 
 /**
@@ -229,18 +303,23 @@ function markCourse(leg, t) {
   const W = WAYPOINT, left = leg.toGo;
   const upp = unitsPerPixel(hang(mark, leg.dest));
   const pulse = reduceMotion ? 1 : 1 + Math.sin(t * W.pulseRate) * W.pulseAmp;
-  const near = 1 - Math.min(1, left / Math.max(1, leg.startToGo));
   // Once the building can be seen it does the talking, and this backs away.
   const clear = Math.max(0, Math.min(1, (left - W.fadeTo) / (W.fadeFrom - W.fadeTo)));
 
   size(ring, W.ringSize * pulse, upp);
-  size(brackets, (W.bracketsFar + (W.bracketsNear - W.bracketsFar) * near) * 256 / 232, upp);
-  ring.material.opacity = brackets.material.opacity = W.ringNear + (1 - W.ringNear) * clear;
+  // A frame round the dock and never a thing in front of it. The ring is only
+  // for a place too far off to be seen, and the brackets open as it grows.
+  const wide = Math.max(W.bracketsFar, W.frame / Math.max(1, left));
+  size(brackets, wide * 256 / 232, upp);
+  brackets.material.opacity = clear;
+  ring.material.opacity = Math.max(0, Math.min(1, (left - W.ringGone) / (W.ringWhole - W.ringGone)));
+  ring.visible = ring.material.opacity > 0.01;
 
   // Over it or under it, and how far.
   const up = leg.dest.y - shipPos.y;
-  const climb = climbWords(up);
-  const reach = W.bracketsFar / 2;
+  const to = readGuide(leg);
+  const climb = to.behind ? '' : to.words;
+  const reach = wide / 2;
   chevron.visible = climb !== '';
   if (chevron.visible) {
     size(chevron, W.chevronSize, upp);
@@ -256,23 +335,22 @@ function markCourse(leg, t) {
   const tall = W.labelWidth * label.userData.h / label.userData.w, drop = (reach + W.labelDrop) / tall;
   size(label, W.labelWidth, upp);
   label.center.set(0.5, climb && up > 0 ? 1 + drop : -drop);
-  // The plate in the cabin says all this too, so the name gives way to it.
+  // In the cabin the plate on the glass says all this, an arm's length away.
+  // Printed twice, the two ran into each other and into the compass. The name
+  // is only wanted when she is looking round and the plate is out of view.
   let read = clear;
   if (viewBlend() > 0.5) {
-    const high = Math.asin(Math.max(-1, Math.min(1, _dir.dot(shipUp))));
-    const round = Math.abs(Math.atan2(_dir.dot(shipRight), _dir.dot(shipFwd)));
-    if (round < W.plateAcross) read *= Math.max(0, Math.min(1, (W.plateTo - high) / (W.plateTo - W.plateFrom)));
+    const round = Math.abs(Math.atan2(_fwd.dot(shipRight), _fwd.dot(shipFwd)));
+    if (round < W.plateAcross) read = 0;
   }
   label.material.opacity = read;
   label.visible = read > 0.01;
 
-  const over = Math.hypot(leg.dest.x - shipPos.x, leg.dest.z - shipPos.z);
-  const steep = Math.abs(up) > over * W.steepSlope;
   const range = distanceWords(left);
-  const key = leg.course + '|' + range + '|' + climb + (steep ? '!' : '');
+  const key = leg.course + '|' + range + '|' + climb + (to.lit ? '!' : '');
   if (key !== lastLabel) {
     lastLabel = key;
-    drawLabel(leg.course, range, climb, steep);
+    drawLabel(leg.course, range, climb, to.lit);
   }
 }
 
@@ -359,6 +437,7 @@ function markOthers(leg, dt) {
 
 /** Put them all away. */
 export function hideWaypoint() {
+  if (arrowOn) { arrowOn = false; arrow.box.style.display = 'none'; }
   if (mark) mark.visible = false;
   for (let i = 0; i < others.length; i++) { others[i].shown = 0; others[i].sprite.visible = false; }
 }

@@ -135,11 +135,12 @@ const _levelQ = new THREE.Quaternion();
  *
  * @param {number} roll  how much of the roll to take off this frame, 0 to 1
  * @param {number} pitch how much of the pitch to take off this frame, 0 to 1
+ * @param {number} [trim] the angle above the horizon her nose settles at, radians
  */
-export function levelShip(roll, pitch) {
+export function levelShip(roll, pitch, trim = 0) {
   if (pitch > 0) {
     // The angle her nose is above the horizon, taken off about her own beam.
-    const nose = Math.asin(Math.max(-1, Math.min(1, shipFwd.y)));
+    const nose = Math.asin(Math.max(-1, Math.min(1, shipFwd.y))) - trim;
     if (Math.abs(nose) > 1e-5) {
       // On her back, lifting her own nose lowers it. The roll below will have
       // her the right way up in a moment; until then, push the right way.

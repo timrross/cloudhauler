@@ -500,6 +500,8 @@ export function spawnRock(x, y, z, ore) {
     hp: ROCKS.gunHits,
     /** its full scale, before the mining beam has taken any of it off */
     size: r,
+    /** how far it has come up out of the haze, 0 to 1. One laid down in plain sight starts whole. */
+    grow: 1,
     /** seconds of beam it has had so far. Kept if the beam slips off. */
     cut: 0,
     /** how many times it has shed pieces on the way through. See ROCKS.shards. */

@@ -9,7 +9,7 @@
 import { LEG, ORE_KEYS, COCKPIT, NAV } from '../data.js';
 import { S, oreTotal } from '../state.js';
 import { nav } from '../flight/nav.js';
-import { readGuide, distanceWords, climbWords } from '../flight/guide.js';
+import { readGuide, distanceWords } from '../flight/guide.js';
 import { viewBlend } from '../scene/camera.js';
 import { $ } from './screens.js';
 
@@ -54,7 +54,7 @@ const last = {
   hull: -1, hold: -1, speed: -1, ore: {}, wavelab: '', waveval: '', wavefill: -1,
   legfill: -1, calm: null, damage: null,
   heading: -1, dockPos: -999, dockSide: null, alt: null, climbDeg: -999,
-  bound: null, way: null, climb: null, steep: null, stowed: null
+  bound: null, way: null, climb: null, lit: null, stowed: null
 };
 
 const DEG = 180 / Math.PI;
@@ -199,18 +199,18 @@ function syncCourse(leg) {
 
   const to = readGuide(leg);
   const way = (to.bound ? '' : 'OPEN SKY, NEAREST ') + to.name.toUpperCase() + ' ' + distanceWords(to.gap);
-  const climb = climbWords(to.up);
+  const climb = to.words;
   if (way !== last.way) { last.way = way; n.way.textContent = way; }
   if (climb !== last.climb) {
     last.climb = climb;
     n.climb.textContent = climb;
     n.climb.style.display = climb ? '' : 'none';
   }
-  if (to.steep !== last.steep) {
-    // Lit up solid when flying on level would miss the place altogether.
-    last.steep = to.steep;
-    n.climb.style.color = to.steep ? '#1b1406' : '#ffd36b';
-    n.climb.style.background = to.steep ? '#ffd36b' : 'none';
+  if (to.lit !== last.lit) {
+    // Lit up solid when there is something to do about it.
+    last.lit = to.lit;
+    n.climb.style.color = to.lit ? '#1b1406' : '#ffd36b';
+    n.climb.style.background = to.lit ? '#ffd36b' : 'none';
   }
 }
 
@@ -334,24 +334,19 @@ export function syncHUD(leg, speedFrac) {
     fill = (u.hp / u.hpMax) * 100;
   } else if (leg.active) {
     calm = false;
-    lab = 'WAVE ' + leg.wave + ', HOSTILES';
+    lab = 'WAVE ' + leg.wave + ', DRIFTERS';
     val = leg.alive + ' LEFT';
     fill = leg.total > 0 ? (leg.alive / leg.total) * 100 : 0;
-  } else if (leg.wave >= leg.maxWaves) {
-    calm = true;
-    lab = 'CLEAR SKIES';
-    val = leg.dest ? 'RUN IT IN' : 'MINE AND BUILD';
-    fill = 0;
   } else if (leg.countdown > LEG.waveAlertAt) {
     // Most of a leg is this. It is time to mine and build in, and the bar
     // says so rather than counting down to the next fight the whole way.
     calm = true;
-    lab = 'CLEAR SKIES';
-    val = 'MINE AND BUILD';
+    lab = leg.country ? leg.country.toUpperCase() : 'CLEAR SKIES';
+    val = leg.country ? 'DRIFTER COUNTRY' : 'MINE AND BUILD';
     fill = 0;
   } else {
     calm = true;
-    lab = 'HOSTILES IN';
+    lab = 'DRIFTERS IN';
     val = Math.ceil(Math.max(0, leg.countdown)) + 's';
     fill = (1 - leg.countdown / Math.min(leg.gap, LEG.waveAlertAt)) * 100;
   }
@@ -398,6 +393,6 @@ export function resetHUD() {
   last.bound = null;
   last.way = null;
   last.climb = null;
-  last.steep = null;
+  last.lit = null;
   last.stowed = null;
 }
