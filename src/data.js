@@ -4058,7 +4058,41 @@ export const SAVE_DEBOUNCE_MS = 400;
  */
 export const AUDIO = {
   /** Master output trim. Everything else is relative to this. */
-  master: 0.6,
+  master: 0.85,
+  /*
+   * MEASURED, NOT GUESSED. The game was recorded and the loudest thing in it
+   * peaked at -12.5 dBFS, the gun at -20 and the engine at full ahead sat at
+   * -34 dB. Three numbers bring it up: the master, and one each for the one
+   * shots and for the engine and the air under them.
+   */
+  sfxTrim: 1.5,
+  engineTrim: 1,
+  /*
+   * A burst of noise through a filter is a great deal quieter than its `gain`
+   * says, because the filter throws most of it away: the gun's click, written
+   * as 0.085, came out 20 dB under its body. So a burst is made up by what its
+   * filter takes off, to stand about where a tone of the same `gain` would
+   * (`target` is the loudness of it, as a share of that gain), and never by
+   * more than `max` times.
+   */
+  /*
+   * `lowpass` is how much wider than its corner the browser's lowpass really
+   * is to noise (its default resonance is not a flat one), `minQ` and
+   * `minShare` stop a silly filter asking for a silly amount, `topShare` keeps
+   * the sum off the very top of what the sound card can play.
+   */
+  noiseMakeup: { target: 0.35, max: 8, lowpass: 1.76, minQ: 0.3, minShare: 0.002, topShare: 0.9 },
+  /* The attack of a thing that cracks: as near to at once as will not click. */
+  snap: 0.001,
+  /*
+   * BITS, for grains(): how hard they crowd toward the start (`crowd`), how
+   * much each one's length and level vary (`durMin` + up to `durVary`, never
+   * under `levelMin`), how far the last is under the first (`fade`), and how
+   * far from the asked pitch they stray when nobody says (`spread`, a ratio).
+   */
+  grain: { crowd: 1.6, durMin: 0.6, durVary: 0.8, fade: 0.6, levelMin: 0.6, spread: 1.5 },
+  /* The last thing before the speaker: nothing gets past 1, and what is over `knee` is bent, not cut. */
+  ceiling: { knee: 0.7 },
   /** Seconds to fade the master when muting, long enough to avoid a click. */
   muteFade: 0.09,
   /** Length of the one shared noise buffer, seconds. Allocated once, ever. */
@@ -4089,7 +4123,7 @@ export const AUDIO = {
    * where a phone speaker is clearest, and a deep cut there would be a
    * blanket over everything.
    */
-  tame: { hz: 6200, gainDb: -7, dipHz: 3000, dipDb: -3.5, dipQ: 0.9 },
+  tame: { hz: 7000, gainDb: -4, dipHz: 3000, dipDb: -2, dipQ: 0.9 },
 
   /**
    * One shot envelopes.
@@ -4137,7 +4171,7 @@ export const AUDIO = {
    * `soft`, important ones get through to `hard`, and the handful that a leg
    * is really about are never refused at all but still count against these.
    */
-  voices: { soft: 22, hard: 34, fallbackDur: 0.25 },
+  voices: { soft: 30, hard: 44, fallbackDur: 0.25 },
 
   /**
    * Ducking the engine bed so an important sound reads over it. Ducks merge
@@ -4166,6 +4200,30 @@ export const AUDIO = {
    * and half of players are on a phone speaker that cannot do it anyway.
    */
   space: { divisor: 18, max: 0.7 },
+
+  /*
+   * THE ROOM. One made up echo of open sky and cloud wall, worked out when the
+   * sound starts and shared by everything. It is what stops every sound being
+   * a thing that happens inside the listener's head.
+   *
+   * `send` of every one shot goes to it. A sound can ask for more (`wet`), and
+   * one that happens a long way off gets `farWet` more and is `farQuiet`
+   * quieter, between `nearAt` and `farAt` units from her. The engine and the
+   * air do not go to it at all.
+   *
+   * The echo is `seconds` long and falls 60 dB in `rt60`; it starts bright
+   * (`brightHz`) and ends dark; `taps` are the first few bounces, seconds and
+   * level, and `early` is their share of the whole.
+   */
+  room: {
+    seconds: 1.8, rt60: 1.3, preDelay: 0.014, brightHz: 6500, darkHz: 1400, highpassHz: 220,
+    taps: [[0.011, 0.5], [0.023, -0.38], [0.037, 0.3], [0.058, -0.22]], early: 0.3,
+    /* The tail comes in over `tailIn` seconds, behind a sound and not on it; the bounces land `earSkew` times later in the right ear. */
+    tailIn: 0.03, earSkew: 1.17,
+    send: 0.16, level: 1, nearAt: 25, farAt: 170, farWet: 0.35, farQuiet: 0.35,
+    /* How much more of it the dock bell gets: a dock is a big thing to ring in. */
+    bell: 0.35
+  },
 
   /**
    * The diesel engine loop.
@@ -4348,6 +4406,15 @@ export const AUDIO = {
      * passes and its upper half is what the strain opening lets through.
      */
     lowpassHz: 950,
+    /*
+     * She idles at 34 Hz and a laptop plays nothing under about 150, so the
+     * engine was a thing only headphones had. `grit` bends a copy of her note
+     * hard (`drive`, and `bias` so that it bends more one way than the other,
+     * which is what puts the even harmonics in), throws away everything of it
+     * under `highpassHz`, which is the note she had already, and puts `mix` of
+     * what is left back. What is left is the part a small speaker can play.
+     */
+    grit: { drive: 8, bias: 0.3, mix: 0.25, highpassHz: 150, lowpassHz: 1300 },
     lowpassQ: 0.7,
     /**
      * The filter opens as the engine works, which reads as effort. Half the
@@ -4450,6 +4517,40 @@ export const AUDIO = {
   /* ---------- one shots ---------- */
 
   sfx: {
+    /*
+     * SHE HAS HIT SOMETHING. A dull clang and a crunch, which is what a hull
+     * makes of a rock or a dock: the plate rings, low and short and with the top
+     * taken off it, and whatever she met gives way in bits.
+     *
+     * The clang is two struck bars that are not in tune with each other, the
+     * second a little over a fifth up, which is why it is a clang and not a
+     * note. It was first made at 165 Hz with a strike of 0.14 s, and measured:
+     * everything metal in it was 21 dB down inside 30 ms and what was left was
+     * a hum at 146 Hz that a laptop cannot play. So it is at 300 Hz, the
+     * strike lasts `clangStrike` and it rings for `clangDur`; the lowpass is
+     * what keeps it dull. The crunch is a burst that falls in pitch and then
+     * `grains` scraps of it scattered across `grainSpan`.
+     * `rock` and `dock` lean the same sound each way: more crunch from stone,
+     * more plate and a lower one from a dock, which is the bigger thing.
+     */
+    impact: {
+      clangHz: 300, clangRatio: 2.76, clangIndex: 2.2, clangStrike: 0.45, clangDur: 0.9, clangGain: 0.2, clangLowpassHz: 1400,
+      secondMul: 1.52, secondGain: 0.15, secondDur: 0.6, secondIndex: 0.7,
+      knockHz: 420, knockDrop: 240, knockDur: 0.1, knockGain: 0.14,
+      crunchHz: 1100, crunchDrop: 380, crunchQ: 0.8, crunchDur: 0.26, crunchHold: 0.02, crunchGain: 0.22,
+      grains: 5, grainSpan: 0.22, grainHz: 2400, grainSpread: 1.7, grainQ: 1.5, grainDur: 0.05, grainGain: 0.16, grainScatter: 0.3,
+      /*
+       * How hard, 0..1, becomes how loud: `floor` at nothing, all of it at 1.
+       * A graze is `graze`. A crash that hurts is only `hurt`, because the hull
+       * says so as well and the two are one blow. `panKeep` is how much of its
+       * side it keeps: she is the thing that was hit. `thudFloor` is the same
+       * floor for the thud under a dock.
+       */
+      floor: 0.25, graze: 0.4, hurt: 0.6, panKeep: 0.5, thudFloor: 0.6,
+      wet: 0.3, jitterCents: 60, cooldown: 0.12,
+      rock: { clang: 0.8, crunch: 1.15, pitch: 1 },
+      dock: { clang: 1.15, crunch: 0.85, pitch: 0.88 }
+    },
     /**
      * Player gun. A low thump with a bit of mechanism on top, never a laser.
      *
@@ -4461,6 +4562,13 @@ export const AUDIO = {
      * not a metronome, and sustained fire thins and drops back.
      */
     gun: {
+      /*
+       * A gun is not a note. The body is what a big speaker plays; the crack is
+       * the shot itself, a few hundredths of a second of everything above
+       * `crackHz`; the tail is the report coming back off the cloud.
+       */
+      crackHz: 2600, crackDur: 0.05, crackHold: 0.004, crackGain: 0.075,
+      tailHz: 900, tailDrop: 260, tailDur: 0.22, tailGain: 0.08, wet: 0.06,
       bodyHz: 200, bodyDrop: 62, bodyDur: 0.11, bodyGain: 0.185,
       /** A tuned gun is tighter and brighter, so paying for it is audible. */
       levelHz: 20, levelDur: -0.012,
@@ -4498,7 +4606,17 @@ export const AUDIO = {
      * salvo is not one sample stamped out four times.
      */
     bolt: {
-      hz: 820, drop: 300, dur: 0.13, gain: 0.12, bpHz: 1200, bpQ: 2, cooldown: 0.07,
+      /*
+       * Measured at -31 dB, three under the engine at rest: a shot at her that
+       * nobody could hear. It is a triangle, which has next to nothing above
+       * its own note, and it sat behind a filter parked at 1200 Hz, above
+       * where the note starts and far above where it falls to. The filter
+       * starts at `bpHz` and falls with the note now, and there is a spit of
+       * noise (`zap*`) on the front. It is still a triangle: the square it
+       * once was stung.
+       */
+      hz: 820, drop: 300, dur: 0.13, gain: 0.22, bpHz: 900, bpQ: 2, cooldown: 0.07,
+      zapHz: 2400, zapDrop: 900, zapQ: 1.5, zapDur: 0.08, zapGain: 0.12,
       jitterCents: 40, jitterGain: 0.1
     },
 
@@ -4515,14 +4633,19 @@ export const AUDIO = {
      * next to nothing above it.
      */
     foeHit: {
-      tickHz: 1500, tickQ: 2, tickDur: 0.05, tickGain: 0.09,
-      pipHz: 900, pipDrop: 620, pipDur: 0.06, pipGain: 0.07,
+      /* A spark off the plate, above the tick. */
+      sparkHz: 4200, sparkDur: 0.03, sparkGain: 0.1,
+      tickHz: 1500, tickQ: 2, tickDur: 0.05, tickGain: 0.16,
+      pipHz: 900, pipDrop: 620, pipDur: 0.06, pipGain: 0.13,
       jitterCents: 45, jitterGain: 0.12,
       cooldown: 0.035
     },
 
     /** Hostile destroyed. Screech down plus a soft explosion. */
     foeDie: {
+      /* Bits of her, after the boom. */
+      grains: 4, grainSpan: 0.28, grainHz: 2600, grainSpread: 1.6, grainQ: 1.4, grainDur: 0.05, grainGain: 0.14, grainScatter: 0.3,
+      wet: 0.3,
       screechHz: 1000, screechDrop: 130, screechDur: 0.3, screechQ: 5, screechGain: 0.13,
       /** A grabber goes down lower and dirtier than a stinger. */
       grabberScale: 0.7,
@@ -4579,7 +4702,8 @@ export const AUDIO = {
       cooldown: 0.12
     },
     foeSpawn: {
-      hz: 220, rise: 780, glide: 0.18, dur: 0.22, bpHz: 1500, bpQ: 6, gain: 0.075,
+      /* The same fault as the bolt: its filter sat at 1500 Hz and its note never got there. The filter rides `bpMul` times the note now. */
+      hz: 220, rise: 780, glide: 0.18, dur: 0.22, bpMul: 2, bpQ: 2.5, gain: 0.24,
       /** A cluster climbs in pitch, so a wave reads as a swarm not a stutter. */
       streakStep: 1.12, streakMax: 4, streakResetAfter: 1.2,
       cooldown: 0.16
@@ -4589,7 +4713,7 @@ export const AUDIO = {
     foeEscape: {
       hz: 1400, drop: 300, dur: 0.5, gain: 0.05, cooldown: 0.3,
       /** Something that big leaving has to sound like something leaving. */
-      bargeHz: 500, bargeDrop: 90, bargeDur: 1.3, bargeGain: 0.13,
+      bargeHz: 500, bargeDrop: 90, bargeDur: 1.3, bargeGain: 0.09,
       bargeToneHz: 120, bargeToneDrop: 48, bargeToneDur: 1.1, bargeToneGain: 0.1
     },
 
@@ -4599,6 +4723,9 @@ export const AUDIO = {
      * aetherite is bright and rings on.
      */
     ore: {
+      /* Stone does not only ring, it comes apart: bits of it, landing after the crack. Only on a break worth the voices. */
+      debris: { from: 0.5, count: 3, span: 0.17, spread: 1.6, q: 1.6, dur: 0.05, gain: 0.16, scatter: 0.25 },
+      wet: 0.14,
       /**
        * Keyed by ore id, and deliberately in its own object so the lookup can
        * be an own-property check. A bare `ORE[key] || fallback` on an object
@@ -4647,7 +4774,7 @@ export const AUDIO = {
       partials: [1, 1.58, 2.41],
       partialGains: [1, 0.5, 0.28],
       crackDur: 0.09,
-      crackGain: 0.3,
+      crackGain: 0.2,
       toneGain: 0.16,
       /** The little "got it" pip that follows a successful mine. */
       pipMul: 1.5, pipDelay: 0.055, pipDur: 0.1, pipGain: 0.1,
@@ -4665,6 +4792,8 @@ export const AUDIO = {
 
     /** Taking hull damage. A common thud, plus a layer that names the cause. */
     damage: {
+      /* The first thing a hit says, and the part of it a small speaker can play: a crack well above the thud. */
+      crackHz: 2100, crackDur: 0.06, crackHold: 0.005, crackGain: 0.13, wet: 0.18,
       /**
        * THE OVERTONE RULE, used here and on every other cue built on a sub
        * bass sine (the wave landing, the barge's horn, the ledger stamp, a
@@ -4769,8 +4898,8 @@ export const AUDIO = {
      * everything else that rings.
      */
     /** Getting into a wind, and being let go by it: a rush of air, up and then down. */
-    windIn: { hz: 240, to: 1500, q: 0.8, dur: 1.5, gain: 0.2, attack: 0.05, swell: 0.12, cooldown: 1 },
-    windOut: { hz: 900, to: 200, q: 0.8, dur: 1.1, gain: 0.1, attack: 0.08, cooldown: 1 },
+    windIn: { hz: 240, to: 1500, q: 0.8, dur: 1.5, gain: 0.09, attack: 0.05, swell: 0.12, cooldown: 1 },
+    windOut: { hz: 900, to: 200, q: 0.8, dur: 1.1, gain: 0.08, attack: 0.08, cooldown: 1 },
     /** Into drifter country: one low pair of notes, leaned on. */
     countryIn: { hz: 98, second: 1.0595, dur: 2, attack: 0.5, hold: 0.6, gain: 0.08, lowpassHz: 520, overGain: 0.03, cooldown: 2 },
     /**
@@ -4782,7 +4911,7 @@ export const AUDIO = {
     creak: {
       hzLow: 62, hzHigh: 118, bend: 0.22, dur: 0.55, durMore: 0.6, gain: 0.3, gainMore: 0.22,
       bandHz: 430, bandQ: 3.5, vibHz: 13, vibCents: 60,
-      ticks: 3, ticksMore: 3, tickHz: 1300, tickQ: 5, tickDur: 0.035, tickGain: 0.2,
+      ticks: 3, ticksMore: 3, tickHz: 1300, tickQ: 5, tickDur: 0.035, tickGain: 0.12,
       slow: 4.2, fast: 0.9, scatter: 0.5
     },
     heal: { notes: [392, 494, 587], dur: 0.18, gap: 0.09, gain: 0.07 },
@@ -5078,6 +5207,9 @@ export const AUDIO = {
      * drifter, including the sound of shooting its armour and missing.
      */
     barge: {
+      /* What a barge going up is made of besides its fall: wreckage that goes on landing for a second, and a second blow. */
+      dieGrains: 9, dieGrainSpan: 1.1, dieGrainHz: 1700, dieGrainSpread: 1.9, dieGrainQ: 1.2, dieGrainDur: 0.06, dieGrainGain: 0.13,
+      dieSecondDelay: 0.22, dieSecondGain: 0.6, dieSecondHz: 0.7, dieSecondDur: 0.7, dieGrainScatter: 0.4, dieWet: 0.5,
       /**
        * The foghorn. `spawnHold` keeps it at level for 0.75 of its 1.4
        * seconds, because a foghorn that is a pluck is a drum. The gain comes
@@ -5106,7 +5238,7 @@ export const AUDIO = {
       /** The drive pod. A real hit, and it rings. */
       weakHz: 520, weakRatio: 1.41, weakIndex: 4, weakDur: 0.5, weakGain: 0.15,
       /** Going down. Long, low and worth the trouble. */
-      dieHz: 700, dieDrop: 80, dieDur: 1.6, dieGain: 0.3,
+      dieHz: 700, dieDrop: 80, dieDur: 1.6, dieGain: 0.26,
       groanHz: 260, groanDrop: 34, groanDur: 1.5, groanLowpassHz: 600, groanGain: 0.2,
       /** The thing hitting the cloud deck somewhere a long way below. */
       subHz: 90, subDrop: 34, subDur: 0.8, subGain: 0.22,

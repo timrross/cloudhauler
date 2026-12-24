@@ -4,3 +4,6 @@ dist/
 .harness/sim.bundle.mjs
 .harness/check.bundle.mjs
 .harness/sky.bundle.mjs
+
+# Recordings of the game, made by .harness/ear. Big, and made again by running it.
+sound-test/*.wav

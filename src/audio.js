@@ -135,13 +135,13 @@ function buildGraph() {
   dip.gain.value = AUDIO.tame.dipDb;
 
   sfxBus = ctx.createGain();
-  sfxBus.gain.value = 1;
+  sfxBus.gain.value = AUDIO.sfxTrim;
 
   engineDuck = ctx.createGain();
   engineDuck.gain.value = 1;
 
   engineBus = ctx.createGain();
-  engineBus.gain.value = 1;
+  engineBus.gain.value = AUDIO.engineTrim;
 
   engineBus.connect(engineDuck);
   engineDuck.connect(tame);
@@ -149,10 +149,131 @@ function buildGraph() {
   tame.connect(dip);
   dip.connect(lim);
   lim.connect(masterGain);
-  masterGain.connect(ctx.destination);
+  masterGain.connect(ceiling());
 
   canPan = typeof ctx.createStereoPanner === 'function';
   noiseBuf = makeNoise();
+  wideBuf = makeWide();
+  // The room is a nicety. Without it the game is as dry as it always was.
+  try { buildRoom(tame); } catch (e) { roomIn = null; }
+}
+
+/**
+ * The last node before the speaker. Straight up to the knee and bent above it,
+ * so a frame with everything in it is rounded off and never clipped square.
+ */
+function ceiling() {
+  try {
+    const K = AUDIO.ceiling.knee;
+    const n = 2049;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = i / (n - 1) * 2 - 1;
+      const a = Math.abs(x);
+      const y = a <= K ? a : K + (1 - K) * Math.tanh((a - K) / (1 - K));
+      curve[i] = x < 0 ? -y : y;
+    }
+    const ws = ctx.createWaveShaper();
+    ws.curve = curve;
+    ws.connect(ctx.destination);
+    return ws;
+  } catch (e) {
+    return ctx.destination;
+  }
+}
+
+/** Where a sound goes to be given a room. Null when there is none. */
+let roomIn = null;
+
+/**
+ * THE ROOM, made of arithmetic: noise that dies away and goes dark as it does,
+ * different in each ear, behind a few first bounces. The numbers are at
+ * AUDIO.room. Its whole energy is 1, so what goes in at a level comes out at
+ * about that level spread over its length, and `send` and `wet` mean what
+ * they say.
+ */
+function buildRoom(into) {
+  const R = AUDIO.room;
+  if (!R || !(R.seconds > 0) || typeof ctx.createConvolver !== 'function') return;
+  // One number that is not a number here would be in every sound for good.
+  for (const k of ['rt60', 'preDelay', 'brightHz', 'darkHz', 'highpassHz', 'early', 'send', 'level', 'tailIn', 'earSkew']) {
+    if (!isFinite(R[k])) return;
+  }
+  const rate = ctx.sampleRate;
+  const len = Math.floor(rate * R.seconds);
+  const pre = Math.floor(rate * R.preDelay);
+  const ir = ctx.createBuffer(2, len, rate);
+  let tapSum = 0;
+  for (let k = 0; k < R.taps.length; k++) tapSum += R.taps[k][1] * R.taps[k][1];
+  for (let c = 0; c < 2; c++) {
+    const d = ir.getChannelData(c);
+    let low = 0, energy = 0;
+    for (let i = pre; i < len; i++) {
+      const t = (i - pre) / rate;
+      const hz = R.brightHz * Math.pow(R.darkHz / R.brightHz, t / R.seconds);
+      low += (1 - Math.exp(-2 * Math.PI * hz / rate)) * ((Math.random() * 2 - 1) - low);
+      // Comes in over three hundredths of a second, so it is behind a sound and not on top of it.
+      const v = low * Math.exp(-6.91 * t / R.rt60) * Math.min(1, t / R.tailIn);
+      d[i] = v;
+      energy += v * v;
+    }
+    const tail = Math.sqrt((1 - R.early) / Math.max(1e-9, energy));
+    for (let i = pre; i < len; i++) d[i] *= tail;
+    const first = Math.sqrt(R.early / Math.max(1e-9, tapSum));
+    for (let k = 0; k < R.taps.length; k++) {
+      // The bounces land a little later in one ear than the other, which is most of what width is.
+      const at = Math.floor(rate * R.taps[k][0] * (c ? R.earSkew : 1));
+      if (at < len) d[at] += R.taps[k][1] * first * (c && k % 2 ? -1 : 1);
+    }
+  }
+  const conv = ctx.createConvolver();
+  conv.normalize = false;
+  conv.buffer = ir;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = safeHz(R.highpassHz);
+  const out = ctx.createGain();
+  out.gain.value = R.level;
+  const send = ctx.createGain();
+  send.gain.value = R.send;
+  const into_ = ctx.createGain();
+  into_.connect(hp); hp.connect(conv); conv.connect(out); out.connect(into);
+  sfxBus.connect(send); send.connect(into_);
+  roomIn = into_;
+}
+
+/** Noise that is not the same in each ear, for the things that should be all round her. */
+let wideBuf = null;
+function makeWide() {
+  try {
+    const len = Math.max(1, Math.floor(ctx.sampleRate * AUDIO.noiseSeconds));
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = buf.getChannelData(c);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return buf;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * What a burst of noise through this filter has to be turned up by to stand
+ * where a tone of the same gain would. The reasoning is at AUDIO.noiseMakeup.
+ */
+function makeup(type, hz, q) {
+  const M = AUDIO.noiseMakeup;
+  const ny = ctx.sampleRate / 2;
+  const f = Math.min(hz, ny * M.topShare);
+  let share;
+  if (type === 'lowpass') share = M.lowpass * f / ny;
+  else if (type === 'highpass') share = 1 - f / ny;
+  else share = (Math.PI / 2) * (f / Math.max(M.minQ, q || 1)) / ny;
+  if (!(share > M.minShare)) share = M.minShare;
+  if (share > 1) share = 1;
+  const up = M.target / (0.577 * Math.sqrt(share));
+  return up < 1 ? 1 : (up > M.max ? M.max : up);
 }
 
 /**
@@ -337,16 +458,25 @@ function since(key) {
  * @param {number} [pan] -1..1, already scaled
  * @returns {AudioNode} the node the caller should connect into
  */
-function outlet(node, pan) {
+function outlet(node, pan, wet) {
+  let last = node;
+  let p = null;
   if (canPan && pan) {
-    const p = ctx.createStereoPanner();
+    p = ctx.createStereoPanner();
     p.pan.value = pan < -1 ? -1 : (pan > 1 ? 1 : pan);
     node.connect(p);
-    p.connect(sfxBus);
-    return p;
+    last = p;
   }
-  node.connect(sfxBus);
-  return null;
+  last.connect(sfxBus);
+  // More of the room than everything gets, for the sounds that ask.
+  if (wet > 0 && roomIn) {
+    const w = ctx.createGain();
+    w.gain.value = wet > 1 ? 1 : wet;
+    last.connect(w);
+    w.connect(roomIn);
+    return [p, w];
+  }
+  return p;
 }
 
 /**
@@ -356,7 +486,8 @@ function outlet(node, pan) {
  */
 function release(...nodes) {
   for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i]) { try { nodes[i].disconnect(); } catch (e) { /* already gone */ } }
+    if (Array.isArray(nodes[i])) release(...nodes[i]);
+    else if (nodes[i]) { try { nodes[i].disconnect(); } catch (e) { /* already gone */ } }
   }
 }
 
@@ -482,7 +613,7 @@ function tone(o) {
       filt.connect(g);
       head = filt;
     }
-    const pan = outlet(g, o.pan);
+    const pan = outlet(g, o.pan, o.wet);
 
     // VIBRATO is one slow sine added to every oscillator's detune, so the
     // whole stack wavers together as one instrument would.
@@ -570,13 +701,15 @@ function tone(o) {
  * @param {number} [o.swell] 0..1, rise to full level from this fraction of it
  * @param {number} [o.delay]
  * @param {number} [o.pan]
+ * @param {number} [o.wet] 0..1 more of the room than everything gets
+ * @param {boolean} [o.wide] different in each ear, for what should be all round her
  */
 function noise(o) {
   if (!live() || !noiseBuf) return;
   try {
     const t0 = now() + (o.delay || 0);
     const src = ctx.createBufferSource();
-    src.buffer = noiseBuf;
+    src.buffer = (o.wide && wideBuf) ? wideBuf : noiseBuf;
     src.loop = true;
     // A random read offset, so two identical bursts are not literally identical.
     const off = Math.random() * Math.max(0.01, noiseBuf.duration - 0.05);
@@ -588,16 +721,74 @@ function noise(o) {
     if (o.q) f.Q.value = o.q;
 
     const g = ctx.createGain();
-    envelope(g, t0, o.gain, o.attack, o.dur, o.hold, o.swell);
+    // A burst that falls is loudest where it starts, and that is what is heard
+    // of it; one that rises is judged at the middle of its climb.
+    const start = safeHz(o.fhz);
+    const mid = o.fto ? Math.max(start, Math.sqrt(start * safeHz(o.fto))) : start;
+    envelope(g, t0, o.gain * makeup(f.type, mid, o.q), o.attack, o.dur, o.hold, o.swell);
 
     src.connect(f);
     f.connect(g);
-    const pan = outlet(g, o.pan);
+    const pan = outlet(g, o.pan, o.wet);
 
     src.start(t0, off);
     src.stop(t0 + o.dur + 0.05);
     src.onended = () => release(src, f, g, pan);
   } catch (e) { /* silence is an acceptable failure mode */ }
+}
+
+/**
+ * BITS. A handful of short bursts scattered over `span` seconds, crowded
+ * toward the start and thinning, each at its own pitch near `fhz` and a little
+ * to one side of `pan`. It is what a thing breaking has that a thing ringing
+ * does not.
+ *
+ * @param {Object} o count, span, fhz, spread, q, dur, gain, and optionally
+ *   filter, delay, pan, scatter, wet
+ */
+function grains(o) {
+  const G = AUDIO.grain;
+  const n = o.count | 0;
+  if (n <= 0) return;
+  // They book themselves, and only for as long as they last: a break is over
+  // in a quarter of a second, and must not hold the gun's voices for a ring.
+  budget(PRI_ALWAYS, (o.delay || 0) + o.span + o.dur * (G.durMin + G.durVary), n);
+  for (let i = 0; i < n; i++) {
+    const at = (o.delay || 0) + o.span * Math.pow((i + Math.random()) / n, G.crowd);
+    noise({
+      filter: o.filter || 'bandpass',
+      fhz: o.fhz * Math.pow(o.spread || G.spread, Math.random() * 2 - 1), q: o.q,
+      dur: o.dur * (G.durMin + G.durVary * Math.random()),
+      gain: o.gain * (1 - G.fade * i / n) * (G.levelMin + (1 - G.levelMin) * Math.random()),
+      delay: at, pan: (o.pan || 0) + (Math.random() * 2 - 1) * (o.scatter || 0), wet: o.wet
+    });
+  }
+}
+
+/**
+ * Where a sound is, for the ear: which side, and how far. A long way off it is
+ * quieter and more of it is room. The numbers are at AUDIO.room.
+ * @returns {{pan:number, gain:number, wet:number}}
+ */
+function placeOf(pos, wet) {
+  const R = AUDIO.room || {};
+  let far = 0;
+  if (pos && typeof pos.x === 'number' && isFinite(pos.x)) {
+    const dx = pos.x - shipPos.x;
+    const dy = (typeof pos.y === 'number' && isFinite(pos.y)) ? pos.y - shipPos.y : 0;
+    const dz = (typeof pos.z === 'number' && isFinite(pos.z)) ? pos.z - shipPos.z : 0;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    far = (d - R.nearAt) / (R.farAt - R.nearAt);
+    far = isFinite(far) ? (far < 0 ? 0 : (far > 1 ? 1 : far)) : 0;
+  }
+  return { pan: panOf(pos), gain: 1 - roomOf('farQuiet') * far, wet: (wet || 0) + roomOf('farWet') * far };
+}
+
+/** A number from the room, or nothing at all if it is not there: a sound must not fail for want of an echo. */
+function roomOf(key) {
+  const R = AUDIO.room;
+  const v = R && R[key];
+  return (typeof v === 'number' && isFinite(v)) ? v : 0;
 }
 
 /**
@@ -654,7 +845,7 @@ function bell(o) {
       tail = filt;
     }
     tail.connect(g);
-    const pan = outlet(g, o.pan);
+    const pan = outlet(g, o.pan, o.wet);
 
     carrier.start(t0); mod.start(t0);
     carrier.stop(t0 + o.dur + 0.05); mod.stop(t0 + o.dur + 0.05);
@@ -841,6 +1032,27 @@ function buildEngine() {
 
   engChug.connect(engLow);
   engLow.connect(engLevel);
+  // The harmonics a small speaker can play. See AUDIO.engine.grit.
+  try {
+    const G = E.grit;
+    if (G && G.mix > 0 && isFinite(G.drive) && isFinite(G.bias) && isFinite(G.highpassHz) && isFinite(G.lowpassHz)) {
+      const n = 1025, curve = new Float32Array(n);
+      const zero = Math.tanh(G.bias);
+      for (let i = 0; i < n; i++) curve[i] = Math.tanh((i / (n - 1) * 2 - 1) * G.drive + G.bias) - zero;
+      const bend = ctx.createWaveShaper();
+      bend.curve = curve;
+      // Only what the bending added goes back in: her own note is there already.
+      const under = ctx.createBiquadFilter();
+      under.type = 'highpass';
+      under.frequency.value = safeHz(G.highpassHz);
+      const top = ctx.createBiquadFilter();
+      top.type = 'lowpass';
+      top.frequency.value = safeHz(G.lowpassHz);
+      const share = ctx.createGain();
+      share.gain.value = G.mix;
+      engLow.connect(bend); bend.connect(under); under.connect(top); top.connect(share); share.connect(engLevel);
+    }
+  } catch (e) { /* she runs clean */ }
 
   if (canPan) {
     engPan = ctx.createStereoPanner();
@@ -1353,7 +1565,7 @@ function sGun(level) {
   const sustain = 1 - (1 - C.runFloor) * Math.min(1, gunRun / C.runShots);
   const click = gunRun < C.runShots || (gunRun % C.runClickEvery) === 0;
 
-  if (!budget(PRI_LOW, C.bodyDur, click ? 2 : 1)) return;
+  if (!budget(PRI_LOW, C.bodyDur, click ? 4 : 2)) return;
 
   // `level` is untrusted: an object would make this NaN, and a NaN duration
   // handed to the budget would sit in the voice array forever.
@@ -1370,7 +1582,17 @@ function sGun(level) {
     dur: Math.max(C.minDur, C.bodyDur + n * C.levelDur),
     gain: C.bodyGain * sustain * vary, attack: C.attack
   });
+  // The shot itself. Every one has it, or it is not a gun.
+  noise({
+    filter: 'highpass', fhz: C.crackHz, dur: C.crackDur, hold: C.crackHold,
+    gain: C.crackGain * sustain * vary, attack: AUDIO.snap
+  });
   if (click) {
+    // And the report, coming back off the cloud.
+    noise({
+      filter: 'lowpass', fhz: C.tailHz, fto: C.tailDrop, dur: C.tailDur,
+      gain: C.tailGain * sustain * vary, wide: true, wet: C.wet
+    });
     noise({
       fhz: C.clickHz, fto: C.clickDrop, q: C.clickQ, dur: C.clickDur,
       gain: C.clickGain * sustain * vary
@@ -1381,11 +1603,12 @@ function sGun(level) {
 /** Hostile shot. Thin and high, so you can tell it from your own gun. */
 function sBolt(kind, pos) {
   const C = SFX.bolt;
-  const pan = panOf(pos);
+  const at = placeOf(pos, 0);
+  const pan = at.pan;
   // A salvo is several of these a fraction of a second apart, so each one is
   // rolled a little off pitch and level, as the gun is.
   const detune = jitterCents(C.jitterCents);
-  const vary = jitterLevel(C.jitterGain);
+  const vary = jitterLevel(C.jitterGain) * at.gain;
   if (kind === 'barge') {
     // A barge fires shells, not darts. Lower, fatter, and slower to leave.
     const H = SFX.barge;
@@ -1394,18 +1617,20 @@ function sBolt(kind, pos) {
     tone({
       type: 'sawtooth', hz: H.shellHz, to: H.shellDrop, detune, dur: H.shellDur,
       gain: H.shellGain * vary,
-      filter: 'lowpass', fhz: H.shellLowpassHz, q: H.shellLowpassQ, pan
+      filter: 'lowpass', fhz: H.shellLowpassHz, q: H.shellLowpassQ, pan, wet: at.wet
     });
     return;
   }
   if (!gate('bolt', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.dur, 1)) return;
+  if (!budget(PRI_LOW, C.dur, 2)) return;
   // A triangle, not the square it was: the falling pitch is what says "shot",
   // and the square's upper harmonics were only what made it sting.
   tone({
     type: 'triangle', hz: C.hz, to: C.drop, detune, dur: C.dur, gain: C.gain * vary,
-    filter: 'bandpass', fhz: C.bpHz, q: C.bpQ, pan
+    filter: 'bandpass', fhz: C.bpHz, fto: C.bpHz * C.drop / C.hz, q: C.bpQ, pan, wet: at.wet
   });
+  // The spit on the front of it, which is what a small speaker has to go on.
+  noise({ fhz: C.zapHz, fto: C.zapDrop, q: C.zapQ, dur: C.zapDur, gain: C.zapGain * vary, pan, wet: at.wet });
 }
 
 /**
@@ -1439,11 +1664,12 @@ function sFoeHit(p) {
 
   const C = SFX.foeHit;
   if (!gate('foehit', C.cooldown)) return;
-  if (!budget(PRI_LOW, C.tickDur, 2)) return;
+  if (!budget(PRI_LOW, C.tickDur, 3)) return;
   // The most repeated hostile sound there is, so never the same twice. And a
   // triangle pip: the square had nothing after it to stop its harmonics.
   const vary = jitterLevel(C.jitterGain);
   noise({ fhz: C.tickHz, q: C.tickQ, dur: C.tickDur, gain: C.tickGain * vary, pan });
+  noise({ filter: 'highpass', fhz: C.sparkHz, dur: C.sparkDur, gain: C.sparkGain * vary, attack: AUDIO.snap, pan });
   tone({
     type: 'triangle', hz: C.pipHz, to: C.pipDrop, detune: jitterCents(C.jitterCents),
     dur: C.pipDur, gain: C.pipGain * vary, pan
@@ -1455,21 +1681,28 @@ function sFoeDie(kind, pos) {
   if (kind === 'barge') { sBargeDie(pos); return; }
   const C = SFX.foeDie;
   if (!gate('foedie', C.cooldown)) return;
-  // Four sources now: the thump has an overtone a small speaker can play.
+  // Four sources: the thump has an overtone a small speaker can play. The bits
+  // of her book themselves, in grains().
   if (!budget(PRI_HIGH, C.boomDur, 4)) return;
   const scale = kind === 'grabber' ? C.grabberScale : 1;
-  const pan = panOf(pos);
+  const at = placeOf(pos, C.wet);
+  const pan = at.pan;
+  const wet = at.wet;
   // One roll for the whole kill, so the thump and its overtone move together
   // and stay an exact multiple apart.
   const detune = jitterCents(C.jitterCents);
-  const vary = jitterLevel(C.jitterGain);
+  const vary = jitterLevel(C.jitterGain) * at.gain;
   tone({
     type: 'sawtooth', hz: C.screechHz * scale, to: C.screechDrop * scale, detune,
     dur: C.screechDur, gain: C.screechGain * vary,
     filter: 'bandpass', fhz: C.screechHz * scale, fto: C.screechDrop * scale,
-    q: C.screechQ, pan
+    q: C.screechQ, pan, wet
   });
-  noise({ filter: 'lowpass', fhz: C.boomHz, fto: C.boomHz > C.boomDrop ? C.boomDrop : C.boomHz, dur: C.boomDur, gain: C.boomGain * vary, pan });
+  noise({ filter: 'lowpass', fhz: C.boomHz, fto: C.boomHz > C.boomDrop ? C.boomDrop : C.boomHz, dur: C.boomDur, gain: C.boomGain * vary, pan, wet, wide: true });
+  grains({
+    count: C.grains, span: C.grainSpan, fhz: C.grainHz * scale, spread: C.grainSpread, q: C.grainQ,
+    dur: C.grainDur, gain: C.grainGain * vary, pan, scatter: C.grainScatter, wet
+  });
   tone({
     type: 'sine', hz: C.thumpHz, to: C.thumpDrop, detune,
     dur: C.thumpDur, gain: C.thumpGain * vary, pan
@@ -1536,7 +1769,7 @@ function sFoeSpawn(kind) {
   tone({
     type: 'sawtooth', hz: C.hz * mul, to: C.rise * mul, glide: C.glide,
     dur: C.dur, gain: C.gain,
-    filter: 'bandpass', fhz: C.bpHz * mul, q: C.bpQ
+    filter: 'bandpass', fhz: C.hz * mul * C.bpMul, fto: C.rise * mul * C.bpMul, fglide: C.glide, q: C.bpQ
   });
 }
 
@@ -1588,17 +1821,19 @@ function shatterCost(pip) {
 function sShatter(oreKey, scale, pos, pip, climb) {
   const C = SFX.ore;
   const O = oreVoice(oreKey);
-  const pan = panOf(pos);
+  const at = placeOf(pos, C.wet);
+  const pan = at.pan;
+  const wet = at.wet;
 
   // One roll for the whole shatter. The partials are at fixed ratios to each
   // other, and that set of ratios is the sound of the thing breaking, so
   // they all move by the same few cents or not at all.
   const detune = jitterCents(C.jitterCents);
-  const vary = scale * jitterLevel(C.jitterGain);
+  const vary = scale * jitterLevel(C.jitterGain) * at.gain;
 
   noise({
     fhz: O.noiseHz, fto: O.noiseHz * C.crackSweep, q: O.noiseQ,
-    dur: C.crackDur, gain: C.crackGain * vary, pan
+    dur: C.crackDur, gain: C.crackGain * vary, pan, wet
   });
 
   for (let i = 0; i < C.partials.length; i++) {
@@ -1609,6 +1844,14 @@ function sShatter(oreKey, scale, pos, pip, climb) {
     });
   }
 
+  // Stone comes apart as well as ringing, when it is a break worth the voices.
+  const D = C.debris;
+  if (D && scale >= D.from) {
+    grains({
+      count: D.count, span: D.span, fhz: O.noiseHz, spread: D.spread, q: D.q,
+      dur: D.dur, gain: D.gain * vary, pan, scatter: D.scatter, wet
+    });
+  }
   if (pip) {
     // The pip starts on the ore's own note, or `climb` notes of the key
     // above it when this is one of a run. The shatter above never moves.
@@ -1647,6 +1890,52 @@ function sMine(oreKey, pos) {
 }
 
 /**
+ * SHE HAS HIT SOMETHING: a dull clang and a crunch. The plate rings, low and
+ * short and with the top taken off it, and what she met gives way in bits.
+ * The numbers and the reasons are at AUDIO.sfx.impact.
+ *
+ * @param {{x:number,y:number,z:number}} [pos] where it was
+ * @param {number} [hard] 0..1, how hard; all of it when not said
+ * @param {'rock'|'dock'} kind which way the one sound leans
+ *
+ * Whoever calls it has passed the `impact` gate and booked IMPACT_SOURCES
+ * voices: two bells at two each, the knock and the crunch. The bits book
+ * themselves.
+ */
+const IMPACT_SOURCES = 6;
+function sImpact(pos, hard, kind) {
+  const C = SFX.impact;
+  const K = C[kind] || C.rock;
+  const h = (typeof hard === 'number' && isFinite(hard)) ? (hard < 0 ? 0 : (hard > 1 ? 1 : hard)) : 1;
+  const k = C.floor + (1 - C.floor) * h;
+  // She is the thing that was hit, so it is close, and only a little to one side.
+  const pan = panOf(pos) * C.panKeep;
+  const wet = C.wet;
+  const hz = C.clangHz * K.pitch * Math.pow(2, jitterCents(C.jitterCents) / 1200);
+  bell({
+    hz, ratio: C.clangRatio, index: C.clangIndex, indexDecay: C.clangStrike,
+    dur: C.clangDur, gain: C.clangGain * K.clang * k, lowpassHz: C.clangLowpassHz, pan, wet
+  });
+  bell({
+    hz: hz * C.secondMul, ratio: C.clangRatio, index: C.clangIndex * C.secondIndex, indexDecay: C.clangStrike,
+    dur: C.secondDur, gain: C.secondGain * K.clang * k, lowpassHz: C.clangLowpassHz, pan, wet
+  });
+  // The knock, which is the part of the clang a small speaker plays.
+  tone({
+    type: 'triangle', hz: C.knockHz * K.pitch, to: C.knockDrop * K.pitch,
+    dur: C.knockDur, gain: C.knockGain * k, attack: AUDIO.snap, pan
+  });
+  noise({
+    fhz: C.crunchHz, fto: C.crunchDrop, q: C.crunchQ, dur: C.crunchDur, hold: C.crunchHold,
+    gain: C.crunchGain * K.crunch * k, pan, wet, wide: true
+  });
+  grains({
+    count: C.grains, span: C.grainSpan, fhz: C.grainHz, spread: C.grainSpread, q: C.grainQ,
+    dur: C.grainDur, gain: C.grainGain * K.crunch * k, pan, scatter: C.grainScatter, wet
+  });
+}
+
+/**
  * Flew into a chunk. Quiet, because the hull hit that follows carries the
  * moment. When the hit is inside the grace window there is no damage event at
  * all, so the chunk gets a bare clang off the plating instead: something
@@ -1657,7 +1946,14 @@ function sMine(oreKey, pos) {
  */
 function sRockCrash(oreKey, pos, damaged) {
   const graced = damaged === false;
-  if (!budget(PRI_LOW, oreVoice(oreKey).ring, shatterCost(false) + (graced ? 1 : 0))) return;
+  // She has hit it, so it is heard whatever else is going on: but one clang to
+  // a meeting, however many times a long scrape says so.
+  const I = SFX.impact;
+  const struck = gate('impact', I.cooldown);
+  if (!budget(PRI_HIGH, struck ? I.clangDur : oreVoice(oreKey).ring,
+    shatterCost(false) + (struck ? IMPACT_SOURCES : 0) + (graced ? 1 : 0))) return;
+  // Hurt, the hull says so as well (sDamage), and the two are heard as one blow.
+  if (struck) sImpact(pos, graced ? I.graze : I.hurt, 'rock');
   sShatter(oreKey, SFX.ore.crashScale, pos, false);
   if (graced) {
     const C = SFX.damage;
@@ -1674,10 +1970,13 @@ function sRockCrash(oreKey, pos, damaged) {
  */
 function sDockBump(p) {
   const C = SFX.damage;
-  if (!budget(PRI_LOW, C.thudDur * C.gracedDurMul, 1)) return;
+  const I = SFX.impact;
+  const struck = gate('impact', I.cooldown);
+  if (!budget(PRI_HIGH, struck ? I.clangDur : C.thudDur, 1 + (struck ? IMPACT_SOURCES : 0))) return;
+  if (struck) sImpact(p && p.pos, p && p.hard, 'dock');
   tone({
     type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur * C.gracedDurMul,
-    gain: C.thudGain * C.gracedGainMul * (0.6 + 0.4 * Math.min(1, p && p.hard || 0)), attack: C.thudAttack, pan: panOf(p && p.pos)
+    gain: C.thudGain * C.gracedGainMul * (I.thudFloor + (1 - I.thudFloor) * Math.min(1, p && p.hard || 0)), attack: C.thudAttack, pan: panOf(p && p.pos)
   });
 }
 
@@ -1706,7 +2005,7 @@ function sDamage(p) {
   const C = SFX.damage;
   if (!gate('damage', C.cooldown)) return;
   // Three common layers, plus up to two more for the layer that names the cause.
-  if (!budget(PRI_HIGH, C.thudDur, 5)) return;
+  if (!budget(PRI_HIGH, C.thudDur, 6)) return;
 
   const amount = (p && typeof p.amount === 'number' && isFinite(p.amount)) ? p.amount : C.refAmount;
   let g = amount / C.refAmount;
@@ -1725,7 +2024,9 @@ function sDamage(p) {
     type: 'triangle', hz: C.thudHz * C.overMul, to: C.thudDrop * C.overMul,
     dur: C.thudDur, gain: C.overGain * g, attack: C.thudAttack
   });
-  noise({ filter: 'lowpass', fhz: C.bedHz, dur: C.bedDur, gain: C.bedGain * g });
+  noise({ filter: 'lowpass', fhz: C.bedHz, dur: C.bedDur, gain: C.bedGain * g, wet: C.wet, wide: true });
+  // The first thing a hit says, and the part of it a small speaker can play.
+  noise({ filter: 'highpass', fhz: C.crackHz, dur: C.crackDur, hold: C.crackHold, gain: C.crackGain * g, attack: AUDIO.snap });
 
   if (src === 'bolt') {
     tone({
@@ -1819,7 +2120,7 @@ function sCreak(grip) {
   });
   for (let i = 0; i < ticks; i++) {
     noise({
-      fhz: C.tickHz * jitterLevel(0.4), q: C.tickQ, dur: C.tickDur, attack: 0.001,
+      fhz: C.tickHz * jitterLevel(0.4), q: C.tickQ, dur: C.tickDur, attack: AUDIO.snap,
       gain: C.tickGain * (0.4 + 0.6 * Math.random()), delay: dur * (i + Math.random()) / ticks, pan
     });
   }
@@ -1987,11 +2288,11 @@ function sDockBell() {
 
   bell({
     hz: C.hz, ratio: C.ratio, index: C.index, indexDecay: C.indexDecay,
-    dur: C.dur, gain: C.gain, delay: lead
+    dur: C.dur, gain: C.gain, delay: lead, wet: roomOf('bell')
   });
   bell({
     hz: C.hz, ratio: C.ratio, index: C.strike2Index, indexDecay: C.indexDecay,
-    dur: C.dur, gain: C.strike2Gain, delay: lead + C.strike2Delay
+    dur: C.dur, gain: C.strike2Gain, delay: lead + C.strike2Delay, wet: roomOf('bell')
   });
   tone({
     type: 'sine', hz: C.bodyHz, dur: C.bodyDur, gain: C.bodyGain,
@@ -2353,14 +2654,26 @@ function sBargeSpawn() {
 function sBargeDie(pos) {
   const C = SFX.barge;
   if (!gate('bargedie', C.dieCooldown)) return;
-  budget(PRI_ALWAYS, C.dieDur, 3);
-  const pan = panOf(pos);
-  noise({ filter: 'lowpass', fhz: C.dieHz, fto: C.dieDrop, dur: C.dieDur, gain: C.dieGain, pan });
+  budget(PRI_ALWAYS, C.dieDur, 4);
+  const at = placeOf(pos, C.dieWet);
+  const pan = at.pan;
+  const wet = at.wet;
+  const k = at.gain;
+  noise({ filter: 'lowpass', fhz: C.dieHz, fto: C.dieDrop, dur: C.dieDur, gain: C.dieGain * k, pan, wet, wide: true });
+  // She does not go up once.
+  noise({
+    filter: 'lowpass', fhz: C.dieHz * C.dieSecondHz, fto: C.dieDrop, dur: C.dieDur * C.dieSecondDur,
+    gain: C.dieGain * C.dieSecondGain * k, delay: C.dieSecondDelay, pan, wet, wide: true
+  });
+  grains({
+    count: C.dieGrains, span: C.dieGrainSpan, fhz: C.dieGrainHz, spread: C.dieGrainSpread, q: C.dieGrainQ,
+    dur: C.dieGrainDur, gain: C.dieGrainGain * k, pan, scatter: C.dieGrainScatter, wet
+  });
   tone({
-    type: 'sawtooth', hz: C.groanHz, to: C.groanDrop, dur: C.groanDur, gain: C.groanGain,
+    type: 'sawtooth', hz: C.groanHz, to: C.groanDrop, dur: C.groanDur, gain: C.groanGain * k,
     filter: 'lowpass', fhz: C.groanLowpassHz, q: 1, pan
   });
-  tone({ type: 'sine', hz: C.subHz, to: C.subDrop, dur: C.subDur, gain: C.subGain, pan });
+  tone({ type: 'sine', hz: C.subHz, to: C.subDrop, dur: C.subDur, gain: C.subGain * k, pan });
   duck(C.duck, C.duckHold);
 }
 
