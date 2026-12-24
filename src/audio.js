@@ -1668,6 +1668,19 @@ function sRockCrash(oreKey, pos, damaged) {
   }
 }
 
+/**
+ * Fended off a dock. The thud of a blow that did no harm, as off the heart of
+ * a mother lode, and louder the harder she went in.
+ */
+function sDockBump(p) {
+  const C = SFX.damage;
+  if (!budget(PRI_LOW, C.thudDur * C.gracedDurMul, 1)) return;
+  tone({
+    type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur * C.gracedDurMul,
+    gain: C.thudGain * C.gracedGainMul * (0.6 + 0.4 * Math.min(1, p && p.hard || 0)), attack: C.thudAttack, pan: panOf(p && p.pos)
+  });
+}
+
 /** Shot ore with nowhere to put it. The shatter, then a flat refusal. */
 function sHoldFull(oreKey, pos) {
   const C = SFX.holdFull;
@@ -2828,6 +2841,7 @@ function wireBus() {
 
   on('dock:approach', () => sDockApproach());
   on('dock:moor', () => sDockBell());
+  on('dock:bump', p => sDockBump(p));
 
   /* Waves */
   // The klaxon belongs to the warning. Whether a warning happened is a fact,

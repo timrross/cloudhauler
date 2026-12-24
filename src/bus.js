@@ -75,6 +75,8 @@ const EMPTY = Object.freeze({});
  *   leg:end             { crashed, delivered, pay }
  *   dock:approach       { station }                      final run in, station is visible
  *   dock:moor           { station }                      mooring lines across
+ *   dock:bump           { pos, hard, station }           she flew into the dock and was fended off,
+ *                                                        `hard` 0 to 1 by how fast and how square
  *
  * Waves
  *   wave:warn           { wave }                         klaxon, a beat before they arrive
@@ -203,7 +205,7 @@ const EMPTY = Object.freeze({});
  */
 export const EVENTS = Object.freeze([
   'boot', 'mode',
-  'leg:start', 'leg:end', 'dock:approach', 'dock:moor',
+  'leg:start', 'leg:end', 'dock:approach', 'dock:moor', 'dock:bump',
   'wave:warn', 'wave:start', 'wave:clear',
   'gun:fire', 'ship:damage', 'ship:system', 'ship:heal', 'ship:patch', 'ship:abort',
   'rock:mine', 'rock:near', 'rock:crash', 'hold:full', 'beam:start', 'beam:stop', 'rock:chip', 'rock:shatter',

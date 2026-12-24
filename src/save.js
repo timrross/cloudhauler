@@ -144,7 +144,10 @@ export function writeSave() {
       view: S.view,
       muted: S.muted,
       tutorialDone: S.tutorialDone,
-      met: S.met
+      met: S.met,
+      // In the air when this was written, and for where. A flight is not kept:
+      // see `cutShort`.
+      aloft: S.mode === 'flight' ? { to: S.course || null } : null
     }));
   } catch (e) {
     // Quota, private browsing, or a hostile environment. Stop trying.
@@ -153,6 +156,22 @@ export function writeSave() {
 }
 
 /* ---------- reading ---------- */
+
+/**
+ * A FLIGHT IS NOT KEPT. A logbook closed in the air opens at the dock she left,
+ * with her hold and her hull as they were when it closed, which is just what a
+ * tow does. It used to say nothing about it, and a pilot who had been half way
+ * to Stormhook was on a deck with no word of how they came to be there.
+ *
+ * So the logbook says when it was written in the air, and this is what it
+ * said, for the deck to tell her: where she was bound, or null for nowhere in
+ * particular. Null altogether if she was not flying.
+ * @type {{to: string|null}|null}
+ */
+let cut = null;
+
+/** Was the logbook that was just read written in the air. See `cut`. */
+export function cutShort() { return cut; }
 
 /**
  * Load into `S` in place. Returns true if a usable logbook was recovered.
@@ -239,6 +258,8 @@ export function loadGame() {
   // Anything other than a stored true means the training has not been finished.
   S.tutorialDone = d.tutorialDone === true;
   S.met = Array.isArray(d.met) ? d.met.filter(k => typeof k === 'string').slice(0, 8) : [];
+
+  cut = d.aloft && typeof d.aloft === 'object' ? { to: known(d.aloft.to) && d.aloft.to !== S.at ? d.aloft.to : null } : null;
 
   return true;
 }

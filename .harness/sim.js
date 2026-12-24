@@ -201,6 +201,32 @@ function mulberry(a) {
  *          gunLevel:number, ore:number, fire:boolean, view:string,
  *          onFrame:function, keepLeg:boolean}} o
  */
+export const SOLID = await import('../src/flight/solid.js');
+
+/*
+ * THE SCENE STANDS THE DOCK, and headless there is no scene. So it is stood
+ * here, the way scene/station.js stands it: astern of her at cast off, and
+ * facing her as she comes within sight of one. Not turned again behind her
+ * back, which is a matter of where the camera is looking.
+ */
+let stood = '';
+const _berth = new THREE.Vector3(), _out = new THREE.Vector3();
+export function standNear(L, castOff) {
+  if (!L) return;
+  if (!castOff && L.nearGap > D.DOCK.approachDistance) { stood = ''; SOLID.noDock(); return; }
+  if (!castOff && stood === L.near) return;
+  stood = L.near;
+  PL.berthOf(L.near, _berth);
+  if (castOff) _out.copy(P.shipFwd).setY(0);
+  else {
+    _out.subVectors(P.shipPos, _berth).setY(0);
+    if (_out.lengthSq() < 144) _out.copy(P.shipFwd).setY(0).negate();
+  }
+  if (_out.lengthSq() < 1e-4) _out.set(0, 0, 1);
+  _out.normalize();
+  SOLID.standDock(stood, _berth.addScaledVector(_out, -D.DOCK.holdOff), _out);
+}
+
 export function flyLeg(o) {
   const rng = mulberry(o.seed);
   const realRandom = Math.random;
@@ -244,6 +270,7 @@ export function flyLeg(o) {
   startLeg();
   watchLeg();
   ended = null;
+  standNear(currentLeg(), true);
 
   let t = 0, frames = 0, stopped = false;
   const trace = { bossOn: -1, bossReady: -1, bossGone: -1, litFrames: 0, rockFrames: 0 };
@@ -268,6 +295,7 @@ export function flyLeg(o) {
     if (L && L.boss && trace.bossOn < 0) trace.bossOn = L.t;
     if (L && L.boss && L.bossReady && trace.bossReady < 0) trace.bossReady = L.t;
 
+    standNear(L);
     U.stepFlight(dt, t);
 
     for (const r of E.rocks) { trace.rockFrames++; if (r.userData.danger) trace.litFrames++; }

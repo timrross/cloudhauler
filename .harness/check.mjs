@@ -204,6 +204,7 @@ group('A leg flown for real, then a reload');
   const blob = JSON.parse(store.get(D.SAVE_KEY));
   ok('mode is never serialised', !('mode' in blob), Object.keys(blob));
   ok('the leg is never serialised', !('leg' in blob) && !('dist' in blob), Object.keys(blob));
+  ok('a logbook written on the deck does not say she was flying', blob.aloft === null, blob.aloft);
 }
 
 /* ============================================================
@@ -258,6 +259,11 @@ group('The tab closes mid flight');
     { banked: minedInFlight, afterReopen: oreAfter });
   ok('the leg itself is gone', reopened.L.currentLeg() === null, reopened.L.currentLeg());
   ok('the player is not left in flight', reopened.S.mode !== 'flight', reopened.S.mode);
+  // And she is told. It used to open on the deck with no word of the flight.
+  ok('the logbook says it closed in the air, and where she was bound', blob.aloft && blob.aloft.to === mission.station, blob.aloft);
+  const cut = reopened.SAVE.cutShort();
+  ok('so the deck can tell her the flight was cut short', !!cut && cut.to === mission.station && reopened.S.at === D.START.at, { cut, at: reopened.S.at });
+  ok('and the dock she left still has her course to cast off for again', reopened.S.course === mission.station, reopened.S.course);
   ok('and they are holding the contract they cast off with',
     reopened.S.missions[0] && reopened.S.missions[0].good === mission.good, reopened.S.missions[0]);
 

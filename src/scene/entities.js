@@ -311,9 +311,30 @@ float hulkChip = texture2D(map, vMapUv * 0.47).g * 0.7 + texture2D(map, vMapUv *
 diffuseColor.rgb = mix(diffuseColor.rgb, hulkDirt, 0.6 * smoothstep(0.80, 0.93, hulkRun));
 diffuseColor.rgb = mix(diffuseColor.rgb, hulkWorn * (0.4 + 0.6 * vColor.g / max(0.05, max(vColor.r, vColor.b))), 0.7 * smoothstep(0.925, 0.94, hulkChip));`);
     }
-    shader.fragmentShader = f;
+    shader.fragmentShader = throughHaze(shader, f);
   };
   m.customProgramCacheKey = () => 'hulk' + !!worn;
+  return m;
+}
+
+/** How much of what the haze would take a barge keeps, just now. See FOES.barge.haze and `pulseBargeWeak`. */
+const bargeKeeps = { value: 0 };
+
+/** Let a barge's paint keep that much of itself, in a fragment shader that has the fog in it. */
+function throughHaze(shader, f) {
+  const H = FOES.barge.haze;
+  shader.uniforms.bargeKeeps = bargeKeeps;
+  return 'uniform float bargeKeeps;\n' + f.replace('#include <fog_fragment>', `vec3 bargeClear = gl_FragColor.rgb;
+#include <fog_fragment>
+#ifdef USE_FOG
+gl_FragColor.rgb = mix(gl_FragColor.rgb, bargeClear, bargeKeeps * (1.0 - smoothstep(${H.from.toFixed(1)}, ${H.gone.toFixed(1)}, vFogDepth)));
+#endif`);
+}
+
+/** Lit windows, which are seen through the haze as far as the hull they are in. */
+function lit(m) {
+  m.onBeforeCompile = shader => { shader.fragmentShader = throughHaze(shader, shader.fragmentShader); };
+  m.customProgramCacheKey = () => 'bargeLit';
   return m;
 }
 
@@ -419,7 +440,7 @@ const foeMats = {
   bargeShell: hulk(0.42, 0.55, 0.25, 0x5b5262, 0x4a2c20),
   bargeFrame: hulk(0.4, 0.75, 0.35, 0x74431f, 0x2a1a16),
   bargeCloth: hulk(0.4, 0.95, 0),
-  bargeWindow: new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true }),
+  bargeWindow: lit(new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: true })),
   /** the only part of a barge that can be hurt */
   bargeWeak: molten(new THREE.MeshStandardMaterial({
     color: FOES.barge.weakColour,
@@ -445,8 +466,10 @@ for (const k in foeMats) {
  * it that move. One material between the three, so they beat together.
  * @param {number} t elapsed seconds
  * @param {number} frac how much of the engines is left, 0 to 1
+ * @param {boolean} [road] it is one about its own business, to be seen from further off
  */
-export function pulseBargeWeak(t, frac) {
+export function pulseBargeWeak(t, frac, road) {
+  bargeKeeps.value = road ? FOES.barge.haze.keeps : 0;
   // The closer it is to going, the harder it flickers.
   const rate = 4 + (1 - frac) * 10;
   // Kept low enough to stay the colour it is. Any brighter and it burns out

@@ -1,5 +1,5 @@
 /* Targeted trials. Each one drives the real modules and asserts a fact. */
-import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, touch, POSE, NAVMOD, PLACE, ECON, WORK, resetState, CHART, HANDS, GUIDE, YARD, SIGHT, AIRMOD } from './sim.bundle.mjs';
+import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, touch, SOLID, standNear, POSE, NAVMOD, PLACE, ECON, WORK, resetState, CHART, HANDS, GUIDE, YARD, SIGHT, AIRMOD } from './sim.bundle.mjs';
 const hands = () => { for (const k of Object.keys(KEYS)) KEYS[k] = false; };
 
 let fails = 0;
@@ -2017,6 +2017,157 @@ const ok = (name, cond, extra) => {
 
   ok('and all of it is put away at the end of a trip', world.children.length === 0 && sights.length === 0, `${world.children.length}`);
   offs.forEach(f => f());
+  hands();
+}
+
+/* ============================================================
+   A DOCK IS SOLID. See flight/solid.js.
+   ============================================================ */
+{
+  const K = D.DOCK.solid, top = D.LEG.forwardSpeed;
+  let bumps = 0, ended = null;
+  const off = BUS.on('dock:bump', () => { bumps++; });
+  setEnd(crashed => { ended = crashed; });
+  const berth = new THREE.Vector3(), mid = new THREE.Vector3(), out = new THREE.Vector3();
+  let t = 0;
+
+  /**
+   * In the air, with `name`'s dock stood facing south, and her put `at` in the
+   * dock's own frame and pointed at `aim` there.
+   */
+  const set = (name, at, aim) => {
+    hands(); ended = null; bumps = 0;
+    resetState(); S.mode = 'flight'; S.view = 'chase'; S.hull = S.hullMax = 30;
+    S.at = name === 'Cinder Dock' ? 'Kettle Bay' : 'Cinder Dock'; S.course = name;
+    U.resetFlight(); L.startLeg();
+    const leg = L.currentLeg(); leg.rockTimer = 1e9; leg.away = true; leg.countdown = 1e9;
+    PLACE.berthOf(name, berth); out.set(0, 0, 1);
+    mid.copy(berth).addScaledVector(out, -D.DOCK.holdOff);
+    SOLID.standDock(name, mid, out);
+    POSE.shipPos.set(mid.x + at[0], mid.y + at[1], mid.z + at[2]);
+    POSE.faceShip(Math.atan2(aim[0] - at[0], -(aim[2] - at[2])));
+    return leg;
+  };
+  /** Fly at full ahead, and say how near the middle of the dock she ever got, on the level. */
+  const fly = (secs, each) => {
+    let least = Infinity;
+    for (let i = 0; i < secs * 60 && ended === null; i++) {
+      KEYS.arrowup = true;
+      if (each) each();
+      for (let j = E.rocks.length - 1; j >= 0; j--) { E.despawn(E.rocks[j]); E.rocks.splice(j, 1); }
+      U.stepFlight(1 / 60, t); t += 1 / 60;
+      least = Math.min(least, Math.hypot(POSE.shipPos.x - mid.x, POSE.shipPos.z - mid.z));
+    }
+    return least;
+  };
+  const done = () => { hands(); if (L.currentLeg()) L.endLeg(true); };
+
+  // Square on from behind, at the height of the ring. She used to go through
+  // the tower and out of the front.
+  let leg = set('Cinder Dock', [0, 0, -200], [0, 0, 0]);
+  let least = fly(12);
+  const ring = D.DOCK.ringRadius;
+  ok('flown square at the back of a dock she is stopped by it', ended === null && least > ring && U.groundSpeed() < 0.05 * top && POSE.shipPos.z < mid.z,
+    `as near as ${least.toFixed(1)}, speed ${U.groundSpeed().toFixed(1)}`);
+  ok('and it is told once, and costs her nothing', bumps === 1 && S.hull === 30, `${bumps} bumps, hull ${S.hull}`);
+  done();
+
+  // The same with no dock stood there, so that the trial above is seen to be about the dock.
+  leg = set('Cinder Dock', [0, 0, -200], [0, 0, 0]); SOLID.noDock();
+  least = fly(10);
+  ok('(with no dock stood there she goes straight through where it was)', least < 5, least.toFixed(1));
+  done();
+
+  // At a slant across its side: she slides along it and comes away with way on.
+  leg = set('Cinder Dock', [-160, 0, -40], [20, 0, -22]);
+  least = fly(12);
+  ok('met at a slant she slides round it and goes on', ended === null && least > ring - 6 && POSE.shipPos.x > mid.x + 60 && U.groundSpeed() > 0.6 * top,
+    `as near as ${least.toFixed(1)}, got to x ${(POSE.shipPos.x - mid.x).toFixed(0)}, speed ${U.groundSpeed().toFixed(1)}`);
+  done();
+
+  // Down onto the top of it. Every dock hangs from gas bags, so she is dived
+  // at the cloth of each, and the line she flies must not go through any of it.
+  let through = '', missed = '', faces = 0;
+  const ray = new THREE.Ray(), was = new THREE.Vector3(), step = new THREE.Vector3(), hitAt = new THREE.Vector3();
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+  for (const name of D.STATIONS) {
+    const g = YARD.layOut(name, 'canvas'), p = g.attributes.position.array, ix = g.index.array;
+    faces += ix.length / 3;
+    // The middle of the biggest single piece of cloth, which is a gas bag and
+    // has cloth all round its middle, wherever the middle of all of it may be.
+    const piece = new Int32Array(p.length / 3).map((_, k) => k);
+    const head = k => { while (piece[k] !== k) k = piece[k] = piece[piece[k]]; return k; };
+    for (let f = 0; f < ix.length; f += 3) { piece[head(ix[f + 1])] = head(ix[f]); piece[head(ix[f + 2])] = head(ix[f]); }
+    const size = new Map();
+    for (let k = 0; k < piece.length; k++) size.set(head(k), (size.get(head(k)) || 0) + 1);
+    const biggest = [...size].reduce((x, y) => y[1] > x[1] ? y : x), on = [0, 0, 0];
+    for (let k = 0; k < piece.length; k++) if (head(k) === biggest[0]) for (let d = 0; d < 3; d++) on[d] += p[k * 3 + d] / biggest[1];
+    for (const stood of [true, false]) {
+      const dive = Math.atan2(-70, 60);
+      leg = set(name, [on[0], on[1] + 70, on[2] - 60], on);
+      if (!stood) SOLID.noDock();
+      POSE.turnShip(0, dive);
+      let crossed = 0;
+      was.copy(POSE.shipPos);
+      fly(8, () => {
+        KEYS.w = POSE.shipFwd.y < Math.sin(dive) - 0.02; KEYS.s = POSE.shipFwd.y > Math.sin(dive) + 0.02;
+        step.subVectors(POSE.shipPos, was);
+        const far = step.length();
+        if (far > 1e-6) {
+          ray.origin.copy(was).sub(mid); ray.direction.copy(step).divideScalar(far);
+          for (let f = 0; f < ix.length; f += 3) {
+            A.fromArray(p, ix[f] * 3); B.fromArray(p, ix[f + 1] * 3); C.fromArray(p, ix[f + 2] * 3);
+            if (ray.intersectTriangle(A, B, C, false, hitAt) && hitAt.distanceTo(ray.origin) <= far) crossed++;
+          }
+        }
+        was.copy(POSE.shipPos);
+      });
+      if (stood && crossed) through += ` ${name} ${crossed}`;
+      if (!stood && !crossed) missed += ` ${name}`;
+      done();
+    }
+  }
+  ok('dived at the gas bags of each of the seven she never goes through the cloth', !through && faces > 1000, through || `${faces} faces of it`);
+  ok('(and with no dock stood there the same dive goes through it, at all seven)', !missed, missed);
+
+  // And the way in is as it was, at every one of them: straight in, off to
+  // either side, from above and from below. Never a bump, and moored.
+  let clean = 0, tried = 0, worst = '';
+  for (const name of D.STATIONS) {
+    for (const from of [[0, 0, 300], [150, 0, 250], [-150, 0, 250], [260, 0, 90], [-260, 0, 90], [0, 90, 260], [0, -90, 260], [120, 60, 200]]) {
+      leg = set(name, from, [0, 0, D.DOCK.holdOff]);
+      // Nose down or up to it as well, as the mark would have her.
+      const dive = Math.atan2(-from[1], Math.hypot(from[0], from[2] - D.DOCK.holdOff));
+      POSE.turnShip(0, dive);
+      fly(14, () => { KEYS.w = POSE.shipFwd.y < Math.sin(dive) - 0.02; KEYS.s = POSE.shipFwd.y > Math.sin(dive) + 0.02; });
+      tried++;
+      if (ended === false && bumps === 0) clean++; else worst = `${name} from ${from}: ${ended === false ? 'moored' : 'not moored'}, ${bumps} bumps`;
+      done();
+    }
+  }
+  ok('steering for the berth she never touches the dock, and is moored, at all seven', clean === tried, `${clean} of ${tried}. ${worst}`);
+
+  // Casting off, it is astern of her, and whichever way she turns she is not held in the berth.
+  let held = 0;
+  for (const turn of [0, 1.2, -1.2, 2.6]) {
+    hands(); ended = null; bumps = 0;
+    resetState(); S.mode = 'flight'; S.at = 'Cinder Dock'; S.course = 'Vaneport';
+    U.resetFlight(); L.startLeg(); standNear(L.currentLeg(), true);
+    L.currentLeg().rockTimer = 1e9;
+    mid.copy(SOLID.stand.at);
+    const key = turn > 0 ? 'd' : 'a', north = Math.atan2(POSE.shipFwd.x, -POSE.shipFwd.z);
+    fly(12, () => {
+      let swung = Math.atan2(POSE.shipFwd.x, -POSE.shipFwd.z) - north;
+      swung = Math.abs(Math.atan2(Math.sin(swung), Math.cos(swung)));
+      KEYS[key] = swung < Math.abs(turn) - 0.05;
+    });
+    if (POSE.shipPos.length() < 100) held++;
+    done();
+  }
+  ok('cast off and turned any way, she gets clear of the dock she left', held === 0, `${held} held`);
+
+  off();
+  setEnd(() => {});
   hands();
 }
 

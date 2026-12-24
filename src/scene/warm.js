@@ -21,7 +21,8 @@
  */
 
 import * as THREE from 'three';
-import { ORE_KEYS } from '../data.js';
+import { ORE_KEYS, STATIONS } from '../data.js';
+import { shellOf } from '../flight/solid.js';
 import { renderer, scene, camera, world } from './setup.js';
 import { rockGeos, bitGeos, rockMats, rockDangerMats } from './ore.js';
 import {
@@ -65,7 +66,10 @@ function everything() {
     () => spawnSlug(0, 0, 0, AHEAD),
     () => spawnBolt(camera, AHEAD, 0),
     ...showpieces().map(piece => () => { const o = piece(); shelved.add(o); return o; }),
-    () => { warmPost(); return null; }
+    () => { warmPost(); return null; },
+    // Not for the card, but as well done here: how far out each dock reaches,
+    // which is a few hundredths of a second of sums each. See flight/solid.js.
+    ...STATIONS.map(name => () => { shellOf(name); return null; })
   );
   return jobs;
 }

@@ -28,7 +28,7 @@
 
 import * as THREE from 'three';
 import {
-  LEG, WIND, DEEP, SHIP, GUN, BEAM, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA, AIR
+  LEG, WIND, DEEP, SHIP, GUN, BEAM, ROCKS, FOES, COLLISION, ORE, ORE_KEYS, FX, CAMERA, AIR, DOCK
 } from '../data.js';
 import { S, holdFree } from '../state.js';
 import { stealableGood } from '../economy.js';
@@ -49,6 +49,7 @@ import { shipPos, shipQuat, shipFwd, shipRight, shipUp, resetPose, turnShip, adv
 import { updateNav, bearingOf, wrapPi } from './nav.js';
 import { stepSights } from './sights.js';
 import { nearestTo, oreAt, dangerAt, windAt, pressureAt, heightOf } from './places.js';
+import { fendOff } from './solid.js';
 
 /**
  * How fast she is swinging: yaw and pitch, radians per second.
@@ -137,8 +138,22 @@ export function stepFlight(dt, t) {
     (pitchHeld || beamHold > 0) ? 0 : 1 - Math.exp(-SHIP.levelPitch * dt),
     trim()
   );
+  const way = speed;
   advanceShip(speed * dt);
   ride(dt);
+
+  // A dock is solid: see flight/solid.js. What way she had on into it is gone.
+  if (leg.dockGrace > 0) leg.dockGrace -= dt;
+  const met = fendOff(leg);
+  if (met) {
+    speed = Math.min(speed, LEG.forwardSpeed * (1 - met.into));
+    const hard = met.into * way / LEG.forwardSpeed;
+    if (hard > DOCK.solid.bumpAbove && leg.dockGrace <= 0) {
+      leg.dockGrace = DOCK.solid.grace;
+      burst('clang', met.at, { dir: met.away });
+      emit('dock:bump', { pos: met.at.clone(), hard, station: leg.near });
+    }
+  }
 
   // The dock is a place. How far it is now is simply how far apart the two
   // points are, which is why turning away from it makes it further off with
@@ -1296,7 +1311,7 @@ function updateBarge(o, dt, t) {
   // The bar at the top only names it once it is close enough to see. Any
   // earlier and it is pointing the player at a wall of cloud.
   if (!leg.bossReady && range < B.sightRange) leg.bossReady = true;
-  pulseBargeWeak(t, u.hp / u.hpMax);
+  pulseBargeWeak(t, u.hp / u.hpMax, u.road);
 
   // It is a great deal of iron, and she can fly into it.
   if (leg.hitGrace <= 0) {

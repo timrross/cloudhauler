@@ -97,6 +97,8 @@ export function startLeg() {
     /** leg.t at which she first reached that berth, or -1 while still out. */
     arrivedAt: -1,
     towed: false,
+    /** seconds before another bump on a dock is told. See DOCK.solid. */
+    dockGrace: 0,
     /** The ore pocket the field is currently laying down, and where it is. */
     pocketOre: null,
     pocketLeft: 0,

@@ -1457,6 +1457,23 @@ export const FOES = {
     /** it only shows up once the player has this many deliveries behind them */
     fromRun: 2,
     /**
+     * A BARGE ON ITS OWN ROAD IS SEEN THROUGH THE HAZE.
+     *
+     * It comes into the world SIGHTS.barge.meet (300) units off. At
+     * SKY.fogDensity the air has taken all but a hundredth of its colour by
+     * 260, so it was tan on tan: its smoke and the brackets round it said
+     * where it was, and there was nothing in them to look at. A drifter is
+     * meant to come out of the murk at the last moment. A barge about its own
+     * business is meant to be found.
+     *
+     * So that one keeps `keeps` of what the haze would take: none of it at
+     * `gone`, which is the 300, so that it does not jump into sight, and all
+     * of it from `from` inward. That is 45% of its own colour at 260 units and
+     * half at 250, against 1%. The barge that comes at her out of a wave is
+     * left as it was.
+     */
+    haze: { keeps: 0.5, from: 250, gone: 300 },
+    /**
      * How often a visit in drifter country is a barge, once they have started
      * turning up at all. At most one a trip, and not every time: a thing that happens every run is
      * not an event. Commoner than the old boss was, because this one can be
@@ -2739,6 +2756,21 @@ export const DOCK = {
   turnClear: 130,
   /** seconds for the last of the flight to melt into the view of the mooring */
   dissolve: 0.9,
+  /**
+   * A DOCK IS SOLID. See flight/solid.js.
+   *
+   * Each is measured into a shell: `sectors` bearings round by bands `band`
+   * units high, and how far out it reaches in each, from corners no more than
+   * `grain` apart on any face (and no face cut finer than `finest` to a side).
+   * She is kept `pad` outside that, with `tall` of room above and below for her
+   * own height. Put out sideways as a rule, but over or under if that is
+   * nearer, looked for every `step` units as far as `climb`. Nothing is asked
+   * at all further than `farthest` from the middle of it.
+   *
+   * A bump is told (a clang, a thud and a word) when she meets it going in at
+   * more than `bumpAbove` of full ahead, and not again for `grace` seconds.
+   */
+  solid: { band: 2.5, sectors: 32, grain: 1.2, finest: 40, pad: 2.6, tall: 2.2, step: 0.5, climb: 7, farthest: 80, bumpAbove: 0.2, grace: 1.5 },
   /**
    * Where it comes to rest, relative to the ship at the origin.
    *
@@ -5281,8 +5313,10 @@ export const WAYPOINT = {
   /**
    * The arrow at the edge of the glass that points at the dock she is bound for
    * whenever it is out of view: how far in from each edge it stays, pixels.
+   * `top` is under where a word of warning goes up (#toast), which is just when
+   * the dock is like to be behind her: she has flown into the back of it.
    */
-  arrow: { top: 178, cabinTop: 128, side: 86, bottom: 190, cabinBottom: 330, behindAt: 0.12 },
+  arrow: { top: 206, cabinTop: 128, side: 86, bottom: 190, cabinBottom: 330, behindAt: 0.12 },
   /** in the cabin the name in the sky waits until she looks this far round
       from the plate on the glass, radians */
   plateAcross: 0.5,

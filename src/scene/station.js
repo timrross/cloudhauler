@@ -38,6 +38,7 @@ import { S } from '../state.js';
 import { on, emit } from '../bus.js';
 import { currentLeg } from '../flight/leg.js';
 import { berthOf } from '../flight/places.js';
+import { standDock, noDock } from '../flight/solid.js';
 import { whereWords } from '../flight/guide.js';
 import { renderPost } from './post.js';
 
@@ -511,6 +512,7 @@ function runIn(leg) {
 function putAway() {
   phase = 'away';
   standing = '';
+  noDock();
   station.visible = false;
   parts.lines.visible = false;
 }
@@ -542,6 +544,8 @@ function setOut() {
   out.normalize();
   station.position.copy(berth).addScaledVector(out, -DOCK.holdOff);
   station.rotation.set(0, Math.atan2(out.x, out.z), 0);
+  // And it is as solid as it looks. See flight/solid.js.
+  standDock(standing, station.position, out);
 }
 
 /** How high it hangs once she is moored. A tall one is stood further off and lower, to be seen whole. */
@@ -555,6 +559,7 @@ function moorY() { return DOCK.moor.y - (look.moor ? look.moor.down : 0); }
 function moorAt(name) {
   phase = 'moor';
   standing = name;
+  noDock();
   wear(name);
   station.position.set(DOCK.moor.x, moorY(), DOCK.moor.z - (look.moor ? look.moor.back : 0));
   station.rotation.set(0, 0, 0);

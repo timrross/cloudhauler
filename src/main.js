@@ -8,7 +8,8 @@
 import { LEG, MAX_DELTA, ORE, GOOD_NAME, SHIP } from './data.js';
 import { S } from './state.js';
 import { on, emit } from './bus.js';
-import { loadGame, saveGame, writeSave, saveAvailable, clearSave, stopSaving } from './save.js';
+import { stand } from './flight/solid.js';
+import { loadGame, saveGame, writeSave, saveAvailable, clearSave, stopSaving, cutShort } from './save.js';
 import { rollJobs, resetFlightWork, sanitiseState } from './economy.js';
 import { initAudio } from './audio.js';
 
@@ -93,10 +94,14 @@ function boot() {
     if (!S.jobs.length) rollJobs();
     goDock();
     const runs = S.runs === 1 ? '1 run flown.' : S.runs + ' runs flown.';
-    toast('LOGBOOK RECOVERED');
+    // Closed in the air, she is back where she cast off, and is told so.
+    const cut = cutShort();
+    toast(cut ? 'FLIGHT CUT SHORT, BACK AT ' + S.at.toUpperCase() : 'LOGBOOK RECOVERED', cut ? 'bad' : undefined);
     const note = $('d_resume');
     if (note) {
-      note.textContent = 'Logbook recovered. ' + runs;
+      note.textContent = 'Logbook recovered. ' + runs + (cut
+        ? ' The flight' + (cut.to ? ' to ' + cut.to : '') + ' was cut short: she was towed back to ' + S.at + ', hold and hull as they were.'
+        : '');
       note.style.display = 'block';
     }
   } else {
@@ -108,7 +113,7 @@ function boot() {
   // harmless in the shipped build.
   window.CH = {
     S, scene, camera, renderer, warmLeft, bus: { on, emit }, tutorial: Tutorial,
-    leg: currentLeg, airspeed, throttleFrac, setCourse, callTow, pose, places, sights,
+    leg: currentLeg, airspeed, throttleFrac, setCourse, callTow, pose, places, sights, dock: stand,
     sky: { setWeather, setRivers, skyDebug }
   };
 
@@ -142,6 +147,8 @@ function castOff() {
   resetFlightWork();
   startLeg();
   S.mode = 'flight';
+  // So that a logbook closed any way at all from here on knows she was flying.
+  saveGame();
   show(null);
   setHud(true);
   syncHUD(currentLeg());
@@ -324,6 +331,7 @@ function wireBus() {
   // Chunks are the one hazard the game also asks the player to fly at, so the
   // first one that lines up with the ship gets said out loud, once a leg.
   on('rock:near', () => toast('CHUNKS BITE, MINE THEM', 'bad'));
+  on('dock:bump', () => toast('BUMPED THE DOCK, STEER FOR THE MARK', 'bad'));
 
   on('rock:crash', p => { if (p.damaged) toast('CHUNK STRIKE', 'bad'); });
 
