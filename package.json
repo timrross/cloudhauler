@@ -12,7 +12,8 @@
     "verify": "npm run check && npm run sky && npm run trials && npm run soak",
     "models": "node models/build.mjs",
     "shots": "node .harness/shots.mjs",
-    "sky": "node .harness/build.mjs && node .harness/skycheck.mjs"
+    "sky": "node .harness/build.mjs && node .harness/skycheck.mjs",
+    "deploy": "node tools/deploy-pages.mjs"
   },
   "keywords": [],
   "author": "",
