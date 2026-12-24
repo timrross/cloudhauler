@@ -56,7 +56,7 @@ export default async ({ ev, nap, tap, hold, click, send }) => {
   if (SCENE === 'sheet') {
     await ev('__start()'); await E('idle bed', ''); await nap(2500);
     const list = [
-      ['gun 1', 'gun:fire', '{level:1}'], ['gun 2', 'gun:fire', '{level:2}'], ['gun 3', 'gun:fire', '{level:3}'],
+      ['gun 1', 'gun:fire', '{level:1}'], ['gun 2', 'gun:fire', '{level:2}'], ['gun 3', 'gun:fire', '{level:3}'], ['gun burst', '', ''], ['weak point', 'foe:hit', `{kind:'barge',pos:P(),hp:5,blocked:false}`],
       ['chip', 'rock:chip', `{ore:'ferrite',pos:P()}`], ['shatter', 'rock:shatter', `{ore:'cobalt',pos:P()}`],
       ['mine ferrite', 'rock:mine', `{ore:'ferrite',pos:P()}`], ['mine cobalt', 'rock:mine', `{ore:'cobalt',pos:P()}`], ['mine aetherite', 'rock:mine', `{ore:'aetherite',pos:P()}`],
       ['rock crash', 'rock:crash', `{ore:'ferrite',pos:P(),damaged:true}`], ['rock graze', 'rock:crash', `{ore:'cobalt',pos:P(),damaged:false}`], ['rock near', 'rock:near', '{}'], ['hold full', 'hold:full', `{ore:'ferrite',pos:P()}`],
@@ -72,7 +72,9 @@ export default async ({ ev, nap, tap, hold, click, send }) => {
       ['wind in', 'wind:in', `{name:'The Long Wind'}`], ['wind out', 'wind:out', `{name:'The Long Wind'}`], ['country in', 'country:in', `{name:'The Teeth'}`],
       ['steal', 'grabber:steal', `{kind:'ore',ore:'cobalt',amount:2,pos:P()}`], ['pressure', 'ship:damage', `{amount:1,hull:20,hullMax:30,frac:0.66,source:'pressure',severity:'light'}`], ['ram', 'ship:damage', `{amount:2,hull:18,hullMax:30,frac:0.6,source:'ram',severity:'light'}`], ['hull low', 'ship:damage', `{amount:2,hull:5,hullMax:30,frac:0.17,source:'bolt',severity:'light'}`], ['shell', 'bolt:fire', `{kind:'barge',pos:P()}`], ['abort', 'ship:abort', '{}'], ['dock approach', 'dock:approach', '{}'], ['dock bell', 'dock:moor', '{}'], ['deliver', 'deliver', '{}']
     ];
-    for (const [l, e, p] of list) { await emit(l, e, p); await nap(/klaxon|die|bell|approach|deliver|latch|barge spawn|country|crash|graze|bump|nudge|heavy|pressure|ram|hull low|abort|barge escape/.test(l) ? 2600 : 1500); }
+    for (const [l, e, p] of list) {
+      // A run of shots at the gap she really fires at: one shot alone says nothing about how a burst sounds.
+      if (l === 'gun burst') { await E(l, ''); for (let i = 0; i < 16; i++) { await ev(`CH.bus.emit('gun:fire',{level:1})`); await nap(150); } await nap(900); continue; } await emit(l, e, p); await nap(/abort|barge die|barge spawn|hull low|dock approach|system down/.test(l) ? 4600 : /klaxon|die|bell|approach|deliver|latch|barge spawn|country|crash|graze|bump|nudge|heavy|pressure|ram|hull low|abort|barge escape/.test(l) ? 2600 : 1500); }
     await save('sheet'); return;
   }
   if (SCENE === 'beds') {

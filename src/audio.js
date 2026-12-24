@@ -47,6 +47,7 @@ import { AUDIO } from './data.js';
 import { saveGame } from './save.js';
 import { shipPos, shipRight } from './flight/pose.js';
 import { squeeze } from './flight/air.js';
+import { SAMPLES } from './sound/samples.js';
 
 /* ============================================================
    CONTEXT AND GRAPH
@@ -307,6 +308,7 @@ function ensure() {
     ctx = new Ctor();
     buildGraph();
     buildEngine();
+    loadSamples();
     startTicker();
   } catch (e) {
     unavailable = true;
@@ -737,6 +739,185 @@ function noise(o) {
   } catch (e) { /* silence is an acceptable failure mode */ }
 }
 
+/* ============================================================
+   THE RECORDINGS
+   ============================================================ */
+
+/**
+ * THE SECOND SOUNDSCAPE. Everything above is arithmetic: tones and filtered
+ * noise. That is the right way to make a klaxon and the wrong way to make a
+ * dustbin lid, and it was heard as what it is, a synthesiser. So the things in
+ * the game that are THINGS (metal struck, stone broken, a shot, an explosion,
+ * a creak, a bell) are recordings, and the things that are SIGNALS (the klaxon,
+ * the chimes, the alarms) stay as they were.
+ *
+ * It is laid over the first and never instead of it. Each sound asks
+ * `recipe()` for its recording and, told no, makes itself the old way: so the
+ * game sounds the same as ever until the recordings have been decoded, on a
+ * browser that cannot decode them, with `AUDIO.sampled.on` false, or with
+ * `?sound=synth` on the address, which is how the two are compared.
+ *
+ * The recordings are in src/sound/samples.js, packed by tools/pack-sounds.mjs.
+ * What is played for what, how loud and at what pitch, is AUDIO.sampled.
+ */
+
+/** name -> { buf, lead, len }: lead is where the sound starts in the buffer, past what the MP3 put before it. */
+const bank = Object.create(null);
+let scapeOn = false;
+
+function loadSamples() {
+  const P = AUDIO.sampled;
+  if (!P || !P.on || !SAMPLES || typeof atob !== 'function') return;
+  try { if (/[?&]sound=synth\b/.test(window.location.search)) return; } catch (e) { /* no address, no opinion */ }
+  scapeOn = true;
+  for (const name in SAMPLES) {
+    try {
+      const bin = atob(SAMPLES[name][1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      let taken = false;
+      const done = buf => {
+        if (taken || !buf) return;
+        taken = true;
+        try {
+          const d = buf.getChannelData(0);
+          let i = 0;
+          while (i < d.length && Math.abs(d[i]) < P.leadOver) i++;
+          const lead = Math.max(0, i / buf.sampleRate - P.leadBack);
+          bank[name] = { buf, lead, len: Math.min(SAMPLES[name][0], buf.duration - lead) };
+          if (name === P.engine.s) startEngineLoop();
+        } catch (e) { /* this one stays arithmetic */ }
+      };
+      // Old Safari takes callbacks and returns nothing; everything else returns a promise as well.
+      const pr = ctx.decodeAudioData(bytes.buffer, done, NOOP);
+      if (pr && typeof pr.then === 'function') pr.then(done, NOOP);
+    } catch (e) { /* this one stays arithmetic */ }
+  }
+}
+
+/**
+ * Play one recording.
+ * @param {Object} o s (its name), gain, and optionally rate, delay, pan, wet,
+ *   lowpass or highpass (Hz), dur (seconds to keep of it, faded out)
+ * @returns {boolean} whether it was there to play
+ */
+function sample(o) {
+  const b = bank[o.s];
+  if (!live() || !b) return false;
+  try {
+    const t0 = now() + (o.delay || 0);
+    const src = ctx.createBufferSource();
+    src.buffer = b.buf;
+    const rate = o.rate > 0 && isFinite(o.rate) ? o.rate : 1;
+    src.playbackRate.value = rate;
+    let tail = src, f = null;
+    if (o.lowpass || o.highpass) {
+      f = ctx.createBiquadFilter();
+      f.type = o.lowpass ? 'lowpass' : 'highpass';
+      f.frequency.value = safeHz(o.lowpass || o.highpass);
+      src.connect(f);
+      tail = f;
+    }
+    const whole = b.len / rate;
+    const len = o.dur > 0 && o.dur < whole ? o.dur : whole;
+    const g = ctx.createGain();
+    // Up from nothing over a few thousandths: a cut that starts inside a sound would click.
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(o.gain, t0 + AUDIO.sampled.rampIn);
+    if (len < whole) {
+      g.gain.setValueAtTime(o.gain, t0 + len * AUDIO.sampled.cutFrom);
+      g.gain.linearRampToValueAtTime(0, t0 + len);
+    }
+    tail.connect(g);
+    const pan = outlet(g, o.pan, o.wet);
+    src.start(t0, b.lead, b.len);
+    src.stop(t0 + len + 0.05);
+    src.onended = () => release(src, f, g, pan);
+    return true;
+  } catch (e) { return false; }
+}
+
+/**
+ * Play what AUDIO.sampled has for `key`: a list of layers, each one of a few
+ * recordings picked at random, at a level, a pitch and a little off it. All of
+ * it or none: half a sound is worse than the old one whole, so if any layer's
+ * recording is not there yet nothing is played and the caller is told no.
+ *
+ * @param {string} key
+ * @param {Object} [m] what this one time changes: gain and rate (both
+ *   multiply), delay and wet (both add), pan, and dur (seconds, where a layer
+ *   has no shorter one of its own)
+ * @returns {boolean}
+ */
+function recipe(key, m) {
+  return recipeOf(scapeOn ? AUDIO.sampled[key] : null, m);
+}
+function recipeOf(layers, m) {
+  if (!scapeOn || !layers || !layers.length) return false;
+  const picks = [];
+  for (let i = 0; i < layers.length; i++) {
+    const s = layers[i].s[(Math.random() * layers[i].s.length) | 0];
+    if (!bank[s]) return false;
+    picks.push(s);
+  }
+  m = m || {};
+  const trim = AUDIO.sampled.trim > 0 ? AUDIO.sampled.trim : 1;
+  const gain = (typeof m.gain === 'number' && isFinite(m.gain) ? m.gain : 1) * trim;
+  const rate = m.rate > 0 && isFinite(m.rate) ? m.rate : 1;
+  for (let i = 0; i < layers.length; i++) {
+    const l = layers[i];
+    if (l.chance < 1 && Math.random() > l.chance) continue;
+    sample({
+      s: picks[i], gain: l.gain * gain,
+      rate: (l.rate || 1) * rate * Math.pow(2, jitterCents(l.cents || 0) / 1200),
+      delay: (l.delay || 0) + (m.delay || 0), pan: m.pan, wet: (l.wet || 0) + (m.wet || 0),
+      lowpass: l.lowpass, highpass: l.highpass, dur: m.dur > 0 && !(l.dur < m.dur) ? m.dur : l.dur
+    });
+  }
+  return true;
+}
+
+/**
+ * The recorded engine. It is made into a ring here and not in the file: an MP3
+ * has a little silence at each end that no player agrees about, so the join is
+ * cut and crossfaded from the decoded sound, where a sample is a sample. It
+ * goes in ahead of `engLevel`, so everything that already rides the engine
+ * (her speed, the boarding hush, the lean into a turn) rides it too, and her
+ * own arithmetic engine drops to `synthKeep` of itself to make room.
+ */
+function startEngineLoop() {
+  const P = AUDIO.sampled.engine;
+  const b = bank[P.s];
+  if (!P.on || !b || engLoop || !engLevel || !engSynth) return;
+  try {
+    const rate = b.buf.sampleRate;
+    const from = Math.floor(b.lead * rate);
+    const xf = Math.floor(P.crossfade * rate);
+    const n = Math.min(Math.floor(b.len * rate), b.buf.length - from) - xf;
+    if (!(n > rate) || !(xf > 0)) return;
+    const x = b.buf.getChannelData(0);
+    const ring = ctx.createBuffer(1, n, rate);
+    const d = ring.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = x[from + i];
+    // The end that was cut off is faded out over the start as the start fades in: equal power, so no dip.
+    for (let i = 0; i < xf; i++) {
+      const a = i / xf;
+      d[i] = x[from + i] * Math.sqrt(a) + x[from + n + i] * Math.sqrt(1 - a);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = ring;
+    src.loop = true;
+    src.playbackRate.value = P.rateIdle;
+    const g = ctx.createGain();
+    g.gain.value = P.gain;
+    src.connect(g);
+    g.connect(engLevel);
+    src.start();
+    engSynth.gain.setTargetAtTime(P.synthKeep, now(), P.fadeIn);
+    engLoop = src;
+  } catch (e) { engLoop = null; }
+}
+
 /**
  * BITS. A handful of short bursts scattered over `span` seconds, crowded
  * toward the start and thinning, each at its own pitch near `fhz` and a little
@@ -973,6 +1154,10 @@ function scaleClimb(degree, steps) {
 let engFund = null, engBody = null, engClatter = null, engClatterBand = null;
 let engHiss = null, engGrind = null, engChugLfo = null, engChugDepth = null;
 let engChug = null, engLow = null, engLevel = null, engPan = null;
+/** What she makes of her own engine, as a share: all of it until there is a recording to stand beside it. */
+let engSynth = null;
+/** The recorded engine, going round. */
+let engLoop = null;
 /** The lope: the slow second modulation of the chug gain, and its depth. */
 let engLopeLfo = null, engLopeDepth = null;
 /** The wind over the hull: a band of noise and its level. */
@@ -1031,7 +1216,10 @@ function buildEngine() {
   engLevel.gain.setValueAtTime(0, t);
 
   engChug.connect(engLow);
-  engLow.connect(engLevel);
+  engSynth = ctx.createGain();
+  engSynth.gain.value = 1;
+  engLow.connect(engSynth);
+  engSynth.connect(engLevel);
   // The harmonics a small speaker can play. See AUDIO.engine.grit.
   try {
     const G = E.grit;
@@ -1050,7 +1238,7 @@ function buildEngine() {
       top.frequency.value = safeHz(G.lowpassHz);
       const share = ctx.createGain();
       share.gain.value = G.mix;
-      engLow.connect(bend); bend.connect(under); under.connect(top); top.connect(share); share.connect(engLevel);
+      engLow.connect(bend); bend.connect(under); under.connect(top); top.connect(share); share.connect(engSynth);
     }
   } catch (e) { /* she runs clean */ }
 
@@ -1438,6 +1626,10 @@ function tickEngine() {
 
   try {
     setSmooth(engFund.frequency, 'fund', safeHz(hz), t, glide, E.epsilonHz);
+    if (engLoop) {
+      const P = AUDIO.sampled.engine;
+      setSmooth(engLoop.playbackRate, 'looprate', P.rateIdle * Math.pow(hz / E.hzIdle, P.follow), t, glide, P.epsilonRate);
+    }
     setSmooth(engBody.frequency, 'body', safeHz(hz * E.bodyMul), t, glide, E.epsilonHz);
     setSmooth(engClatter.frequency, 'clat', safeHz(hz * E.clatterMul), t, glide, E.epsilonHz);
     setSmooth(engClatterBand.frequency, 'clatB', safeHz(hz * E.clatterMul), t, glide, E.epsilonHz);
@@ -1576,6 +1768,7 @@ function sGun(level) {
   // metronome is what makes a sound unbearable rather than merely frequent.
   const detune = (Math.random() * 2 - 1) * C.jitterCents;
   const vary = 1 + (Math.random() * 2 - 1) * C.jitterGain;
+  if (recipe('gun', { gain: sustain * vary, rate: Math.pow(2, detune / 1200) * (1 + n * AUDIO.sampled.gunLevelRate) })) return;
 
   tone({
     type: 'triangle', hz: C.bodyHz + n * C.levelHz, to: C.bodyDrop, detune,
@@ -1614,6 +1807,7 @@ function sBolt(kind, pos) {
     const H = SFX.barge;
     if (!gate('shell', C.cooldown)) return;
     if (!budget(PRI_LOW, H.shellDur, 1)) return;
+    if (recipe('shell', { gain: vary, pan, wet: at.wet })) return;
     tone({
       type: 'sawtooth', hz: H.shellHz, to: H.shellDrop, detune, dur: H.shellDur,
       gain: H.shellGain * vary,
@@ -1623,6 +1817,7 @@ function sBolt(kind, pos) {
   }
   if (!gate('bolt', C.cooldown)) return;
   if (!budget(PRI_LOW, C.dur, 2)) return;
+  if (recipe('bolt', { gain: vary, pan, wet: at.wet })) return;
   // A triangle, not the square it was: the falling pitch is what says "shot",
   // and the square's upper harmonics were only what made it sting.
   tone({
@@ -1648,6 +1843,7 @@ function sFoeHit(p) {
     if (p.blocked) {
       if (!gate('block', SFX.foeHit.cooldown)) return;
       if (!budget(PRI_LOW, H.blockDur, 2)) return;
+      if (recipe('block', { pan })) return;
       noise({ fhz: H.blockHz, q: H.blockQ, dur: H.blockDur, gain: H.blockGain, pan });
       tone({
         type: 'square', hz: H.blockPipHz, to: H.blockPipDrop,
@@ -1658,6 +1854,7 @@ function sFoeHit(p) {
     // The drive pod. This one counts, so it rings.
     if (!gate('weak', SFX.foeHit.cooldown)) return;
     if (!budget(PRI_HIGH, H.weakDur, 2)) return;
+    if (recipe('weak', { pan })) return;
     bell({ hz: H.weakHz, ratio: H.weakRatio, index: H.weakIndex, dur: H.weakDur, gain: H.weakGain, pan });
     return;
   }
@@ -1668,6 +1865,7 @@ function sFoeHit(p) {
   // The most repeated hostile sound there is, so never the same twice. And a
   // triangle pip: the square had nothing after it to stop its harmonics.
   const vary = jitterLevel(C.jitterGain);
+  if (recipe('foeHit', { gain: vary, pan })) return;
   noise({ fhz: C.tickHz, q: C.tickQ, dur: C.tickDur, gain: C.tickGain * vary, pan });
   noise({ filter: 'highpass', fhz: C.sparkHz, dur: C.sparkDur, gain: C.sparkGain * vary, attack: AUDIO.snap, pan });
   tone({
@@ -1692,6 +1890,7 @@ function sFoeDie(kind, pos) {
   // and stay an exact multiple apart.
   const detune = jitterCents(C.jitterCents);
   const vary = jitterLevel(C.jitterGain) * at.gain;
+  if (recipe('foeDie', { gain: vary, rate: scale, pan, wet })) return;
   tone({
     type: 'sawtooth', hz: C.screechHz * scale, to: C.screechDrop * scale, detune,
     dur: C.screechDur, gain: C.screechGain * vary,
@@ -1750,6 +1949,7 @@ function sFoeAim(p) {
   if (!budget(PRI_LOW, dur, 1)) return;
   // A barge is lower than a drifter in everything, its warning included.
   const scale = p && p.kind === 'barge' ? C.bargeScale : 1;
+  if (recipe('foeAim', { pan: panOf(p && p.pos), rate: scale, dur })) return;
   tone({
     type: 'sawtooth', hz: C.hz * scale, to: C.rise * scale, glide: dur,
     dur, gain: C.gain, attack: C.attack, swell: C.swellFrom,
@@ -1766,6 +1966,7 @@ function sFoeSpawn(kind) {
   if (!budget(PRI_LOW, C.dur, 1)) return;
   const mul = Math.pow(C.streakStep, Math.min(spawnStreak, C.streakMax));
   spawnStreak++;
+  if (recipe('foeSpawn', { rate: mul })) return;
   tone({
     type: 'sawtooth', hz: C.hz * mul, to: C.rise * mul, glide: C.glide,
     dur: C.dur, gain: C.gain,
@@ -1780,6 +1981,7 @@ function sFoeEscape(kind) {
   if (kind === 'barge') {
     // Something that big leaving has to sound like something leaving.
     if (!budget(PRI_HIGH, C.bargeDur, 2)) return;
+    if (recipe('bargeEscape')) return;
     noise({ filter: 'lowpass', fhz: C.bargeHz, fto: C.bargeDrop, dur: C.bargeDur, gain: C.bargeGain });
     tone({
       type: 'sine', hz: C.bargeToneHz, to: C.bargeToneDrop,
@@ -1788,6 +1990,7 @@ function sFoeEscape(kind) {
     return;
   }
   if (!budget(PRI_LOW, C.dur, 1)) return;
+  if (recipe('foeEscape')) return;
   noise({ filter: 'lowpass', fhz: C.hz, fto: C.drop, dur: C.dur, gain: C.gain });
 }
 
@@ -1830,6 +2033,12 @@ function sShatter(oreKey, scale, pos, pip, climb) {
   // they all move by the same few cents or not at all.
   const detune = jitterCents(C.jitterCents);
   const vary = scale * jitterLevel(C.jitterGain) * at.gain;
+  // Stone, when there is a recording of it. The pip is the tune of a run and is always hers.
+  const P = AUDIO.sampled;
+  if (scapeOn && recipeOf(P.ore[oreKey] || P.ore.other, { gain: vary, pan, wet })) {
+    if (pip) orePip(O, climb, detune, vary, pan);
+    return;
+  }
 
   noise({
     fhz: O.noiseHz, fto: O.noiseHz * C.crackSweep, q: O.noiseQ,
@@ -1852,15 +2061,20 @@ function sShatter(oreKey, scale, pos, pip, climb) {
       dur: D.dur, gain: D.gain * vary, pan, scatter: D.scatter, wet
     });
   }
-  if (pip) {
-    // The pip starts on the ore's own note, or `climb` notes of the key
-    // above it when this is one of a run. The shatter above never moves.
-    const hz = O.hz * scaleClimb(O.degree, climb);
-    tone({
-      type: 'sine', hz, to: hz * C.pipMul, glide: C.pipDur, detune,
-      dur: C.pipDur, gain: C.pipGain * vary, delay: C.pipDelay, pan
-    });
-  }
+  if (pip) orePip(O, climb, detune, vary, pan);
+}
+
+/**
+ * The pip on a mined rock: the ore's own note, or `climb` notes of the key
+ * above it when this is one of a run. It is the same over either soundscape.
+ */
+function orePip(O, climb, detune, vary, pan) {
+  const C = SFX.ore;
+  const hz = O.hz * scaleClimb(O.degree, climb);
+  tone({
+    type: 'sine', hz, to: hz * C.pipMul, glide: C.pipDur, detune,
+    dur: C.pipDur, gain: C.pipGain * vary, delay: C.pipDelay, pan
+  });
 }
 
 /** How many ore have been mined one straight after another. */
@@ -1911,6 +2125,7 @@ function sImpact(pos, hard, kind) {
   // She is the thing that was hit, so it is close, and only a little to one side.
   const pan = panOf(pos) * C.panKeep;
   const wet = C.wet;
+  if (recipe(kind === 'dock' ? 'impactDock' : 'impactRock', { gain: k, pan })) return;
   const hz = C.clangHz * K.pitch * Math.pow(2, jitterCents(C.jitterCents) / 1200);
   bell({
     hz, ratio: C.clangRatio, index: C.clangIndex, indexDecay: C.clangStrike,
@@ -1989,6 +2204,7 @@ function sHoldFull(oreKey, pos) {
   hushBeam();
   if (!budget(PRI_LOW, C.dur * 2 + C.gap, shatterCost(false) + 2)) return;
   sShatter(oreKey, C.shatterScale, pos, false);
+  if (recipe('holdFull', { delay: 0.04 })) return;
   tone({ type: 'square', hz: C.hz, dur: C.dur, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz, delay: 0.04 });
   tone({ type: 'square', hz: C.drop, dur: C.dur + 0.04, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz, delay: 0.04 + C.gap });
 }
@@ -2014,6 +2230,14 @@ function sDamage(p) {
 
   const src = p && p.source;
   if (src === 'pressure') { sPlate(); hullLow(p); return; }
+  // A recording of the blow, over the thud that is felt more than heard.
+  const P = AUDIO.sampled;
+  if (scapeOn && recipeOf(P.hit[src] || P.hit.rock, { gain: g })) {
+    tone({ type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur, gain: C.thudGain * g * P.hitThud, attack: 0.002 });
+    duck(Math.max(C.duck, AUDIO.engine.stumbleDepth), C.duckHold + AUDIO.engine.stumbleHold);
+    hullLow(p);
+    return;
+  }
 
   tone({ type: 'sine', hz: C.thudHz, to: C.thudDrop, dur: C.thudDur, gain: C.thudGain * g, attack: 0.002 });
   // The thud again, four times higher and much quieter. The sine above is
@@ -2079,6 +2303,7 @@ function sHullAlarm() {
   // One pulse sounds at a time, so one pulse's sources are what is booked:
   // the note, the one beside it, and the octave above.
   budget(PRI_ALWAYS, total, A.unison.length + 2);
+  if (recipe('hullAlarm')) { duck(A.duck, total); return; }
   for (let i = 0; i < A.pattern.length; i++) {
     const hz = A.pattern[i] ? A.hzHigh : A.hzLow;
     const delay = A.delay + i * step;
@@ -2101,6 +2326,7 @@ function sHullAlarm() {
 /** A plate gone to the deep: a rivet, and then the plate. */
 function sPlate() {
   const C = SFX.damage.plate;
+  if (recipe('plate')) { duck(SFX.damage.duck, C.ringDelay + C.dur); return; }
   tone({ type: 'square', hz: C.hz, to: C.drop, dur: C.dur, gain: C.gain, attack: 0.002, filter: 'lowpass', fhz: 1400 });
   bell({ hz: C.ringHz, ratio: C.ringRatio, index: C.ringIndex, dur: C.ringDur, gain: C.ringGain, delay: C.ringDelay });
   duck(SFX.damage.duck, C.ringDelay + C.dur);
@@ -2111,6 +2337,8 @@ function sCreak(grip) {
   const C = SFX.creak;
   const dur = C.dur + C.durMore * Math.random(), ticks = Math.round(C.ticks + C.ticksMore * grip);
   if (!budget(PRI_LOW, dur, 3 + ticks)) return;
+  const F = AUDIO.sampled.creakFloor;
+  if (recipe('creak', { gain: F + (1 - F) * grip, pan: Math.random() * 1.2 - 0.6 })) return;
   const hz = C.hzLow + (C.hzHigh - C.hzLow) * Math.random(), pan = Math.random() * 1.2 - 0.6;
   const bend = Math.random() < 0.5 ? 1 + C.bend : 1 - C.bend;
   tone({
@@ -2129,6 +2357,7 @@ function sCreak(grip) {
 /** A rush of air: up as a wind takes her, down as it lets her go. */
 function sGust(C, key) {
   if (!gate(key, C.cooldown) || !budget(PRI_LOW, C.dur, 1)) return;
+  if (recipe(key === 'windin' ? 'windIn' : 'windOut')) return;
   noise({ fhz: C.hz, fto: C.to, q: C.q, dur: C.dur, gain: C.gain, attack: C.attack, swell: C.swell });
 }
 
@@ -2136,6 +2365,8 @@ function sGust(C, key) {
 function sCountryIn() {
   const C = SFX.countryIn;
   if (!gate('countryin', C.cooldown) || !budget(PRI_LOW, C.dur, 3)) return;
+  // Weather, a long way off, under the two notes.
+  recipe('countryIn');
   const o = { type: 'sawtooth', dur: C.dur, attack: C.attack, hold: C.hold, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz };
   tone(Object.assign({ hz: C.hz }, o));
   tone(Object.assign({ hz: C.hz * C.second }, o));
@@ -2158,6 +2389,7 @@ function sAbort() {
   stopLatch();
   stopBeam();
   budget(PRI_ALWAYS, C.groanDur, 4);
+  if (recipe('abort')) { duck(C.duck, C.duckHold); return; }
   // Held at level for the first part of the fall. A groan is something that
   // goes on; as a pluck this had gone quiet before the pitch had moved far.
   tone({
@@ -2199,6 +2431,7 @@ function sKlaxon() {
   // slots for two seconds and silence the pilot's own gun under the alarm
   // that tells them to use it.
   budget(PRI_ALWAYS, total, C.unison.length + 3);
+  if (recipe('klaxon')) { duck(C.duck, total); return; }
   let at = 0;
   for (let i = 0; i < C.pattern.length; i++) {
     if (i > 0 && i % C.phrase === 0) at += C.rest;
@@ -2230,6 +2463,7 @@ function sKlaxon() {
 function sWaveStart() {
   const C = SFX.waveStart;
   if (!budget(PRI_HIGH, C.noiseDur, 3)) return;
+  if (recipe('waveStart')) return;
   tone({ type: 'sine', hz: C.hz, dur: C.dur, gain: C.gain, attack: C.attack });
   // Everything else in this sound is under 200 Hz, which on a phone is
   // nothing at all. A quiet overtone of the sine, so the wave landing is an
@@ -2246,6 +2480,7 @@ function sWaveClear(last) {
   const notes = last ? C.notes.concat([C.lastNote]) : C.notes;
   const dur = last ? C.lastDur : C.dur;
   if (!budget(PRI_HIGH, dur, notes.length * 2)) return;
+  if (recipe(last ? 'waveClearLast' : 'waveClear')) return;
   for (let i = 0; i < notes.length; i++) {
     bell({ hz: notes[i], ratio: C.ratio, index: C.index, dur, gain: C.gain, delay: i * C.gap });
   }
@@ -2255,6 +2490,7 @@ function sWaveClear(last) {
 function sLegStart() {
   const C = SFX.legStart;
   budget(PRI_ALWAYS, C.dur, 2);
+  if (recipe('legStart')) { duck(C.duck, C.dur); return; }
   // Held: a horn is leaned on. Both notes hold together and fall together.
   tone({
     type: 'sawtooth', hz: C.hz, dur: C.dur, hold: C.hold, gain: C.gain, attack: C.attack,
@@ -2272,6 +2508,7 @@ function sDockApproach() {
   const C = SFX.dockApproach;
   if (!gate('dockapproach', C.cooldown)) return;
   if (!budget(PRI_HIGH, C.dur, 2)) return;
+  if (recipe('dockApproach')) return;
   bell({ hz: C.hz, ratio: C.ratio, index: C.index, dur: C.dur, gain: C.gain, lowpassHz: C.lowpassHz });
 }
 
@@ -2285,6 +2522,7 @@ function sDockBell() {
   // sets of FM bells struck together is a chord nobody chose. Let the payment
   // finish, then ring. If there was no payment this is imperceptible.
   const lead = since('deliver') < C.afterDeliverDelay ? C.afterDeliverDelay : 0;
+  if (recipe('dockBell', { delay: lead })) { duck(C.duck, lead + C.duckHold); return; }
 
   bell({
     hz: C.hz, ratio: C.ratio, index: C.index, indexDecay: C.indexDecay,
@@ -2351,6 +2589,8 @@ function sLatch(pos, seconds) {
   const windup = (typeof seconds === 'number' && isFinite(seconds) && seconds > 0)
     ? seconds : C.windup;
   if (!budget(PRI_HIGH, windup, 3)) return;
+  // The clamp going on, over the grind of it.
+  recipe('latch', { pan: panOf(pos) });
   noise({ fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain, pan });
 
   try {
@@ -2602,6 +2842,7 @@ function sSteal(kind, pos) {
   }
 
   if (!budget(PRI_HIGH, C.slurpDur, 2)) return;
+  if (recipe('steal', { pan: panOf(pos) })) { duck(C.duck, C.duckHold); return; }
   tone({
     type: 'sawtooth', hz: C.slurpHz, to: C.slurpDrop, dur: C.slurpDur, gain: C.slurpGain,
     filter: 'lowpass', fhz: C.slurpLowpassHz, q: C.slurpLowpassQ, pan
@@ -2616,6 +2857,7 @@ function sShakeoff(pos) {
   stopLatch();
   budget(PRI_HIGH, C.clangDur, 3);
   const pan = panOf(pos);
+  if (recipe('shakeoff', { pan })) return;
   bell({ hz: C.clangHz, ratio: C.clangRatio, index: C.clangIndex, dur: C.clangDur, gain: C.clangGain, pan });
   tone({
     type: 'sine', hz: C.pipHz, to: C.pipRise, glide: C.pipDur,
@@ -2630,6 +2872,7 @@ function sBargeSpawn() {
   const C = SFX.barge;
   if (!gate('bargespawn', C.spawnCooldown)) return;
   budget(PRI_ALWAYS, C.spawnDur, 3);
+  if (recipe('bargeSpawn')) { duck(C.duck, C.spawnDur); return; }
   // All three voices hold together. A foghorn is the longest held note in
   // the game, and on the decaying envelope it was a thud with a pitch.
   tone({
@@ -2659,6 +2902,7 @@ function sBargeDie(pos) {
   const pan = at.pan;
   const wet = at.wet;
   const k = at.gain;
+  if (recipe('bargeDie', { gain: k, pan, wet })) { duck(C.duck, C.duckHold); return; }
   noise({ filter: 'lowpass', fhz: C.dieHz, fto: C.dieDrop, dur: C.dieDur, gain: C.dieGain * k, pan, wet, wide: true });
   // She does not go up once.
   noise({
@@ -2688,6 +2932,9 @@ function sSystem(p) {
   const C = SFX.system;
   const down = !!(p && p.down);
   if (!budget(PRI_HIGH, down ? C.downDur : C.upDur, down ? 2 : 1)) return;
+  // Whichever way it is made, she has to know: a shot out engine sputters until it is back.
+  if (p && p.system === 'engine') engineFault = down;
+  if (recipe(down ? 'systemDown' : 'systemUp')) { if (down) duck(C.duck, C.duckHold); return; }
   if (down) {
     tone({
       type: 'sawtooth', hz: C.downHz, to: C.downDrop, dur: C.downDur, gain: C.downGain,
@@ -2721,6 +2968,7 @@ function sRockNear() {
   const C = SFX.rockNear;
   if (!gate('rocknear', C.cooldown)) return;
   if (!budget(PRI_HIGH, C.dur * C.reps + C.gap, C.reps)) return;
+  if (recipe('rockNear')) return;
   // One roll for the pair, so the echo is an echo of the tock before it.
   const detune = jitterCents(C.jitterCents);
   let level = C.gain * jitterLevel(C.jitterGain);
@@ -2738,6 +2986,8 @@ function sRockNear() {
 function sSell() {
   const C = SFX.sell;
   if (!budget(PRI_HIGH, C.dur, C.notes.length * 2 + 1)) return;
+  // Coin, under the chime.
+  recipe('coins');
   for (let i = 0; i < C.notes.length; i++) {
     bell({ hz: C.notes[i], ratio: C.ratio, index: C.index, dur: C.dur, gain: C.gain, delay: i * C.gap });
   }
@@ -2780,6 +3030,7 @@ function sClick() {
   const C = SFX.click;
   if (!gate('click', C.cooldown)) return;
   if (!budget(PRI_LOW, C.dur, 2)) return;
+  if (recipe('click')) return;
   noise({ fhz: C.tickHz, q: C.tickQ, dur: C.tickDur, gain: C.tickGain });
   tone({ type: 'sine', hz: C.hz, dur: C.dur, gain: C.gain });
 }
@@ -2788,6 +3039,7 @@ function sDeny() {
   const C = SFX.deny;
   if (!gate('deny', C.cooldown)) return;
   if (!budget(PRI_HIGH, C.dur * 2 + C.gap, 2)) return;
+  if (recipe('deny')) return;
   tone({ type: 'square', hz: C.hz, dur: C.dur, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz });
   tone({ type: 'square', hz: C.hz, dur: C.dur, gain: C.gain, filter: 'lowpass', fhz: C.lowpassHz, delay: C.gap });
 }
@@ -2795,6 +3047,7 @@ function sDeny() {
 function sCraft() {
   const C = SFX.craft;
   if (!budget(PRI_HIGH, C.steamDur, 3)) return;
+  if (recipe('craft')) return;
   noise({ fhz: C.clankHz, q: C.clankQ, dur: C.clankDur, gain: C.clankGain });
   noise({ fhz: C.steamHz, fto: C.steamDrop, q: C.steamQ, dur: C.steamDur, gain: C.steamGain, attack: C.steamAttack });
   tone({ type: 'sine', hz: C.pipHz, to: C.pipRise, glide: C.pipDur, dur: C.pipDur, gain: C.pipGain, delay: C.pipDelay });
@@ -2811,6 +3064,7 @@ function sJob() {
 function sBuy() {
   const C = SFX.buy;
   if (!budget(PRI_HIGH, C.bellDur, C.pips.length + 2)) return;
+  recipe('coins');
   for (let i = 0; i < C.pips.length; i++) {
     tone({
       type: 'square', hz: C.pips[i], dur: C.pipDur, gain: C.pipGain,
@@ -2824,6 +3078,7 @@ function sView() {
   const C = SFX.view;
   if (!gate('view', C.cooldown)) return;
   if (!budget(PRI_LOW, C.dur, 2)) return;
+  if (recipe('view')) return;
   tone({ type: 'sine', hz: C.hz, to: C.drop, dur: C.dur, gain: C.gain });
   noise({ filter: 'lowpass', fhz: C.bedHz, dur: C.bedDur, gain: C.bedGain });
 }

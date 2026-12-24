@@ -7,3 +7,4 @@ dist/
 
 # Recordings of the game, made by .harness/ear. Big, and made again by running it.
 sound-test/*.wav
+sound-test/candidates/

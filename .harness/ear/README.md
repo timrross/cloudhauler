@@ -19,3 +19,14 @@ Run it from the project folder: the driver serves the page from where it is run.
 
 `sound-test/index.html` plays the same recordings, before and after, for a person with ears.
 The "wind:in" error the recorder prints is its own: it sets the event off without the river's name.
+
+## Two soundscapes
+
+The game has two: the recorded one (the default) and the synthesised one it falls back to.
+`Q='?sound=synth'` in front of the `drive.mjs` line records the synthesised one from the same build.
+
+    node .harness/ear/board.mjs sound-test original=/tmp/ear/old synth=/tmp/ear/synth recorded=/tmp/ear/samp
+
+builds the listening page with one button per soundscape for every sound. The recordings the game
+plays are packed from `assets/sounds` by `node tools/pack-sounds.mjs`; what is played for what is
+`AUDIO.sampled` in `src/data.js`.

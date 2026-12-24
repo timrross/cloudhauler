@@ -4091,6 +4091,157 @@ export const AUDIO = {
    * far from the asked pitch they stray when nobody says (`spread`, a ratio).
    */
   grain: { crowd: 1.6, durMin: 0.6, durVary: 0.8, fade: 0.6, levelMin: 0.6, spread: 1.5 },
+  /*
+   * THE RECORDINGS: what is played for what. See "THE SECOND SOUNDSCAPE" in
+   * audio.js for why and how, and tools/pack-sounds.mjs for the recordings
+   * themselves, which all have their peak at 0.9.
+   *
+   * Each entry is a list of layers. A layer is `s`, one or more recordings to
+   * pick from at random; `gain`, which is the peak it plays at before the mix;
+   * and optionally `rate` (its speed, so its pitch: 0.5 is an octave down and
+   * twice as long), `cents` (how far off that it may land, either way),
+   * `delay`, `wet` (more room), `lowpass`/`highpass` in Hz, `dur` (seconds
+   * kept), `chance` (0..1 that it plays).
+   *
+   * `on` false, or ?sound=synth on the address, and none of it is used.
+   */
+  sampled: {
+    on: true,
+    /* Where a recording starts in its buffer: the first sample over `leadOver`, less `leadBack` seconds. */
+    leadOver: 0.02, leadBack: 0.001,
+    /* A recording cut short holds its level for this share of what is kept and fades over the rest. */
+    cutFrom: 0.6,
+    /* And every one comes up from nothing over this long, so a cut that starts inside a sound does not click. */
+    rampIn: 0.003,
+    /*
+     * One number over all of them. Recordings go on longer than the tones they
+     * stand in for, so at the same peaks the recorded game measured 2 LU
+     * louder than the other, and the louder of two things always sounds the
+     * better: this is what makes the comparison a fair one.
+     */
+    trim: 0.85,
+    /*
+     * The engine could be a recording of a machine going round (the code is
+     * startEngineLoop in audio.js) and was, for one listen: her own
+     * arithmetic engine was the better of the two, so it is off and no
+     * recording of one is packed. To try another, pack one as `s`, set `on`.
+     */
+    engine: { on: false, s: 'engine', crossfade: 0.5, gain: 0.5, rateIdle: 0.62, follow: 0.75, synthKeep: 0.45, fadeIn: 0.4, epsilonRate: 0.002 },
+    /* Each gun level is this much higher in pitch than the one under it. */
+    gunLevelRate: 0.03,
+    /*
+     * VINTAGE. From here to `steal`, what is played was cut from film sound
+     * effects of the 1930s and 40s (the USC Optical Sound Effects Library) and
+     * old navy recordings: see assets/sounds/LICENSE.md. A musket for her gun,
+     * a cannon for a barge's, a spark for a drifter's bolt, ricochets off
+     * armour, and an explosion with what it threw still coming down.
+     */
+    gun: [
+      /* The crack and little after it: she fires up to twelve times a second, and a shot that lasts runs into the next and is a roar. */
+      { s: ['musket'], gain: 0.13, cents: 60, wet: 0.08, dur: 0.14 },
+      { s: ['thump'], gain: 0.15, rate: 0.9, cents: 40 }
+    ],
+    bolt: [{ s: ['spark'], gain: 0.15, cents: 120, dur: 0.3 }],
+    shell: [{ s: ['cannon'], gain: 0.12, rate: 1.25, cents: 40, dur: 1.2, wet: 0.15 }],
+    foeHit: [
+      /* No ricochet here: that is what a shot that did NOT count sounds like (`block`). */
+      { s: ['tickA', 'tickB', 'tickC'], gain: 0.2, rate: 1.15, cents: 150, dur: 0.16 }
+    ],
+    block: [
+      { s: ['ricoA', 'ricoB', 'ricoC'], gain: 0.09, cents: 80 },
+      { s: ['sheet'], gain: 0.07, rate: 0.8, cents: 60 }
+    ],
+    foeDie: [
+      { s: ['explosion'], gain: 0.33, rate: 1.25, cents: 120, wet: 0.25, dur: 1.5 },
+      { s: ['crackA'], gain: 0.14, rate: 0.7, cents: 150, wet: 0.25 },
+      { s: ['debris'], gain: 0.15, cents: 200, delay: 0.08, wet: 0.25 }
+    ],
+    bargeDie: [
+      { s: ['explosion'], gain: 0.32, rate: 0.8, wet: 0.3 },
+      { s: ['cannon'], gain: 0.24, rate: 0.7, delay: 0.25, wet: 0.3 },
+      { s: ['boomSub'], gain: 0.3 },
+      { s: ['debris'], gain: 0.25, rate: 0.7, delay: 0.3, wet: 0.3 },
+      { s: ['clangA'], gain: 0.2, rate: 0.5, delay: 0.15, wet: 0.3 }
+    ],
+    /* THE KLAXON IS A KLAXON: an old car's ahooga. The warning before a wave. */
+    klaxon: [{ s: ['ahooga'], gain: 0.26, wet: 0.15 }],
+    /* A barge arrives behind a fog horn, a dock answers her with a steam whistle. */
+    bargeSpawn: [{ s: ['fogHorn'], gain: 0.28, rate: 0.85, wet: 0.3 }],
+    dockApproach: [{ s: ['whistle'], gain: 0.09, wet: 0.3, dur: 1.5 }],
+    /* A wave seen off is a ship's bell; the last of them, two. */
+    waveClear: [{ s: ['shipBell'], gain: 0.18, rate: 0.6, wet: 0.3 }],
+    waveClearLast: [{ s: ['shipBell'], gain: 0.2, rate: 0.6, wet: 0.3 }, { s: ['shipBell'], gain: 0.16, rate: 0.6, delay: 0.5, wet: 0.3 }],
+    /* A system goes down in steam and comes back with a latch and a telegraph's ding. */
+    systemDown: [{ s: ['hiss'], gain: 0.3, dur: 1 }, { s: ['latchV'], gain: 0.24, rate: 0.7 }],
+    systemUp: [{ s: ['latchV'], gain: 0.1 }, { s: ['ding'], gain: 0.15, delay: 0.12 }],
+    abort: [{ s: ['steamStop'], gain: 0.4, wet: 0.15 }],
+    /* The hull is going: a hand cranked fire bell. */
+    hullAlarm: [{ s: ['fireBell'], gain: 0.3 }],
+    /* Drifters come in like a biplane going by and wind up their shot on a ratchet. */
+    foeSpawn: [{ s: ['biplane'], gain: 0.12, cents: 60, wet: 0.2 }],
+    foeAim: [{ s: ['ratchet'], gain: 0.26, cents: 60 }],
+    foeEscape: [{ s: ['swishB'], gain: 0.05, rate: 0.9, cents: 100 }],
+    rockNear: [{ s: ['swishA'], gain: 0.08, cents: 120 }, { s: ['swishB'], gain: 0.06, delay: 0.12, cents: 120 }],
+    /* A barge that gets away goes behind its own horn, further off. A weak point is struck plate; a full hold, two knocks. */
+    bargeEscape: [{ s: ['fogHorn'], gain: 0.14, rate: 0.7, lowpass: 900, wet: 0.3 }],
+    weak: [{ s: ['clangD'], gain: 0.4, rate: 1.2, dur: 0.25 }],
+    holdFull: [{ s: ['knock'], gain: 0.18, rate: 0.9 }, { s: ['knock'], gain: 0.15, rate: 0.75, delay: 0.1 }],
+    plate: [{ s: ['tickC'], gain: 0.36, rate: 0.7 }, { s: ['sheet'], gain: 0.26, rate: 0.6, delay: 0.13 }],
+    /* She casts off behind a ship's horn. */
+    legStart: [{ s: ['shipHorn'], gain: 0.22, wet: 0.25 }],
+    latch: [{ s: ['latchV'], gain: 0.26, rate: 0.8 }, { s: ['chains'], gain: 0.14, delay: 0.1, dur: 0.8 }],
+    steal: [{ s: ['chains'], gain: 0.36, cents: 60 }, { s: ['coinsV'], gain: 0.16, delay: 0.1 }],
+    /* Stone for all of them, lower for the heavy ore; iron in ferrite, glass in the two that are crystal. */
+    ore: {
+      ferrite: [{ s: ['stoneA', 'stoneB', 'stoneC'], gain: 0.3, rate: 0.72, cents: 120, dur: 0.32 }, { s: ['tickC'], gain: 0.12, rate: 0.7, cents: 80 }],
+      cobalt: [{ s: ['stoneA', 'stoneB', 'stoneC'], gain: 0.3, rate: 0.95, cents: 120, dur: 0.3 }, { s: ['glassB'], gain: 0.14, rate: 0.8, cents: 80 }],
+      aetherite: [{ s: ['stoneA', 'stoneB', 'stoneC'], gain: 0.26, rate: 1.2, cents: 120, dur: 0.28 }, { s: ['glassA'], gain: 0.22, cents: 80 }],
+      other: [{ s: ['stoneA', 'stoneB', 'stoneC'], gain: 0.3, cents: 120, dur: 0.3 }]
+    },
+    /*
+     * She hits something. Chosen by ear, from thirteen: a gong with its top
+     * off (`bellLow`, which rings at 229 Hz) and a slammed sheet of metal
+     * (`slamLow`). Over what gave way: stone from a rock, timber from a dock.
+     * A dock is the bigger thing, so its lid is lower.
+     */
+    impactRock: [
+      { s: ['bellLow'], gain: 0.4, rate: 1, cents: 60, wet: 0.25 },
+      { s: ['slamLow'], gain: 0.44, rate: 1, cents: 80, wet: 0.2 },
+      { s: ['stoneA', 'stoneB', 'stoneC'], gain: 0.3, rate: 0.7, cents: 100 },
+      { s: ['crackA'], gain: 0.14, rate: 0.8 }
+    ],
+    impactDock: [
+      { s: ['bellLow'], gain: 0.5, rate: 0.84, cents: 60, wet: 0.3 },
+      { s: ['slamLow'], gain: 0.46, rate: 0.84, cents: 80, wet: 0.25 },
+      { s: ['crackA', 'crackB'], gain: 0.22, rate: 0.75, cents: 100 }
+    ],
+    /* A blow to the hull, by what dealt it. `hitThud` is how much of the old thud stays under it. */
+    hitThud: 0.7,
+    hit: {
+      rock: [{ s: ['slam'], gain: 0.42, rate: 0.85, cents: 80, wet: 0.1 }, { s: ['crackB'], gain: 0.15 }],
+      bolt: [{ s: ['slamB'], gain: 0.38, rate: 0.9, cents: 80 }, { s: ['tickA', 'tickB'], gain: 0.2, rate: 0.8 }],
+      ram: [{ s: ['clangD'], gain: 0.45, rate: 0.75, cents: 60, wet: 0.15 }, { s: ['slamLow'], gain: 0.4 }],
+      grab: [{ s: ['latch'], gain: 0.26, rate: 0.9 }]
+    },
+    dockBell: [
+      { s: ['bellLow'], gain: 0.34, wet: 0.35 },
+      { s: ['bell'], gain: 0.14, rate: 0.4, wet: 0.35 },
+      { s: ['bellLow'], gain: 0.2, delay: 0.55, wet: 0.35 }
+    ],
+    shakeoff: [{ s: ['spring'], gain: 0.3, cents: 60 }],
+    /* Timber, slowed to the size of a hull. `creakFloor` is how loud the gentlest one is against the worst. */
+    creakFloor: 0.6,
+    creak: [{ s: ['creakA', 'creakB'], gain: 0.2, rate: 0.5, cents: 300 }, { s: ['crackB'], gain: 0.06, rate: 0.6, delay: 0.25, chance: 0.5 }],
+    windIn: [{ s: ['airB'], gain: 0.14, rate: 0.5, lowpass: 3000 }],
+    windOut: [{ s: ['airB'], gain: 0.1, rate: 0.42, lowpass: 2500 }],
+    countryIn: [{ s: ['thunder'], gain: 0.18, rate: 0.9, wet: 0.2 }],
+    click: [{ s: ['click'], gain: 0.12, cents: 60 }],
+    view: [{ s: ['clickB'], gain: 0.12 }],
+    deny: [{ s: ['knock'], gain: 0.2, rate: 0.9 }, { s: ['knock'], gain: 0.16, rate: 0.8, delay: 0.11 }],
+    craft: [{ s: ['hammer'], gain: 0.2, cents: 80 }, { s: ['hammer'], gain: 0.16, rate: 1.1, delay: 0.16 }, { s: ['airB'], gain: 0.07, delay: 0.25 }],
+    coins: [{ s: ['coins'], gain: 0.1, cents: 100 }]
+  },
+
   /* The last thing before the speaker: nothing gets past 1, and what is over `knee` is bent, not cut. */
   ceiling: { knee: 0.7 },
   /** Seconds to fade the master when muting, long enough to avoid a click. */

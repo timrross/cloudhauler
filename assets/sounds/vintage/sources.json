@@ -1,0 +1,2107 @@
+[
+ {
+  "file": "internet_archive_dod/Klaxon_horn.wav",
+  "title": "Klaxon_horn",
+  "author": "U.S. Department of Defense (DefenseLINK sounds)",
+  "licence": "Public domain (US Government work; archive.org item marked public domain)",
+  "page_url": "https://archive.org/details/ShipsKlaxonHorn",
+  "download_url": "https://archive.org/download/ShipsKlaxonHorn/Klaxon_horn.wav",
+  "target": "A",
+  "note": "US DoD \"Ship's klaxon horn\": naval klaxon alarm, 5 s. File kept: original. Measured: a repeating upward whoop, 430 to 1800 Hz about every 0.9 s, continuous for the whole file. More a whooping ship alarm than an ahooga. Low fidelity: 8-bit, 11 kHz. No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 5.23,
+  "bytes": 57706,
+  "events": [],
+  "peak_db": -23
+ },
+ {
+  "file": "internet_archive_dod/submarine_dive_horn.wav",
+  "title": "submarine_dive_horn",
+  "author": "U.S. Department of Defense (DefenseLINK sounds)",
+  "licence": "Public domain (US Government work; archive.org item marked public domain)",
+  "page_url": "https://archive.org/details/SubmarineDiveAlarm",
+  "download_url": "https://archive.org/download/SubmarineDiveAlarm/submarine_dive_horn.wav",
+  "target": "A",
+  "note": "US DoD \"Submarine dive alarm\": the classic dive horn, under 2 s. File kept: original. Measured: two 0.5 s blasts (430 and 710 Hz components), the classic \"aooga, aooga\". Low fidelity: 8-bit, 11 kHz. Loud parts (seconds, automatic detection): 0.0-0.5, 0.9-1.4.",
+  "secs": 1.88,
+  "bytes": 20820,
+  "events": [
+   [
+    0.0,
+    0.5
+   ],
+   [
+    0.9,
+    1.4
+   ]
+  ],
+  "peak_db": -2
+ },
+ {
+  "file": "internet_archive_usc/G37-09-Aah-Oo-Gah.flac",
+  "title": "G37-09-Aah-Oo-Gah",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_37_Horns",
+  "download_url": "https://archive.org/download/GOLD_TAPE_37_Horns/G37-09-Aah-Oo-Gah.flac",
+  "target": "A",
+  "note": "1930s-40s optical film effect titled \"Aah-Oo-Gah\": several ahooga horn takes in 20 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_37_Horns/G37-09-Aah-Oo-Gah.wav Measured: six takes between 0.6 and 3 s long; harsh, with strong energy near 3.6 kHz over a 510 Hz body. Loud parts (seconds, automatic detection): 0.0-0.6, 1.0-2.8, 4.7-7.3, 9.6-12.7, 14.1-15.4, 16.8-18.8.",
+  "secs": 20.0,
+  "bytes": 1747405,
+  "events": [
+   [
+    0.0,
+    0.6
+   ],
+   [
+    1.0,
+    2.8
+   ],
+   [
+    4.7,
+    7.3
+   ],
+   [
+    9.6,
+    12.7
+   ],
+   [
+    14.1,
+    15.4
+   ],
+   [
+    16.8,
+    18.8
+   ]
+  ],
+  "peak_db": -25
+ },
+ {
+  "file": "internet_archive_usc/G37-10-French Auto Horn.flac",
+  "title": "G37-10-French Auto Horn",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_37_Horns",
+  "download_url": "https://archive.org/download/GOLD_TAPE_37_Horns/G37-10-French%20Auto%20Horn.flac",
+  "target": "A",
+  "note": "\"French Auto Horn\", 19 s, several honks. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_37_Horns/G37-10-French%20Auto%20Horn.wav Loud parts (seconds, automatic detection): 0.1-0.9, 1.6-3.1, 3.7-4.0, 4.6-5.0, 5.7-6.0, 6.7-6.9, 7.5-8.3, 8.8-9.9, 10.4-10.6, 11.3-12.5, 13.2-13.3, 14.0-14.6, 15.2-15.4, 16.0-16.3, 16.8-17.1, 17.6-18.0....",
+  "secs": 19.25,
+  "bytes": 1727907,
+  "events": [
+   [
+    0.1,
+    0.9
+   ],
+   [
+    1.6,
+    3.1
+   ],
+   [
+    3.7,
+    4.0
+   ],
+   [
+    4.6,
+    5.0
+   ],
+   [
+    5.7,
+    6.0
+   ],
+   [
+    6.7,
+    6.9
+   ],
+   [
+    7.5,
+    8.3
+   ],
+   [
+    8.8,
+    9.9
+   ],
+   [
+    10.4,
+    10.6
+   ],
+   [
+    11.3,
+    12.5
+   ],
+   [
+    13.2,
+    13.3
+   ],
+   [
+    14.0,
+    14.6
+   ],
+   [
+    15.2,
+    15.4
+   ],
+   [
+    16.0,
+    16.3
+   ],
+   [
+    16.8,
+    17.1
+   ],
+   [
+    17.6,
+    18.0
+   ],
+   [
+    18.4,
+    18.6
+   ],
+   [
+    19.1,
+    19.2
+   ]
+  ],
+  "peak_db": -18
+ },
+ {
+  "file": "internet_archive_usc/G45-01-Sub Alarm.flac",
+  "title": "G45-01-Sub Alarm",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_45_Submarine_Effects",
+  "download_url": "https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-01-Sub%20Alarm.flac",
+  "target": "A",
+  "note": "\"Sub Alarm\", 16 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-01-Sub%20Alarm.wav Measured: one continuous 14 s tone that glides up from about 600 Hz to 2500 Hz, i.e. a siren winding up, not a honk. Loud parts (seconds, automatic detection): 0.9-15.0.",
+  "secs": 15.84,
+  "bytes": 1388389,
+  "events": [
+   [
+    0.9,
+    15.0
+   ]
+  ],
+  "peak_db": -27
+ },
+ {
+  "file": "internet_archive_usc/G45-15-Hornlike Sub Alarm.flac",
+  "title": "G45-15-Hornlike Sub Alarm",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_45_Submarine_Effects",
+  "download_url": "https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-15-Hornlike%20Sub%20Alarm.flac",
+  "target": "A",
+  "note": "\"Hornlike Sub Alarm\", 12 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-15-Hornlike%20Sub%20Alarm.wav Measured: one steady 9 s harsh horn, 625 Hz body with strong harmonics near 3.9 kHz. Cut a 1 s slice for a klaxon blast. Loud parts (seconds, automatic detection): 0.5-9.7.",
+  "secs": 11.81,
+  "bytes": 1090396,
+  "events": [
+   [
+    0.5,
+    9.7
+   ]
+  ],
+  "peak_db": -25
+ },
+ {
+  "file": "internet_archive_usc/R12-41-Old Car Horn.wav",
+  "title": "R12-41-Old Car Horn",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Bells_Horns_Whistles",
+  "download_url": "https://archive.org/download/Red_Library_Bells_Horns_Whistles/R12-41-Old%20Car%20Horn.wav",
+  "target": "A",
+  "note": "\"Old Car Horn\", 8 s. File kept: original. Measured: four honks, mostly a steady 766 Hz. Loud parts (seconds, automatic detection): 0.6-1.1, 1.6-2.1, 2.5-3.7, 7.0-7.6.",
+  "secs": 7.88,
+  "bytes": 1136554,
+  "events": [
+   [
+    0.6,
+    1.1
+   ],
+   [
+    1.6,
+    2.1
+   ],
+   [
+    2.5,
+    3.7
+   ],
+   [
+    7.0,
+    7.6
+   ]
+  ],
+  "peak_db": -22
+ },
+ {
+  "file": "internet_archive_usc/R12-42-Old Car Horn.flac",
+  "title": "R12-42-Old Car Horn",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Bells_Horns_Whistles",
+  "download_url": "https://archive.org/download/Red_Library_Bells_Horns_Whistles/R12-42-Old%20Car%20Horn.flac",
+  "target": "A",
+  "note": "\"Old Car Horn\", 6 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Bells_Horns_Whistles/R12-42-Old%20Car%20Horn.wav Measured: three honks at a steady 740 Hz. Loud parts (seconds, automatic detection): 0.2-0.6, 2.2-3.1, 4.1-4.7.",
+  "secs": 5.78,
+  "bytes": 491674,
+  "events": [
+   [
+    0.2,
+    0.6
+   ],
+   [
+    2.2,
+    3.1
+   ],
+   [
+    4.1,
+    4.7
+   ]
+  ],
+  "peak_db": -24
+ },
+ {
+  "file": "internet_archive_usc/R18-31-Old Car Ahooga Horn.flac",
+  "title": "R18-31-Old Car Ahooga Horn",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Bells_Horns_Whistles",
+  "download_url": "https://archive.org/download/Red_Library_Bells_Horns_Whistles/R18-31-Old%20Car%20Ahooga%20Horn.flac",
+  "target": "A",
+  "note": "1930s-40s optical film effect titled \"Old Car Ahooga Horn\", about 5 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Bells_Horns_Whistles/R18-31-Old%20Car%20Ahooga%20Horn.wav Measured: two ahoogas of about 1.7 s each (0.5-2.2 s and 2.9-4.5 s); pitch goes about 680 Hz, up to 1190 Hz, back to 680 Hz, which is the ah-OO-gah contour. Best single klaxon. Loud parts (seconds, automatic detection): 0.5-2.2, 2.9-4.5.",
+  "secs": 5.2,
+  "bytes": 454073,
+  "events": [
+   [
+    0.5,
+    2.2
+   ],
+   [
+    2.9,
+    4.5
+   ]
+  ],
+  "peak_db": -24
+ },
+ {
+  "file": "wikimedia_commons/Alarm_-_Diving_-_H8.ogg",
+  "title": "Alarm - Diving - H8",
+  "author": "Unknown (attributed to the US Navy; taken from a third-party \"Authentic Navy Alarm Sounds\" page)",
+  "licence": "Public domain claimed (PD-USGov-Military-Navy); provenance weaker than the others, double check",
+  "page_url": "https://commons.wikimedia.org/wiki/File:Alarm_-_Diving_-_H8.ogg",
+  "download_url": "https://upload.wikimedia.org/wikipedia/commons/3/37/Alarm_-_Diving_-_H8.ogg",
+  "target": "A",
+  "note": "\"A submarine's mechanical horn diving alarm.\" Two blasts of about 1.3 s, each a motor horn that spins up to a steady tone near 1590 Hz and runs down. 44.1 kHz, cleaner than the DoD files. Loud parts (seconds, automatic detection): 0.0-1.3, 2.1-3.4.",
+  "secs": 4.07,
+  "bytes": 65330,
+  "events": [
+   [
+    0.0,
+    1.3
+   ],
+   [
+    2.1,
+    3.4
+   ]
+  ],
+  "peak_db": -14
+ },
+ {
+  "file": "wikimedia_commons/WWII_submarine_dive_klaxon.ogg",
+  "title": "WWII submarine dive klaxon",
+  "author": "United States Navy",
+  "licence": "Public domain (PD-USGov-Military-Navy)",
+  "page_url": "https://commons.wikimedia.org/wiki/File:WWII_submarine_dive_klaxon.ogg",
+  "download_url": "https://upload.wikimedia.org/wikipedia/commons/8/83/WWII_submarine_dive_klaxon.ogg",
+  "target": "A",
+  "note": "\"A submarine dive alert (or klaxon) aboard a World War II U.S. Navy submarine.\" Same DoD recording as internet_archive_dod/submarine_dive_horn.wav but with four blasts instead of two. Low fidelity (11 kHz). Loud parts (seconds, automatic detection): 0.0-0.5, 0.9-1.4, 1.9-2.3, 2.8-3.3.",
+  "secs": 3.77,
+  "bytes": 20290,
+  "events": [
+   [
+    0.0,
+    0.5
+   ],
+   [
+    0.9,
+    1.4
+   ],
+   [
+    1.9,
+    2.3
+   ],
+   [
+    2.8,
+    3.3
+   ]
+  ],
+  "peak_db": -2
+ },
+ {
+  "file": "internet_archive_usc/G37-08-Ship Horn.flac",
+  "title": "G37-08-Ship Horn",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_37_Horns",
+  "download_url": "https://archive.org/download/GOLD_TAPE_37_Horns/G37-08-Ship%20Horn.flac",
+  "target": "B",
+  "note": "\"Ship Horn\", 26 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_37_Horns/G37-08-Ship%20Horn.wav Loud parts (seconds, automatic detection): 0.1-1.4, 3.7-4.4, 6.6-10.7, 12.9-16.7, 19.5-23.3, 25.9-26.0.",
+  "secs": 25.98,
+  "bytes": 2243535,
+  "events": [
+   [
+    0.1,
+    1.4
+   ],
+   [
+    3.7,
+    4.4
+   ],
+   [
+    6.6,
+    10.7
+   ],
+   [
+    12.9,
+    16.7
+   ],
+   [
+    19.5,
+    23.3
+   ],
+   [
+    25.9,
+    26.0
+   ]
+  ],
+  "peak_db": -18
+ },
+ {
+  "file": "internet_archive_usc/G48-05-Steam Train Whistle.flac",
+  "title": "G48-05-Steam Train Whistle",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_47_48_49_Trains",
+  "download_url": "https://archive.org/download/GOLD_TAPE_47_48_49_Trains/G48-05-Steam%20Train%20Whistle.flac",
+  "target": "B",
+  "note": "\"Steam Train Whistle\", 26 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_47_48_49_Trains/G48-05-Steam%20Train%20Whistle.wav Measured: only one loud event stands out (0.6-1.7 s); the rest of the 26 s is much quieter, probably distant whistles. Loud parts (seconds, automatic detection): 0.6-1.7.",
+  "secs": 26.32,
+  "bytes": 2249103,
+  "events": [
+   [
+    0.6,
+    1.7
+   ]
+  ],
+  "peak_db": -14
+ },
+ {
+  "file": "internet_archive_usc/HORNAir_Fog horn with echo_CS_USC.wav",
+  "title": "HORNAir_Fog horn with echo_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_HORNS",
+  "download_url": "https://archive.org/download/SSE_Library_HORNS/AIR%20POWERED/HORNAir_Fog%20horn%20with%20echo_CS_USC.wav",
+  "target": "B",
+  "note": "\"Fog horn with echo\", 9 s. File kept: original. Loud parts (seconds, automatic detection): 0.1-4.7.",
+  "secs": 9.34,
+  "bytes": 1346382,
+  "events": [
+   [
+    0.1,
+    4.7
+   ]
+  ],
+  "peak_db": -18
+ },
+ {
+  "file": "internet_archive_usc/HORNAir_Two tone fog horn_CS_USC.wav",
+  "title": "HORNAir_Two tone fog horn_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_HORNS",
+  "download_url": "https://archive.org/download/SSE_Library_HORNS/AIR%20POWERED/HORNAir_Two%20tone%20fog%20horn_CS_USC.wav",
+  "target": "B",
+  "note": "\"Two tone fog horn\", 3 s one-shot. File kept: original. Loud parts (seconds, automatic detection): 0.1-2.3.",
+  "secs": 2.89,
+  "bytes": 417386,
+  "events": [
+   [
+    0.1,
+    2.3
+   ]
+  ],
+  "peak_db": -21
+ },
+ {
+  "file": "internet_archive_usc/R20-28-Steam Whistle.flac",
+  "title": "R20-28-Steam Whistle",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Bells_Horns_Whistles",
+  "download_url": "https://archive.org/download/Red_Library_Bells_Horns_Whistles/R20-28-Steam%20Whistle.flac",
+  "target": "B",
+  "note": "\"Steam Whistle\", 22 s, likely several blasts. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Bells_Horns_Whistles/R20-28-Steam%20Whistle.wav Loud parts (seconds, automatic detection): 0.0-5.8, 7.7-13.5, 15.4-21.3.",
+  "secs": 21.5,
+  "bytes": 1808131,
+  "events": [
+   [
+    0.0,
+    5.8
+   ],
+   [
+    7.7,
+    13.5
+   ],
+   [
+    15.4,
+    21.3
+   ]
+  ],
+  "peak_db": -24
+ },
+ {
+  "file": "internet_archive_usc/R20-36-Boat Steam Whistle.mp3",
+  "title": "R20-36-Boat Steam Whistle",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Bells_Horns_Whistles",
+  "download_url": "https://archive.org/download/Red_Library_Bells_Horns_Whistles/R20-36-Boat%20Steam%20Whistle.mp3",
+  "target": "B",
+  "note": "\"Boat Steam Whistle\", 44 s. File kept: archive.org MP3 derivative (original WAV is 6.0 MB). Original: https://archive.org/download/Red_Library_Bells_Horns_Whistles/R20-36-Boat%20Steam%20Whistle.wav Loud parts (seconds, automatic detection): 0.7-3.1, 3.8-4.5, 5.1-5.9, 6.7-8.6, 9.3-11.9, 12.6-13.3, 13.9-14.7, 15.5-17.4, 18.1-20.7, 21.4-22.2, 22.7-23.6, 24.3-26.2, 26.9-29.5, 30.3-30.9, 31.5-32.4, 33.1-35.0....",
+  "secs": 43.56,
+  "bytes": 542483,
+  "events": [
+   [
+    0.7,
+    3.1
+   ],
+   [
+    3.8,
+    4.5
+   ],
+   [
+    5.1,
+    5.9
+   ],
+   [
+    6.7,
+    8.6
+   ],
+   [
+    9.3,
+    11.9
+   ],
+   [
+    12.6,
+    13.3
+   ],
+   [
+    13.9,
+    14.7
+   ],
+   [
+    15.5,
+    17.4
+   ],
+   [
+    18.1,
+    20.7
+   ],
+   [
+    21.4,
+    22.2
+   ],
+   [
+    22.7,
+    23.6
+   ],
+   [
+    24.3,
+    26.2
+   ],
+   [
+    26.9,
+    29.5
+   ],
+   [
+    30.3,
+    30.9
+   ],
+   [
+    31.5,
+    32.4
+   ],
+   [
+    33.1,
+    35.0
+   ],
+   [
+    36.3,
+    36.8
+   ],
+   [
+    37.5,
+    38.0
+   ],
+   [
+    38.5,
+    39.1
+   ]
+  ],
+  "peak_db": -21
+ },
+ {
+  "file": "wikimedia_commons/Parovoz_sound.ogg",
+  "title": "Parovoz sound (steam locomotive signal)",
+  "author": "Alex Alex Lep",
+  "licence": "Public domain (PD-self, released by the uploader)",
+  "page_url": "https://commons.wikimedia.org/wiki/File:Parovoz_sound.ogg",
+  "download_url": "https://upload.wikimedia.org/wikipedia/commons/c/c6/Parovoz_sound.ogg",
+  "target": "B",
+  "note": "Russian description: \"steam locomotive signal\". A single 2.7 s whistle blast, a ready one-shot. 22 kHz mono. Loud parts (seconds, automatic detection): 0.1-2.8.",
+  "secs": 3.41,
+  "bytes": 15445,
+  "events": [
+   [
+    0.1,
+    2.8
+   ]
+  ],
+  "peak_db": -8
+ },
+ {
+  "file": "wikimedia_commons/Steam_Whistle_at_Georgia_Tech.ogg",
+  "title": "Steam Whistle at Georgia Tech",
+  "author": "Zeroping",
+  "licence": "CC0 1.0",
+  "page_url": "https://commons.wikimedia.org/wiki/File:Steam_Whistle_at_Georgia_Tech.ogg",
+  "download_url": "https://upload.wikimedia.org/wikipedia/commons/c/c2/Steam_Whistle_at_Georgia_Tech.ogg",
+  "target": "B",
+  "note": "\"A recording of the steam whistle at the Georgia Institute of Technology, recorded at some distance.\" One long blast of about 12 s with outdoor ambience. Loud parts (seconds, automatic detection): 2.3-14.1.",
+  "secs": 19.93,
+  "bytes": 397712,
+  "events": [
+   [
+    2.3,
+    14.1
+   ]
+  ],
+  "peak_db": -10
+ },
+ {
+  "file": "wikimedia_commons/WWS_Steamwhistle.ogg",
+  "title": "WWS Steamwhistle (steamboat \"Nixe\", 1939)",
+  "author": "Work With Sounds / Konrad Gutkowski",
+  "licence": "CC BY 4.0 (SECOND CHOICE, credit required)",
+  "page_url": "https://commons.wikimedia.org/wiki/File:WWS_Steamwhistle.ogg",
+  "download_url": "https://upload.wikimedia.org/wikipedia/commons/b/b4/WWS_Steamwhistle.ogg",
+  "target": "B",
+  "note": "Museum recording of the steam whistle of the 1939 steamboat \"Nixe\". One clean blast of about 5 s. Credit: \"Work With Sounds / Konrad Gutkowski, CC BY 4.0\". Loud parts (seconds, automatic detection): 1.5-6.3.",
+  "secs": 10.48,
+  "bytes": 125013,
+  "events": [
+   [
+    1.5,
+    6.3
+   ]
+  ],
+  "peak_db": -19
+ },
+ {
+  "file": "internet_archive_usc/G39-24-Steam Hiss.flac",
+  "title": "G39-24-Steam Hiss",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_39_Miscellaneous",
+  "download_url": "https://archive.org/download/GOLD_TAPE_39_Miscellaneous/G39-24-Steam%20Hiss.flac",
+  "target": "C",
+  "note": "\"Steam Hiss\", 18 s (long vent). File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_39_Miscellaneous/G39-24-Steam%20Hiss.wav Loud parts (seconds, automatic detection): 0.6-1.5, 3.6-11.4, 12.5-12.9.",
+  "secs": 18.48,
+  "bytes": 1681238,
+  "events": [
+   [
+    0.6,
+    1.5
+   ],
+   [
+    3.6,
+    11.4
+   ],
+   [
+    12.5,
+    12.9
+   ]
+  ],
+  "peak_db": -24
+ },
+ {
+  "file": "internet_archive_usc/R17-35-Steam or Compressed Air.flac",
+  "title": "R17-35-Steam or Compressed Air",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Air_Industry",
+  "download_url": "https://archive.org/download/Red_Library_Air_Industry/R17-35-Steam%20or%20Compressed%20Air.flac",
+  "target": "C",
+  "note": "\"Steam or Compressed Air\", 10 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Air_Industry/R17-35-Steam%20or%20Compressed%20Air.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 10.31,
+  "bytes": 976675,
+  "events": [],
+  "peak_db": -27
+ },
+ {
+  "file": "internet_archive_usc/R19-37-Steam Hiss.flac",
+  "title": "R19-37-Steam Hiss",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Air_Industry",
+  "download_url": "https://archive.org/download/Red_Library_Air_Industry/R19-37-Steam%20Hiss.flac",
+  "target": "C",
+  "note": "\"Steam Hiss\", 6 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Air_Industry/R19-37-Steam%20Hiss.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 6.09,
+  "bytes": 580997,
+  "events": [],
+  "peak_db": -26
+ },
+ {
+  "file": "internet_archive_usc/R19-39-Steam Hiss.flac",
+  "title": "R19-39-Steam Hiss",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Air_Industry",
+  "download_url": "https://archive.org/download/Red_Library_Air_Industry/R19-39-Steam%20Hiss.flac",
+  "target": "C",
+  "note": "\"Steam Hiss\", 3 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Air_Industry/R19-39-Steam%20Hiss.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 2.52,
+  "bytes": 253469,
+  "events": [],
+  "peak_db": -27
+ },
+ {
+  "file": "internet_archive_usc/R19-40-Steam Hiss.flac",
+  "title": "R19-40-Steam Hiss",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Air_Industry",
+  "download_url": "https://archive.org/download/Red_Library_Air_Industry/R19-40-Steam%20Hiss.flac",
+  "target": "C",
+  "note": "\"Steam Hiss\", 9 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Air_Industry/R19-40-Steam%20Hiss.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 8.65,
+  "bytes": 775922,
+  "events": [],
+  "peak_db": -24
+ },
+ {
+  "file": "internet_archive_usc/R20-41-Locomotive Stops Hard with Steam.flac",
+  "title": "R20-41-Locomotive Stops Hard with Steam",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Trains",
+  "download_url": "https://archive.org/download/Red_Library_Trains/R20-41-Locomotive%20Stops%20Hard%20with%20Steam.flac",
+  "target": "C",
+  "note": "\"Locomotive Stops Hard with Steam\", 5 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Trains/R20-41-Locomotive%20Stops%20Hard%20with%20Steam.wav Loud parts (seconds, automatic detection): 0.3-4.2.",
+  "secs": 5.0,
+  "bytes": 443028,
+  "events": [
+   [
+    0.3,
+    4.2
+   ]
+  ],
+  "peak_db": -22
+ },
+ {
+  "file": "internet_archive_usc/CHAINMvmt_Chains moving on deck of ship waves_CS_USC.flac",
+  "title": "CHAINMvmt_Chains moving on deck of ship; waves_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_CHAINS",
+  "download_url": "https://archive.org/download/SSE_Library_CHAINS/MOVEMENT/CHAINMvmt_Chains%20moving%20on%20deck%20of%20ship%3B%20waves_CS_USC.flac",
+  "target": "D",
+  "note": "\"Chains moving on deck of ship; waves\", 18 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_CHAINS/MOVEMENT/CHAINMvmt_Chains%20moving%20on%20deck%20of%20ship%3B%20waves_CS_USC.wav Loud parts (seconds, automatic detection): 0.1-0.3, 3.2-4.1, 4.4-5.0, 7.7-8.2, 8.5-8.7, 9.0-9.7, 10.6-11.7, 12.9-13.5, 15.2-15.5, 15.8-16.0, 16.8-17.8.",
+  "secs": 17.87,
+  "bytes": 1604108,
+  "events": [
+   [
+    0.1,
+    0.3
+   ],
+   [
+    3.2,
+    4.1
+   ],
+   [
+    4.4,
+    5.0
+   ],
+   [
+    7.7,
+    8.2
+   ],
+   [
+    8.5,
+    8.7
+   ],
+   [
+    9.0,
+    9.7
+   ],
+   [
+    10.6,
+    11.7
+   ],
+   [
+    12.9,
+    13.5
+   ],
+   [
+    15.2,
+    15.5
+   ],
+   [
+    15.8,
+    16.0
+   ],
+   [
+    16.8,
+    17.8
+   ]
+  ],
+  "peak_db": -15
+ },
+ {
+  "file": "internet_archive_usc/CLOCKTick_Bomb timing device mechanical timer_CS_USC.mp3",
+  "title": "CLOCKTick_Bomb timing device; mechanical timer_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_CLOCKS",
+  "download_url": "https://archive.org/download/SSE_Library_CLOCKS/TICK/CLOCKTick_Bomb%20timing%20device%3B%20mechanical%20timer_CS_USC.mp3",
+  "target": "D",
+  "note": "\"Bomb timing device; mechanical timer\", 30 s of clockwork ticking. File kept: archive.org MP3 derivative (original WAV is 4.2 MB). Original: https://archive.org/download/SSE_Library_CLOCKS/TICK/CLOCKTick_Bomb%20timing%20device%3B%20mechanical%20timer_CS_USC.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 30.32,
+  "bytes": 820210,
+  "events": [],
+  "peak_db": -26
+ },
+ {
+  "file": "internet_archive_usc/DOORHdwr_Short door latch_CS_USC.wav",
+  "title": "DOORHdwr_Short door latch_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_DOORS",
+  "download_url": "https://archive.org/download/SSE_Library_DOORS/HARDWARE/DOORHdwr_Short%20door%20latch_CS_USC.wav",
+  "target": "D",
+  "note": "\"Short door latch\", 1 s one-shot. File kept: original. Loud parts (seconds, automatic detection): 0.0-0.5.",
+  "secs": 0.68,
+  "bytes": 98714,
+  "events": [
+   [
+    0.0,
+    0.5
+   ]
+  ],
+  "peak_db": -31
+ },
+ {
+  "file": "internet_archive_usc/MECHClik_Metal clicks several takes_CS_USC.flac",
+  "title": "MECHClik_Metal clicks; several takes_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_MECHANICAL",
+  "download_url": "https://archive.org/download/SSE_Library_MECHANICAL/CLICK/MECHClik_Metal%20clicks%3B%20several%20takes_CS_USC.flac",
+  "target": "D",
+  "note": "\"Metal clicks; several takes\", 24 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_MECHANICAL/CLICK/MECHClik_Metal%20clicks%3B%20several%20takes_CS_USC.wav Loud parts (seconds, automatic detection): 0.5-1.3, 1.7-2.4, 10.5-10.5, 12.7-12.7, 15.8-15.9, 19.5-19.6, 21.7-21.8.",
+  "secs": 24.36,
+  "bytes": 1469590,
+  "events": [
+   [
+    0.5,
+    1.3
+   ],
+   [
+    1.7,
+    2.4
+   ],
+   [
+    10.5,
+    10.5
+   ],
+   [
+    12.7,
+    12.7
+   ],
+   [
+    15.8,
+    15.9
+   ],
+   [
+    19.5,
+    19.6
+   ],
+   [
+    21.7,
+    21.8
+   ]
+  ],
+  "peak_db": -14
+ },
+ {
+  "file": "internet_archive_usc/R16-33-Chains Dragging.flac",
+  "title": "R16-33-Chains Dragging",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Metal",
+  "download_url": "https://archive.org/download/Red_Library_Metal/R16-33-Chains%20Dragging.flac",
+  "target": "D",
+  "note": "\"Chains Dragging\", 22 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Metal/R16-33-Chains%20Dragging.wav Loud parts (seconds, automatic detection): 0.2-1.7, 3.2-5.1, 5.4-5.8, 7.2-9.2, 12.8-12.9, 14.7-15.0, 16.6-16.9, 18.7-19.0.",
+  "secs": 21.95,
+  "bytes": 1914860,
+  "events": [
+   [
+    0.2,
+    1.7
+   ],
+   [
+    3.2,
+    5.1
+   ],
+   [
+    5.4,
+    5.8
+   ],
+   [
+    7.2,
+    9.2
+   ],
+   [
+    12.8,
+    12.9
+   ],
+   [
+    14.7,
+    15.0
+   ],
+   [
+    16.6,
+    16.9
+   ],
+   [
+    18.7,
+    19.0
+   ]
+  ],
+  "peak_db": -18
+ },
+ {
+  "file": "internet_archive_usc/R18-01-Large Ratchet Turn and Spin.mp3",
+  "title": "R18-01-Large Ratchet Turn and Spin",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Tools",
+  "download_url": "https://archive.org/download/Red_Library_Tools/R18-01-Large%20Ratchet%20Turn%20and%20Spin.mp3",
+  "target": "D",
+  "note": "\"Large Ratchet Turn and Spin\", 34 s. File kept: archive.org MP3 derivative (original WAV is 4.7 MB). Original: https://archive.org/download/Red_Library_Tools/R18-01-Large%20Ratchet%20Turn%20and%20Spin.wav Loud parts (seconds, automatic detection): 0.1-1.4, 4.8-7.0, 9.0-9.3, 10.9-12.6, 13.5-15.7, 16.0-16.1, 26.8-29.1, 30.1-30.7, 32.2-32.8.",
+  "secs": 34.3,
+  "bytes": 464533,
+  "events": [
+   [
+    0.1,
+    1.4
+   ],
+   [
+    4.8,
+    7.0
+   ],
+   [
+    9.0,
+    9.3
+   ],
+   [
+    10.9,
+    12.6
+   ],
+   [
+    13.5,
+    15.7
+   ],
+   [
+    16.0,
+    16.1
+   ],
+   [
+    26.8,
+    29.1
+   ],
+   [
+    30.1,
+    30.7
+   ],
+   [
+    32.2,
+    32.8
+   ]
+  ],
+  "peak_db": -19
+ },
+ {
+  "file": "internet_archive_usc/R22-39-Big Ratchet in Large Room.mp3",
+  "title": "R22-39-Big Ratchet in Large Room",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Foley_Props_3",
+  "download_url": "https://archive.org/download/Red_Library_Foley_Props_3/R22-39-Big%20Ratchet%20in%20Large%20Room.mp3",
+  "target": "D",
+  "note": "\"Big Ratchet in Large Room\", 30 s. File kept: archive.org MP3 derivative (original WAV is 4.1 MB). Original: https://archive.org/download/Red_Library_Foley_Props_3/R22-39-Big%20Ratchet%20in%20Large%20Room.wav Loud parts (seconds, automatic detection): 0.0-0.8, 1.1-12.5, 15.7-29.3.",
+  "secs": 29.97,
+  "bytes": 439413,
+  "events": [
+   [
+    0.0,
+    0.8
+   ],
+   [
+    1.1,
+    12.5
+   ],
+   [
+    15.7,
+    29.3
+   ]
+  ],
+  "peak_db": -21
+ },
+ {
+  "file": "wikimedia_commons/WWS_Alarmclockwinding.ogg",
+  "title": "WWS Alarmclockwinding",
+  "author": "Work With Sounds / Technical Museum of Slovenia",
+  "licence": "CC BY 4.0 (SECOND CHOICE, credit required)",
+  "page_url": "https://commons.wikimedia.org/wiki/File:WWS_Alarmclockwinding.ogg",
+  "download_url": "https://upload.wikimedia.org/wikipedia/commons/7/74/WWS_Alarmclockwinding.ogg",
+  "target": "D",
+  "note": "Winding a twin-bell alarm clock from the first half of the 20th century: about eleven short ratchety winding strokes, then a longer one. The only true clockwork winding found. Quiet recording (peak about -28 dB), needs gain. Credit: \"Work With Sounds / Technical Museum of Slovenia, CC BY 4.0\". Loud parts (seconds, automatic detection): 1.0-1.8, 2.2-2.6, 3.4-3.9, 4.4-4.8, 5.4-5.9, 6.4-7.9, 8.4-8.8, 9.4-9.8, 10.3-10.8, 11.2-11.7, 12.2-12.7, 13.3-16.9.",
+  "secs": 17.56,
+  "bytes": 161005,
+  "events": [
+   [
+    1.0,
+    1.8
+   ],
+   [
+    2.2,
+    2.6
+   ],
+   [
+    3.4,
+    3.9
+   ],
+   [
+    4.4,
+    4.8
+   ],
+   [
+    5.4,
+    5.9
+   ],
+   [
+    6.4,
+    7.9
+   ],
+   [
+    8.4,
+    8.8
+   ],
+   [
+    9.4,
+    9.8
+   ],
+   [
+    10.3,
+    10.8
+   ],
+   [
+    11.2,
+    11.7
+   ],
+   [
+    12.2,
+    12.7
+   ],
+   [
+    13.3,
+    16.9
+   ]
+  ],
+  "peak_db": -28
+ },
+ {
+  "file": "internet_archive_dod/general_quarters.wav",
+  "title": "general_quarters",
+  "author": "U.S. Department of Defense (DefenseLINK sounds)",
+  "licence": "Public domain (US Government work; archive.org item marked public domain)",
+  "page_url": "https://archive.org/details/GeneralQuartersBattleStations",
+  "download_url": "https://archive.org/download/GeneralQuartersBattleStations/general_quarters.wav",
+  "target": "E",
+  "note": "US DoD \"General Quarters Battle Stations\": shipboard general alarm (likely with a voice call). File kept: original. Low fidelity: 8-bit, 11 kHz. Mostly continuous sound; contents beyond the title are not described at the source. Loud parts (seconds, automatic detection): 8.8-8.8, 9.2-9.8.",
+  "secs": 14.42,
+  "bytes": 159012,
+  "events": [
+   [
+    8.8,
+    8.8
+   ],
+   [
+    9.2,
+    9.8
+   ]
+  ],
+  "peak_db": -5
+ },
+ {
+  "file": "internet_archive_usc/ALRMBell_Old style fire alarm bell hand cranked_CS_USC.flac",
+  "title": "ALRMBell_Old style fire alarm bell; hand cranked_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_ALARMS",
+  "download_url": "https://archive.org/download/SSE_Library_ALARMS/BELL/ALRMBell_Old%20style%20fire%20alarm%20bell%3B%20hand%20cranked_CS_USC.flac",
+  "target": "E",
+  "note": "\"Old style fire alarm bell; hand cranked\", 23 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_ALARMS/BELL/ALRMBell_Old%20style%20fire%20alarm%20bell%3B%20hand%20cranked_CS_USC.wav Loud parts (seconds, automatic detection): 0.1-4.2, 4.6-4.7, 6.0-9.3, 12.9-16.6, 18.9-22.5.",
+  "secs": 22.79,
+  "bytes": 2056998,
+  "events": [
+   [
+    0.1,
+    4.2
+   ],
+   [
+    4.6,
+    4.7
+   ],
+   [
+    6.0,
+    9.3
+   ],
+   [
+    12.9,
+    16.6
+   ],
+   [
+    18.9,
+    22.5
+   ]
+  ],
+  "peak_db": -18
+ },
+ {
+  "file": "internet_archive_usc/ALRMSirn_Hand Cranked siren_CS_USC.mp3",
+  "title": "ALRMSirn_Hand Cranked siren_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_ALARMS",
+  "download_url": "https://archive.org/download/SSE_Library_ALARMS/SIREN/ALRMSirn_Hand%20Cranked%20siren_CS_USC.mp3",
+  "target": "E",
+  "note": "\"Hand Cranked siren\", 57 s. File kept: archive.org MP3 derivative (original WAV is 7.8 MB). Original: https://archive.org/download/SSE_Library_ALARMS/SIREN/ALRMSirn_Hand%20Cranked%20siren_CS_USC.wav Loud parts (seconds, automatic detection): 4.3-4.7, 5.2-7.3, 8.0-8.5, 12.9-15.9, 16.5-16.6, 17.5-17.7, 20.2-26.8, 27.1-28.0, 28.3-30.4, 30.8-30.9, 31.5-36.1, 38.3-40.8, 41.2-44.7, 46.4-49.8, 50.1-50.5, 54.6-54.8.",
+  "secs": 56.93,
+  "bytes": 819873,
+  "events": [
+   [
+    4.3,
+    4.7
+   ],
+   [
+    5.2,
+    7.3
+   ],
+   [
+    8.0,
+    8.5
+   ],
+   [
+    12.9,
+    15.9
+   ],
+   [
+    16.5,
+    16.6
+   ],
+   [
+    17.5,
+    17.7
+   ],
+   [
+    20.2,
+    26.8
+   ],
+   [
+    27.1,
+    28.0
+   ],
+   [
+    28.3,
+    30.4
+   ],
+   [
+    30.8,
+    30.9
+   ],
+   [
+    31.5,
+    36.1
+   ],
+   [
+    38.3,
+    40.8
+   ],
+   [
+    41.2,
+    44.7
+   ],
+   [
+    46.4,
+    49.8
+   ],
+   [
+    50.1,
+    50.5
+   ],
+   [
+    54.6,
+    54.8
+   ]
+  ],
+  "peak_db": -21
+ },
+ {
+  "file": "internet_archive_usc/BOATMil_Navy ship classic danger whistle siren_CS_USC.flac",
+  "title": "BOATMil_Navy ship classic danger whistle siren_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_BOATS",
+  "download_url": "https://archive.org/download/SSE_Library_BOATS/MILITARY/BOATMil_Navy%20ship%20classic%20danger%20whistle%20siren_CS_USC.flac",
+  "target": "E",
+  "note": "\"Navy ship classic danger whistle siren\", 20 s (the whoop-whoop destroyer siren). File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_BOATS/MILITARY/BOATMil_Navy%20ship%20classic%20danger%20whistle%20siren_CS_USC.wav Loud parts (seconds, automatic detection): 0.4-2.4, 2.9-5.1, 5.7-8.5, 10.0-15.7, 16.0-19.7.",
+  "secs": 20.5,
+  "bytes": 1767740,
+  "events": [
+   [
+    0.4,
+    2.4
+   ],
+   [
+    2.9,
+    5.1
+   ],
+   [
+    5.7,
+    8.5
+   ],
+   [
+    10.0,
+    15.7
+   ],
+   [
+    16.0,
+    19.7
+   ]
+  ],
+  "peak_db": -22
+ },
+ {
+  "file": "internet_archive_usc/G45-03-Submarine Bell Alarm.flac",
+  "title": "G45-03-Submarine Bell Alarm",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_45_Submarine_Effects",
+  "download_url": "https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-03-Submarine%20Bell%20Alarm.flac",
+  "target": "E",
+  "note": "\"Submarine Bell Alarm\", 25 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-03-Submarine%20Bell%20Alarm.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 25.0,
+  "bytes": 2159939,
+  "events": [],
+  "peak_db": -23
+ },
+ {
+  "file": "wikimedia_commons/WWS_Firedepartmentbell.ogg",
+  "title": "WWS Firedepartmentbell",
+  "author": "Work With Sounds / Konrad Gutkowski",
+  "licence": "CC BY 4.0 (SECOND CHOICE, credit required)",
+  "page_url": "https://commons.wikimedia.org/wiki/File:WWS_Firedepartmentbell.ogg",
+  "download_url": "https://upload.wikimedia.org/wikipedia/commons/8/8a/WWS_Firedepartmentbell.ogg",
+  "target": "E",
+  "note": "Bell of a late 19th century horse-drawn fire engine, rung by hand as a right-of-way alarm. Two bursts of ringing (3.5 s and 10 s). Credit: \"Work With Sounds / Konrad Gutkowski, CC BY 4.0\". Loud parts (seconds, automatic detection): 0.3-3.8, 7.3-17.9.",
+  "secs": 20.17,
+  "bytes": 279754,
+  "events": [
+   [
+    0.3,
+    3.8
+   ],
+   [
+    7.3,
+    17.9
+   ]
+  ],
+  "peak_db": -15
+ },
+ {
+  "file": "internet_archive_usc/AERORadio_Gas powered model airplane flies until motor_CS_USC.mp3",
+  "title": "AERORadio_Gas powered model airplane flies until motor_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_AIRCRAFT",
+  "download_url": "https://archive.org/download/SSE_Library_AIRCRAFT/RADIO%20CONTROLLED/AERORadio_Gas%20powered%20model%20airplane%20flies%20until%20motor_CS_USC.mp3",
+  "target": "F",
+  "note": "\"Gas powered model airplane flies until motor [cuts]\", 50 s, small buzzing engine. File kept: archive.org MP3 derivative (original WAV is 6.9 MB). Original: https://archive.org/download/SSE_Library_AIRCRAFT/RADIO%20CONTROLLED/AERORadio_Gas%20powered%20model%20airplane%20flies%20until%20motor_CS_USC.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 50.25,
+  "bytes": 908764,
+  "events": [],
+  "peak_db": -26
+ },
+ {
+  "file": "internet_archive_usc/G02-03-Radial Engine Biplane Zooms By.mp3",
+  "title": "G02-03-Radial Engine Biplane Zooms By",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_01_02_Aircraft-Biplanes",
+  "download_url": "https://archive.org/download/GOLD_TAPE_01_02_Aircraft-Biplanes/G02-03-Radial%20Engine%20Biplane%20Zooms%20By.mp3",
+  "target": "F",
+  "note": "\"Radial Engine Biplane Zooms By\", 54 s. File kept: archive.org MP3 derivative (original WAV is 9.5 MB). Original: https://archive.org/download/GOLD_TAPE_01_02_Aircraft-Biplanes/G02-03-Radial%20Engine%20Biplane%20Zooms%20By.wav Loud parts (seconds, automatic detection): 0.2-0.9, 6.9-10.2, 10.8-37.8, 38.2-41.3, 42.3-43.2, 50.1-50.4, 51.2-54.2.",
+  "secs": 54.3,
+  "bytes": 818334,
+  "events": [
+   [
+    0.2,
+    0.9
+   ],
+   [
+    6.9,
+    10.2
+   ],
+   [
+    10.8,
+    37.8
+   ],
+   [
+    38.2,
+    41.3
+   ],
+   [
+    42.3,
+    43.2
+   ],
+   [
+    50.1,
+    50.4
+   ],
+   [
+    51.2,
+    54.2
+   ]
+  ],
+  "peak_db": -24
+ },
+ {
+  "file": "internet_archive_usc/G02-15-Nieuport Biplane Fly By.mp3",
+  "title": "G02-15-Nieuport Biplane Fly By",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_01_02_Aircraft-Biplanes",
+  "download_url": "https://archive.org/download/GOLD_TAPE_01_02_Aircraft-Biplanes/G02-15-Nieuport%20Biplane%20Fly%20By.mp3",
+  "target": "F",
+  "note": "\"Nieuport Biplane Fly By\", 37 s. File kept: archive.org MP3 derivative (original WAV is 7.1 MB). Original: https://archive.org/download/GOLD_TAPE_01_02_Aircraft-Biplanes/G02-15-Nieuport%20Biplane%20Fly%20By.wav Loud parts (seconds, automatic detection): 0.2-1.5, 1.9-3.1, 6.8-6.9, 7.5-11.0, 11.4-19.5, 19.8-26.3, 36.8-36.9.",
+  "secs": 36.91,
+  "bytes": 608125,
+  "events": [
+   [
+    0.2,
+    1.5
+   ],
+   [
+    1.9,
+    3.1
+   ],
+   [
+    6.8,
+    6.9
+   ],
+   [
+    7.5,
+    11.0
+   ],
+   [
+    11.4,
+    19.5
+   ],
+   [
+    19.8,
+    26.3
+   ],
+   [
+    36.8,
+    36.9
+   ]
+  ],
+  "peak_db": -24
+ },
+ {
+  "file": "internet_archive_usc/SWSH_Processed swishes_CS_USC.flac",
+  "title": "SWSH_Processed swishes_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_SWOOSHES",
+  "download_url": "https://archive.org/download/SSE_Library_SWOOSHES/SWISH/SWSH_Processed%20swishes_CS_USC.flac",
+  "target": "F",
+  "note": "\"Processed swishes\", 26 s of whoosh pass-bys. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_SWOOSHES/SWISH/SWSH_Processed%20swishes_CS_USC.wav Loud parts (seconds, automatic detection): 4.5-4.6, 5.6-5.8, 6.7-6.9, 7.8-8.1, 8.9-9.7, 10.0-10.3, 11.0-14.4, 15.1-16.5, 17.1-17.9, 18.3-18.6, 19.4-20.0, 20.4-20.5, 20.9-22.1.",
+  "secs": 26.11,
+  "bytes": 1748898,
+  "events": [
+   [
+    4.5,
+    4.6
+   ],
+   [
+    5.6,
+    5.8
+   ],
+   [
+    6.7,
+    6.9
+   ],
+   [
+    7.8,
+    8.1
+   ],
+   [
+    8.9,
+    9.7
+   ],
+   [
+    10.0,
+    10.3
+   ],
+   [
+    11.0,
+    14.4
+   ],
+   [
+    15.1,
+    16.5
+   ],
+   [
+    17.1,
+    17.9
+   ],
+   [
+    18.3,
+    18.6
+   ],
+   [
+    19.4,
+    20.0
+   ],
+   [
+    20.4,
+    20.5
+   ],
+   [
+    20.9,
+    22.1
+   ]
+  ],
+  "peak_db": -10
+ },
+ {
+  "file": "internet_archive_usc/WHSH-FIREWORKS_Fireworks launching swooshes_CS_USC.wav",
+  "title": "WHSH-FIREWORKS_Fireworks launching swooshes_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_SWOOSHES",
+  "download_url": "https://archive.org/download/SSE_Library_SWOOSHES/WHOOSH/WHSH-FIREWORKS_Fireworks%20launching%20swooshes_CS_USC.wav",
+  "target": "F",
+  "note": "\"Fireworks launching swooshes\", 5 s. File kept: original. Loud parts (seconds, automatic detection): 0.1-0.5, 3.3-3.9.",
+  "secs": 4.83,
+  "bytes": 696644,
+  "events": [
+   [
+    0.1,
+    0.5
+   ],
+   [
+    3.3,
+    3.9
+   ]
+  ],
+  "peak_db": -11
+ },
+ {
+  "file": "internet_archive_usc/BLLTRico_Rifle ricochets_CS_USC.flac",
+  "title": "BLLTRico_Rifle ricochets_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_BULLETS",
+  "download_url": "https://archive.org/download/SSE_Library_BULLETS/RICOCHET/BLLTRico_Rifle%20ricochets_CS_USC.flac",
+  "target": "G",
+  "note": "\"Rifle ricochets\", 13 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_BULLETS/RICOCHET/BLLTRico_Rifle%20ricochets_CS_USC.wav Loud parts (seconds, automatic detection): 0.2-0.8, 1.8-2.7, 3.6-4.5, 5.2-6.1, 7.3-7.4, 8.2-8.6, 9.7-10.5, 11.5-12.3.",
+  "secs": 13.26,
+  "bytes": 1078769,
+  "events": [
+   [
+    0.2,
+    0.8
+   ],
+   [
+    1.8,
+    2.7
+   ],
+   [
+    3.6,
+    4.5
+   ],
+   [
+    5.2,
+    6.1
+   ],
+   [
+    7.3,
+    7.4
+   ],
+   [
+    8.2,
+    8.6
+   ],
+   [
+    9.7,
+    10.5
+   ],
+   [
+    11.5,
+    12.3
+   ]
+  ],
+  "peak_db": -17
+ },
+ {
+  "file": "internet_archive_usc/EXPLReal_Explosion with falling debris_CS_USC.wav",
+  "title": "EXPLReal_Explosion with falling debris_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_EXPLOSIONS",
+  "download_url": "https://archive.org/download/SSE_Library_EXPLOSIONS/REAL/EXPLReal_Explosion%20with%20falling%20debris_CS_USC.wav",
+  "target": "G",
+  "note": "\"Explosion with falling debris\", 4 s. File kept: original. Loud parts (seconds, automatic detection): 0.0-1.5.",
+  "secs": 4.18,
+  "bytes": 603958,
+  "events": [
+   [
+    0.0,
+    1.5
+   ]
+  ],
+  "peak_db": -14
+ },
+ {
+  "file": "internet_archive_usc/EXPLReal_Large explosion with debris_CS_USC.wav",
+  "title": "EXPLReal_Large explosion with debris_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_EXPLOSIONS",
+  "download_url": "https://archive.org/download/SSE_Library_EXPLOSIONS/REAL/EXPLReal_Large%20explosion%20with%20debris_CS_USC.wav",
+  "target": "G",
+  "note": "\"Large explosion with debris\", 9 s. File kept: original. Loud parts (seconds, automatic detection): 0.0-5.7, 6.1-6.7.",
+  "secs": 9.17,
+  "bytes": 1322028,
+  "events": [
+   [
+    0.0,
+    5.7
+   ],
+   [
+    6.1,
+    6.7
+   ]
+  ],
+  "peak_db": -10
+ },
+ {
+  "file": "internet_archive_usc/GUNAntq_Flintlock rifle fire_CS_USC.wav",
+  "title": "GUNAntq_Flintlock rifle fire_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_GUNS",
+  "download_url": "https://archive.org/download/SSE_Library_GUNS/ANTIQUE/GUNAntq_Flintlock%20rifle%20fire_CS_USC.wav",
+  "target": "G",
+  "note": "\"Flintlock rifle fire\", 3 s. File kept: original. Loud parts (seconds, automatic detection): 0.0-1.4.",
+  "secs": 2.73,
+  "bytes": 394236,
+  "events": [
+   [
+    0.0,
+    1.4
+   ]
+  ],
+  "peak_db": -16
+ },
+ {
+  "file": "internet_archive_usc/GUNAntq_Musket shots_CS_USC.wav",
+  "title": "GUNAntq_Musket shots_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_GUNS",
+  "download_url": "https://archive.org/download/SSE_Library_GUNS/ANTIQUE/GUNAntq_Musket%20shots_CS_USC.wav",
+  "target": "G",
+  "note": "\"Musket shots\", 3 s. File kept: original. Loud parts (seconds, automatic detection): 0.0-1.3.",
+  "secs": 3.41,
+  "bytes": 491640,
+  "events": [
+   [
+    0.0,
+    1.3
+   ]
+  ],
+  "peak_db": -11
+ },
+ {
+  "file": "internet_archive_usc/GUNCano_6 inch navel cannon fired up close_CS_USC.wav",
+  "title": "GUNCano_6 inch navel cannon fired up close_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_GUNS",
+  "download_url": "https://archive.org/download/SSE_Library_GUNS/CANNON/GUNCano_6%20inch%20navel%20cannon%20fired%20up%20close_CS_USC.wav",
+  "target": "G",
+  "note": "\"6 inch naval cannon fired up close\", 6 s. File kept: original. Loud parts (seconds, automatic detection): 0.3-4.1, 5.7-5.9.",
+  "secs": 6.14,
+  "bytes": 885048,
+  "events": [
+   [
+    0.3,
+    4.1
+   ],
+   [
+    5.7,
+    5.9
+   ]
+  ],
+  "peak_db": -21
+ },
+ {
+  "file": "internet_archive_usc/GUNCano_Big cannon with reverb_CS_USC.wav",
+  "title": "GUNCano_Big cannon with reverb_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_GUNS",
+  "download_url": "https://archive.org/download/SSE_Library_GUNS/CANNON/GUNCano_Big%20cannon%20with%20reverb_CS_USC.wav",
+  "target": "G",
+  "note": "\"Big cannon with reverb\", 5 s. File kept: original. Loud parts (seconds, automatic detection): 0.2-2.4.",
+  "secs": 4.76,
+  "bytes": 686986,
+  "events": [
+   [
+    0.2,
+    2.4
+   ]
+  ],
+  "peak_db": -18
+ },
+ {
+  "file": "internet_archive_usc/GUNCano_Cannon shot_CS_USC.wav",
+  "title": "GUNCano_Cannon shot_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_GUNS",
+  "download_url": "https://archive.org/download/SSE_Library_GUNS/CANNON/GUNCano_Cannon%20shot_CS_USC.wav",
+  "target": "G",
+  "note": "\"Cannon shot\", 5 s. File kept: original. Loud parts (seconds, automatic detection): 0.0-3.0.",
+  "secs": 4.82,
+  "bytes": 695522,
+  "events": [
+   [
+    0.0,
+    3.0
+   ]
+  ],
+  "peak_db": -17
+ },
+ {
+  "file": "internet_archive_usc/R18-09-Big Western Ricochets.flac",
+  "title": "R18-09-Big Western Ricochets",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Guns_Misc",
+  "download_url": "https://archive.org/download/Red_Library_Guns_Misc/R18-09-Big%20Western%20Ricochets.flac",
+  "target": "G",
+  "note": "\"Big Western Ricochets\", 11 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Guns_Misc/R18-09-Big%20Western%20Ricochets.wav Loud parts (seconds, automatic detection): 0.1-2.0, 3.3-4.5, 4.8-6.7.",
+  "secs": 11.33,
+  "bytes": 960630,
+  "events": [
+   [
+    0.1,
+    2.0
+   ],
+   [
+    3.3,
+    4.5
+   ],
+   [
+    4.8,
+    6.7
+   ]
+  ],
+  "peak_db": -22
+ },
+ {
+  "file": "internet_archive_usc/ELECSprk_Huge hissing electric sparks nearby_CS_USC.wav",
+  "title": "ELECSprk_Huge hissing electric sparks nearby_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_ELECTRICITY",
+  "download_url": "https://archive.org/download/SSE_Library_ELECTRICITY/SPARKS/ELECSprk_Huge%20hissing%20electric%20sparks%20nearby_CS_USC.wav",
+  "target": "H",
+  "note": "\"Huge hissing electric sparks nearby\", 8 s. File kept: original. Loud parts (seconds, automatic detection): 0.2-1.7, 2.9-4.3.",
+  "secs": 7.76,
+  "bytes": 1119140,
+  "events": [
+   [
+    0.2,
+    1.7
+   ],
+   [
+    2.9,
+    4.3
+   ]
+  ],
+  "peak_db": -22
+ },
+ {
+  "file": "internet_archive_usc/ELECSprk_Tesla coil sparking and humming_CHS_USC.flac",
+  "title": "ELECSprk_Tesla coil sparking and humming_CHS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_ELECTRICITY",
+  "download_url": "https://archive.org/download/SSE_Library_ELECTRICITY/SPARKS/ELECSprk_Tesla%20coil%20sparking%20and%20humming_CHS_USC.flac",
+  "target": "H",
+  "note": "\"Tesla coil sparking and humming\", 19 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_ELECTRICITY/SPARKS/ELECSprk_Tesla%20coil%20sparking%20and%20humming_CHS_USC.wav No silent gaps detected: the sound runs continuously for the whole file.",
+  "secs": 18.68,
+  "bytes": 1899072,
+  "events": [],
+  "peak_db": -19
+ },
+ {
+  "file": "internet_archive_usc/G32-05-Jacob_s Ladder.mp3",
+  "title": "G32-05-Jacob_s Ladder",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_32_Electricity",
+  "download_url": "https://archive.org/download/GOLD_TAPE_32_Electricity/G32-05-Jacob_s%20Ladder.mp3",
+  "target": "H",
+  "note": "\"Jacob's Ladder\", 40 s of climbing arc buzz. File kept: archive.org MP3 derivative (original WAV is 7.2 MB). Original: https://archive.org/download/GOLD_TAPE_32_Electricity/G32-05-Jacob_s%20Ladder.wav Loud parts (seconds, automatic detection): 2.2-4.2, 4.6-5.9, 6.4-7.7, 8.2-9.2, 9.6-10.3, 10.7-11.0, 11.4-14.1, 14.5-16.1, 16.7-17.6, 18.8-19.8, 20.3-22.2, 22.6-23.4, 24.6-25.5, 26.3-27.5, 28.0-28.7, 29.1-29.2....",
+  "secs": 39.7,
+  "bytes": 609701,
+  "events": [
+   [
+    2.2,
+    4.2
+   ],
+   [
+    4.6,
+    5.9
+   ],
+   [
+    6.4,
+    7.7
+   ],
+   [
+    8.2,
+    9.2
+   ],
+   [
+    9.6,
+    10.3
+   ],
+   [
+    10.7,
+    11.0
+   ],
+   [
+    11.4,
+    14.1
+   ],
+   [
+    14.5,
+    16.1
+   ],
+   [
+    16.7,
+    17.6
+   ],
+   [
+    18.8,
+    19.8
+   ],
+   [
+    20.3,
+    22.2
+   ],
+   [
+    22.6,
+    23.4
+   ],
+   [
+    24.6,
+    25.5
+   ],
+   [
+    26.3,
+    27.5
+   ],
+   [
+    28.0,
+    28.7
+   ],
+   [
+    29.1,
+    29.2
+   ],
+   [
+    29.7,
+    30.7
+   ],
+   [
+    31.9,
+    32.5
+   ],
+   [
+    33.1,
+    33.6
+   ],
+   [
+    36.3,
+    37.3
+   ],
+   [
+    38.4,
+    38.5
+   ],
+   [
+    38.8,
+    39.3
+   ]
+  ],
+  "peak_db": -24
+ },
+ {
+  "file": "internet_archive_usc/G32-08-Buzzing Sparks.flac",
+  "title": "G32-08-Buzzing Sparks",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_32_Electricity",
+  "download_url": "https://archive.org/download/GOLD_TAPE_32_Electricity/G32-08-Buzzing%20Sparks.flac",
+  "target": "H",
+  "note": "\"Buzzing Sparks\", 10 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_32_Electricity/G32-08-Buzzing%20Sparks.wav Loud parts (seconds, automatic detection): 0.2-0.6, 1.9-2.0, 2.6-7.7.",
+  "secs": 10.29,
+  "bytes": 912318,
+  "events": [
+   [
+    0.2,
+    0.6
+   ],
+   [
+    1.9,
+    2.0
+   ],
+   [
+    2.6,
+    7.7
+   ]
+  ],
+  "peak_db": -20
+ },
+ {
+  "file": "internet_archive_usc/BELLMisc-NAVY_Ship_s time bells_CS_USC.mp3",
+  "title": "BELLMisc-NAVY_Ship?s time bells_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_BELLS",
+  "download_url": "https://archive.org/download/SSE_Library_BELLS/MISC/BELLMisc-NAVY_Ship%3Fs%20time%20bells_CS_USC.mp3",
+  "target": "I",
+  "note": "\"Ship's time bells\", 44 s of ship's bell strikes. File kept: archive.org MP3 derivative (original WAV is 6.1 MB). Original: https://archive.org/download/SSE_Library_BELLS/MISC/BELLMisc-NAVY_Ship%3Fs%20time%20bells_CS_USC.wav Loud parts (seconds, automatic detection): 0.6-2.7, 5.0-7.5, 8.3-11.2, 12.3-15.2, 16.8-20.9, 22.4-27.1, 28.6-31.2, 31.8-32.8, 33.3-34.5, 36.3-40.4, 40.7-42.4, 42.8-42.9.",
+  "secs": 44.26,
+  "bytes": 764473,
+  "events": [
+   [
+    0.6,
+    2.7
+   ],
+   [
+    5.0,
+    7.5
+   ],
+   [
+    8.3,
+    11.2
+   ],
+   [
+    12.3,
+    15.2
+   ],
+   [
+    16.8,
+    20.9
+   ],
+   [
+    22.4,
+    27.1
+   ],
+   [
+    28.6,
+    31.2
+   ],
+   [
+    31.8,
+    32.8
+   ],
+   [
+    33.3,
+    34.5
+   ],
+   [
+    36.3,
+    40.4
+   ],
+   [
+    40.7,
+    42.4
+   ],
+   [
+    42.8,
+    42.9
+   ]
+  ],
+  "peak_db": -14
+ },
+ {
+  "file": "internet_archive_usc/BELLMisc-NAVY_Submarine signal bell_CS_USC.wav",
+  "title": "BELLMisc-NAVY_Submarine signal bell_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_BELLS",
+  "download_url": "https://archive.org/download/SSE_Library_BELLS/MISC/BELLMisc-NAVY_Submarine%20signal%20bell_CS_USC.wav",
+  "target": "I",
+  "note": "\"Submarine signal bell\", 4 s. File kept: original. Loud parts (seconds, automatic detection): 1.0-3.2.",
+  "secs": 4.33,
+  "bytes": 624306,
+  "events": [
+   [
+    1.0,
+    3.2
+   ]
+  ],
+  "peak_db": -12
+ },
+ {
+  "file": "internet_archive_usc/G45-28-Submarine Annunciator.flac",
+  "title": "G45-28-Submarine Annunciator",
+  "author": "USC Optical Sound Effects Library (Gold Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/GOLD_TAPE_45_Submarine_Effects",
+  "download_url": "https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-28-Submarine%20Annunciator.flac",
+  "target": "I",
+  "note": "\"Submarine Annunciator\", 26 s (engine order telegraph style bells). File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/GOLD_TAPE_45_Submarine_Effects/G45-28-Submarine%20Annunciator.wav Loud parts (seconds, automatic detection): 0.9-1.7, 4.0-4.1, 5.0-5.1, 7.3-7.8, 8.3-8.7, 10.1-10.3, 10.9-11.0, 12.6-14.1, 15.4-16.0, 16.8-17.2, 20.5-22.5, 22.8-22.9, 23.2-23.4.",
+  "secs": 25.58,
+  "bytes": 2251141,
+  "events": [
+   [
+    0.9,
+    1.7
+   ],
+   [
+    4.0,
+    4.1
+   ],
+   [
+    5.0,
+    5.1
+   ],
+   [
+    7.3,
+    7.8
+   ],
+   [
+    8.3,
+    8.7
+   ],
+   [
+    10.1,
+    10.3
+   ],
+   [
+    10.9,
+    11.0
+   ],
+   [
+    12.6,
+    14.1
+   ],
+   [
+    15.4,
+    16.0
+   ],
+   [
+    16.8,
+    17.2
+   ],
+   [
+    20.5,
+    22.5
+   ],
+   [
+    22.8,
+    22.9
+   ],
+   [
+    23.2,
+    23.4
+   ]
+  ],
+  "peak_db": -17
+ },
+ {
+  "file": "internet_archive_usc/R04-35-Brass Bell.flac",
+  "title": "R04-35-Brass Bell",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Bells_Horns_Whistles",
+  "download_url": "https://archive.org/download/Red_Library_Bells_Horns_Whistles/R04-35-Brass%20Bell.flac",
+  "target": "I",
+  "note": "\"Brass Bell\", 13 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/Red_Library_Bells_Horns_Whistles/R04-35-Brass%20Bell.wav Loud parts (seconds, automatic detection): 0.5-3.3, 3.9-9.5, 9.9-12.1.",
+  "secs": 12.99,
+  "bytes": 794684,
+  "events": [
+   [
+    0.5,
+    3.3
+   ],
+   [
+    3.9,
+    9.5
+   ],
+   [
+    9.9,
+    12.1
+   ]
+  ],
+  "peak_db": -22
+ },
+ {
+  "file": "internet_archive_usc/R15-81-Metal Clanking Coins.wav",
+  "title": "R15-81-Metal Clanking Coins",
+  "author": "USC Optical Sound Effects Library (Red Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/Red_Library_Foley_Props_1",
+  "download_url": "https://archive.org/download/Red_Library_Foley_Props_1/R15-81-Metal%20Clanking%20Coins.wav",
+  "target": "J",
+  "note": "\"Metal Clanking Coins\", 4 s. File kept: original. Loud parts (seconds, automatic detection): 0.8-1.0, 1.4-1.9, 2.8-3.8.",
+  "secs": 3.98,
+  "bytes": 575086,
+  "events": [
+   [
+    0.8,
+    1.0
+   ],
+   [
+    1.4,
+    1.9
+   ],
+   [
+    2.8,
+    3.8
+   ]
+  ],
+  "peak_db": -18
+ },
+ {
+  "file": "internet_archive_usc/ROCKCrsh_Heavy stone falling onto stone_CS_USC.wav",
+  "title": "ROCKCrsh_Heavy stone falling onto stone_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_ROCKS",
+  "download_url": "https://archive.org/download/SSE_Library_ROCKS/CRASH%20%26%20DEBRIS/ROCKCrsh_Heavy%20stone%20falling%20onto%20stone_CS_USC.wav",
+  "target": "J",
+  "note": "\"Heavy stone falling onto stone\", 10 s. File kept: original. Loud parts (seconds, automatic detection): 0.2-0.8, 2.6-3.2, 4.5-5.1, 6.7-7.4, 8.5-9.1.",
+  "secs": 10.3,
+  "bytes": 1484428,
+  "events": [
+   [
+    0.2,
+    0.8
+   ],
+   [
+    2.6,
+    3.2
+   ],
+   [
+    4.5,
+    5.1
+   ],
+   [
+    6.7,
+    7.4
+   ],
+   [
+    8.5,
+    9.1
+   ]
+  ],
+  "peak_db": -13
+ },
+ {
+  "file": "internet_archive_usc/WOODImpt_Wooden barrel drop several_CS_USC.flac",
+  "title": "WOODImpt_Wooden barrel drop; several_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_WOOD",
+  "download_url": "https://archive.org/download/SSE_Library_WOOD/IMPACT/WOODImpt_Wooden%20barrel%20drop%3B%20several_CS_USC.flac",
+  "target": "J",
+  "note": "\"Wooden barrel drop; several\", 34 s. File kept: archive.org lossless FLAC derivative of the original WAV. Original: https://archive.org/download/SSE_Library_WOOD/IMPACT/WOODImpt_Wooden%20barrel%20drop%3B%20several_CS_USC.wav Loud parts (seconds, automatic detection): 1.4-1.6, 7.0-7.1, 18.6-18.7, 27.1-27.2, 31.0-31.1.",
+  "secs": 34.14,
+  "bytes": 1711737,
+  "events": [
+   [
+    1.4,
+    1.6
+   ],
+   [
+    7.0,
+    7.1
+   ],
+   [
+    18.6,
+    18.7
+   ],
+   [
+    27.1,
+    27.2
+   ],
+   [
+    31.0,
+    31.1
+   ]
+  ],
+  "peak_db": -12
+ },
+ {
+  "file": "internet_archive_usc/WOODImpt_Wooden object falls but does not break_CS_USC.wav",
+  "title": "WOODImpt_Wooden object falls but does not break_CS_USC",
+  "author": "USC Optical Sound Effects Library (Sunset Editorial Library), digitised and released by Craig Smith",
+  "licence": "CC0 1.0",
+  "page_url": "https://archive.org/details/SSE_Library_WOOD",
+  "download_url": "https://archive.org/download/SSE_Library_WOOD/IMPACT/WOODImpt_Wooden%20object%20falls%20but%20does%20not%20break_CS_USC.wav",
+  "target": "J",
+  "note": "\"Wooden object falls but does not break\", 2 s thud. File kept: original. Loud parts (seconds, automatic detection): 0.0-0.3.",
+  "secs": 1.54,
+  "bytes": 222504,
+  "events": [
+   [
+    0.0,
+    0.3
+   ]
+  ],
+  "peak_db": -15
+ }
+]
