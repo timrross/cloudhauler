@@ -24,7 +24,7 @@ TAU = math.pi * 2
 # seam in the coordinates is a second copy of every corner along it.
 GRAINED = {'canvas', 'paint', 'shell', 'frame', 'stone'}
 # Lit from inside, so no shade and no dirt.
-LIT = {'glow', 'lens'}
+LIT = {'glow', 'lamp', 'lens'}
 
 
 def rgb(h):
@@ -372,7 +372,7 @@ class Model:
         for p, n in zip(points, normals):
             self.add(lathe([(0, r), (r * 0.8, 0)], 5), node, mat, colour, aim(p, n), closed=False)
 
-    def finish(self, path, ao_reach=1.0, ao_strength=0.85, rays=72, grime=0.12, alone=(), whole=(), weather=None, crease=34):
+    def finish(self, path, ao_reach=1.0, ao_strength=0.85, rays=72, grime=0.12, alone=(), whole=(), weather=None, crease=34, facing=None):
         """
         Build the meshes, bake the shade into their colours, and export.
         `weather(colour, at, normal, open, node, mat)` has the last word on a
@@ -381,6 +381,8 @@ class Model:
         `alone` are nodes that move, so nothing shades them but themselves.
         `whole` are nodes sometimes seen without the rest.
         `crease` is the bend, in degrees, past which an edge is drawn sharp.
+        `facing` has a function for a (node, material) made of many pieces that
+        are one surface: which way it faces at a spot, so no seam is a crease.
         """
         bpy.ops.wm.read_factory_settings(use_empty=True)
         objs = []
@@ -399,6 +401,8 @@ class Model:
                 m = meets.get(e.key, ())
                 if len(m) == 2 and m[0] and m[0] == m[1]:
                     e.use_edge_sharp = False
+            if facing and (node, mat) in facing:
+                me.normals_split_custom_set_from_vertices([facing[node, mat](v.co) for v in me.vertices])
             layer = me.uv_layers.new(name='UVMap')
             for poly, how in zip(me.polygons, bit['uv']):
                 n = poly.normal

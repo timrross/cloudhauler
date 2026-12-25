@@ -1,7 +1,7 @@
 /**
  * Puts the seven stations together out of one model's parts.
  *
- * models/station.py builds a dock in about forty parts, and STATION_LOOKS in
+ * models/station.py builds a kit of about thirty parts, and STATION_LOOKS in
  * data.js says, station by station, which of them there are, where each one
  * stands, how big, and in whose paint. What comes out of here is one shape for
  * each thing a dock is made of, whichever station it is, so all seven cost
@@ -23,26 +23,18 @@ import { PACKED } from '../models/packed.js';
 /** What a dock is drawn as, one mesh to each. 'lamps' is what breathes. */
 export const MADE_OF = ['canvas', 'coat', 'brass', 'iron', 'glow', 'lamps'];
 
-/** Parts whose light breathes with the ring's lamps, and those that keep their own colour. */
-const BREATHES = /^(lamps|berthLights|craneLight[SP])$/, SIGNAL = /^(berthLights|craneLight[SP])$/;
+/** The signals, which keep their own colour. */
+const SIGNAL = 'berthLights';
 const RIGHT = Math.PI / 180;
-
-/** The middle of each part that is ever turned or moved: `at` puts this spot there. */
-const MIDDLE = {
-  bagS: [12, 22, 0], bagP: [-12, 22, 0], lettersS: [12, 22, 0], lettersP: [-12, 22, 0],
-  craneS: [26.93, 1.2, 1.88], craneLightS: [26.93, 1.2, 1.88], craneP: [-25.82, 1.2, -7.89], craneLightP: [-25.82, 1.2, -7.89],
-  tanks: [13.1, 1.2, 0], shed: [-12.15, 1.2, 0], wingS: [13.1, 1.2, 0], wingP: [-13.1, 1.2, 0],
-  mast: [0, 17.7, 0], spar: [0, 17.7, 0], flagS: [2.2, 20.57, 0], flagP: [-2.2, 20.5, 0], cabin: [0, 14.1, 0], hopper: [0, -9.4, 0]
-};
 
 /* ---------- which pot each corner was painted from ---------- */
 
 /** The colours in models/station.py that a station may have its own of. */
 const POTS = {
-  oxblood: 0x98382a, cream: 0xe4d3a8, copper: 0x5d8f7e, wood: 0x8a6238, dark: 0x2b3438, steel: 0x586a70,
-  brass: 0xd8ab3c, cloth: 0xc29650, cloth2: 0xe6d7b0, rope: 0x8d7b58
+  oxblood: 0x8f3128, cream: 0xdcc89c, copper: 0x54786c, wood: 0x86603a, dark: 0x2c2623, steel: 0x74604f,
+  brass: 0xd0a044, cloth: 0xe2d0a6, cloth2: 0xe6d7b0, rope: 0x8d7b58
 };
-const COAT = ['oxblood', 'cream', 'copper', 'wood', 'dark', 'steel'], FLAG = ['oxblood', 'cloth2', 'copper'];
+const COAT = ['oxblood', 'cream', 'copper', 'wood', 'dark', 'steel'], FLAG = ['oxblood', 'cloth2'];
 const pot = {};
 for (const k in POTS) pot[k] = new Color(POTS[k]);
 const bright = c => c.r * 0.3 + c.g * 0.59 + c.b * 0.11;
@@ -70,39 +62,63 @@ function matchPaint(key, colour, names) {
 
 /* ---------- the balloons ---------- */
 
-/** Half the length of a bag, and how many strips of cloth go round it. As models/station.py has them. */
-const HALF = DOCK.bagRadius * 1.7, GORES = 18;
+/**
+ * Which of a bag's dyes a square of its cloth is: `row` is how far down from
+ * the crown, a row of DOCK.bagRows, and `gore` which strip going round. Rows
+ * 2, 4 and 7 are narrow, and are where a band goes. She comes in from below
+ * and a long way off, so the dye has to go on in big pieces, and low. What each square is like
+ * besides, new or old, clean or sooty, is in the model.
+ */
+const DYED = {
+  belt: row => row === 4 ? 1 : 0,
+  dipped: row => row > 4 || row === 2 ? 1 : 0,
+  stripes: (row, gore) => row === 4 ? 2 : row > 8 ? 1 : (gore >> 1) % 2,
+  crown: row => row < 2 || row === 7 || row > 9 ? 1 : 0,
+  strips: (row, gore) => gore % 2,
+  patches: (row, gore) => row === 4 || (gore * 7 + row * 5) % 11 > 7 ? 1 : 0,
+  hazard: (row, gore) => row > 3 && row < 9 ? 1 + ((gore + (row > 5)) >> 1) % 2 : 0
+};
+
+/** For each corner of a bag, its row times sixty four and its strip. Worked out once. */
+let squares = null;
 
 /**
- * Which of a bag's colours is at a spot on it. `along` is 0 at the nose to 1
- * at the tail and `strip` is which of the eighteen strips, from starboard, up.
+ * Every square of cloth is a piece of its own, so a corner is in the square
+ * that the middle of its faces is in, and there is no doubt at a seam.
  */
-const SEWN = {
-  bands: (along, strip, n) => (along > 0.28 && along < 0.72 ? 1 : 0) % n,
-  hoops: (along, strip, n) => (along > 0.19 && along < 0.41 || along > 0.59 && along < 0.81 ? 1 : 0) % n,
-  strips: (along, strip, n) => strip % n,
-  wedges: (along, strip, n) => Math.floor(strip / 3) % n,
-  patches: (along, strip, n) => ((strip * 7 + Math.floor(along * 9) * 5) % 11 > 7 ? 1 : 0) % n
-};
+function squaresOf(g) {
+  if (squares) return squares;
+  const P = g.attributes.position.array, I = g.index.array, n = P.length / 3, mid = new Float32Array(n * 4);
+  for (let t = 0; t < I.length; t += 3) for (let k = 0; k < 3; k++) for (let q = 0; q < 3; q++) {
+    const v = I[t + k] * 4, w = I[t + q] * 3;
+    mid[v] += P[w]; mid[v + 1] += P[w + 1]; mid[v + 2] += P[w + 2]; mid[v + 3]++;
+  }
+  squares = new Uint16Array(n);
+  for (let v = 0; v < n; v++) {
+    const x = mid[v * 4], y = mid[v * 4 + 1], z = mid[v * 4 + 2], down = Math.atan2(Math.hypot(x, z), y) / RIGHT;
+    let row = 0;
+    while (row < DOCK.bagRows.length - 2 && down > DOCK.bagRows[row + 1]) row++;
+    squares[v] = row * 64 + Math.floor((Math.atan2(z, x) / (Math.PI * 2) + 1) % 1 * DOCK.bagGores);
+  }
+  return squares;
+}
 
 /* ---------- laying the parts out ---------- */
 
 const _p = new Vector3(), _n = new Vector3(), _q = new Quaternion(), _e = new Euler(), _c = new Color(), _m3 = new Matrix3();
 
 /** Where one entry of a look puts a part. */
-function placing(part, how) {
-  const mid = how.about || MIDDLE[part] || [0, 0, 0], at = how.at || mid, size = how.size || 1;
-  const s = Array.isArray(size) ? size : [size, size, size];
+function placing(how) {
+  const at = how.at || [0, 0, 0], size = how.size || 1, s = Array.isArray(size) ? size : [size, size, size];
   _q.setFromEuler(_e.set((how.nod || 0) * RIGHT, (how.turn || 0) * RIGHT, (how.lean || 0) * RIGHT, 'ZYX'));
-  return new Matrix4().compose(new Vector3(at[0], at[1], at[2]), _q, new Vector3(s[0], s[1], s[2]))
-    .multiply(new Matrix4().makeTranslation(-mid[0], -mid[1], -mid[2]));
+  return new Matrix4().compose(new Vector3(at[0], at[1], at[2]), _q, new Vector3(s[0], s[1], s[2]));
 }
 
 /** Every part of a station and where it stands: [part, matrix, how]. */
 function partsOf(look) {
   const out = [];
   for (const [names, how = {}] of look.parts) {
-    for (const part of names.split(' ')) out.push([part, placing(part, how), how]);
+    for (const part of names.split(' ')) out.push([part, placing(how), how]);
   }
   return out;
 }
@@ -114,7 +130,7 @@ function piece(part, mat) {
 }
 
 /** What is too small to be seen from a long way off. */
-const SMALL = /^(folk|folkUp|posts|fenders|berth|waiting|stairs|signals|craneLight[SP]|berthLights|spar|(ring|yard|wing[SP]|house|mast)\.brass|(ring|flues|engine)\.canvas)/;
+const SMALL = /^(folk|goods|hoses|berthLights|swags|(net|balloon|cabin|dome|shed|gable|vats|deck|pier|jetty|berth|block|tank)\.iron|(deck|pier|jetty|berth|tower|board|gable|stacks|crane|hook|turret)\.brass|(pier|jetty|berth)\.canvas)/;
 
 /** A round bar from one place to another, for what holds up a bag that has been moved. */
 function barOf([a, b, r = 0.1], sides = 4) {
@@ -137,6 +153,16 @@ function barOf([a, b, r = 0.1], sides = 4) {
   return { at, nor, index };
 }
 
+/** Which of a part's lamps a corner is on. */
+function nearestLamp(posts, x, y, z) {
+  let best = 0, least = Infinity;
+  for (let i = 0; i < posts.length; i++) {
+    const d = (posts[i][0] - x) ** 2 + (posts[i][1] - y) ** 2 + (posts[i][2] - z) ** 2;
+    if (d < least) { least = d; best = i; }
+  }
+  return best;
+}
+
 /**
  * One station's worth of one material, as a single shape.
  * @param {string} name a station
@@ -145,11 +171,10 @@ function barOf([a, b, r = 0.1], sides = 4) {
  * @returns {BufferGeometry}
  */
 export function layOut(name, made, far) {
-  const look = STATION_LOOKS[name], mat = made === 'lamps' ? 'glow' : made;
+  const look = STATION_LOOKS[name], mat = made === 'lamps' ? 'lamp' : made;
   const list = [];
   let corners = 0, ends = 0;
   for (const [part, m, how] of partsOf(look)) {
-    if (mat === 'glow' && BREATHES.test(part) !== (made === 'lamps')) continue;
     const g = piece(part, mat);
     if (!g || (far && SMALL.test(part + '.' + mat))) continue;
     list.push([part, m, how, g]);
@@ -173,16 +198,14 @@ export function layOut(name, made, far) {
     for (const k in POTS) (paint[k] = paint[k] || new Color()).set(own[k] === undefined ? POTS[k] : own[k]);
 
     // How to paint this one.
-    const bag = part.startsWith('bag'), names = mat === 'coat' ? COAT : mat === 'canvas' ? FLAG : null;
-    const lit = mat === 'glow' && !SIGNAL.test(part), other = part === 'lamps' && look.lamps.two !== undefined && new Color(look.lamps.two);
-    const one = lit && new Color(part === 'mast' ? look.beacon.lamp || 0xc8ffe2 : made === 'lamps' ? look.lamps.col : look.windows);
-    const goods = (part === 'goods' || part === 'waiting') && mat === 'coat';
-    const match = names && !(mat === 'canvas' && !part.startsWith('flag')) ? matchPaint(part + '.' + mat, C, names) : null;
-    const cloth = bag && mat === 'canvas' && (how.bag || look.bag);
-    const cloths = cloth && cloth.col.map(c => new Color(c)), sew = cloth && SEWN[cloth.sewn];
+    const bag = part === 'balloon' && mat === 'canvas', names = mat === 'coat' ? COAT : mat === 'canvas' && part === 'flag' ? FLAG : null;
+    const lit = (mat === 'glow' || mat === 'lamp') && part !== SIGNAL, posts = look.lamps.two !== undefined && mat === 'lamp' && DOCK.lampsOn[part];
+    const one = lit && new Color(part === 'mast' ? look.beacon.lamp || 0xc8ffe2 : mat === 'lamp' ? look.lamps.col : look.windows), two = posts && new Color(look.lamps.two);
+    const goods = part === 'goods' && mat === 'coat';
+    const match = names ? matchPaint(part + '.' + mat, C, names) : null;
+    const cloth = bag && (how.bag || look.bag), square = cloth && squaresOf(g);
+    const dyes = cloth && cloth.col.map(c => new Color(c)), dye = cloth && DYED[cloth.dyed];
     const wash = mat === 'brass' ? [paint.brass, pot.brass] : mat === 'iron' ? [paint.steel, pot.steel] : null;
-    const letters = part.startsWith('letters') && new Color(look.letters === undefined ? POTS.oxblood : look.letters);
-    const midX = MIDDLE[part] ? MIDDLE[part][0] : 0;
 
     for (let i = 0; i < n; i++) {
       const i3 = i * 3, o = (v + i) * 3, x = P[i3], y = P[i3 + 1], z = P[i3 + 2];
@@ -196,14 +219,9 @@ export function layOut(name, made, far) {
 
       let r = C[i3], gr = C[i3 + 1], bl = C[i3 + 2];
       if (cloth) {
-        const strip = Math.floor(((Math.atan2((y - DOCK.bagY) / 0.72, x - midX) / (Math.PI * 2) + 1) % 1) * GORES + 0.02);
-        const to = cloths[sew(0.5 - z / 2 / HALF, strip % GORES, cloths.length)];
-        // Against the middle of the two cloths it was sewn from. The dirt and the folds are what is over.
-        const k = Math.min(1.25, (r * 0.3 + gr * 0.59 + bl * 0.11) / (r > gr * 3.5 ? bright(pot.oxblood) : 0.34));
-        r = to.r * k; gr = to.g * k; bl = to.b * k;
-      } else if (letters) {
-        const k = (r * 0.3 + gr * 0.59 + bl * 0.11) / bright(pot.oxblood);
-        r = letters.r * k; gr = letters.g * k; bl = letters.b * k;
+        // By how far the dye is from plain cloth, so an old square is still an old one.
+        const to = dyes[dye(square[i] >> 6, square[i] & 63, dyes.length)], was = pot.cloth;
+        r *= to.r / was.r; gr *= to.g / was.g; bl *= to.b / was.b;
       } else if (match) {
         const which = match.names[match.which[i]];
         if (!goods || which === 'wood') {
@@ -216,8 +234,8 @@ export function layOut(name, made, far) {
           r = _c.r * k; gr = _c.g * k; bl = _c.b * k;
         }
       } else if (lit) {
-        const lamp = other && Math.round((Math.atan2(z, x) / Math.PI / 2 + 1) * DOCK.lampCount) % 2 ? other : one;
-        const k = Math.max(r, gr, bl), pale = Math.min(1, bl / (r + 1e-4));
+        const lamp = posts && nearestLamp(posts, x, y, z) % 2 ? two : one;
+        const k = Math.max(r, gr, bl), pale = Math.min(1, bl / (r + 1e-4)) * (mat === 'glow' ? 0.5 : 1);
         // The hottest part of a lamp is nearly white whatever its colour.
         r = k * (lamp.r + (1 - lamp.r) * pale * 0.35); gr = k * (lamp.g + (1 - lamp.g) * pale * 0.35); bl = k * (lamp.b + (1 - lamp.b) * pale * 0.35);
       } else if (wash) {
@@ -236,7 +254,7 @@ export function layOut(name, made, far) {
   }
 
   for (const b of bars) {
-    const c = paint.bar = new Color(look.barCol === undefined ? 0x84979b : look.barCol), n = b.at.length / 3;
+    const c = paint.bar = new Color(look.barCol === undefined ? 0x5b4a3c : look.barCol), n = b.at.length / 3;
     pos.set(b.at, v * 3);
     for (let i = 0; i < n * 3; i++) nor[v * 3 + i] = b.nor[i] * 127;
     for (let i = 0; i < n; i++) col.set([c.r * 65535, c.g * 65535, c.b * 65535], (v + i) * 3);
@@ -334,18 +352,10 @@ export function layLights(name, still) {
   };
   const L = look.lamps;
   for (const [part, m] of partsOf(look)) {
-    if (part === 'lamps') {
-      for (let i = 0; i < DOCK.lampCount; i++) {
-        const a = i / DOCK.lampCount * Math.PI * 2, r = DOCK.ringRadius + DOCK.lampOut;
-        const hex = L.two !== undefined && i % 2 ? L.two : L.col;
-        put(_p.set(Math.cos(a) * r, DOCK.lampY, Math.sin(a) * r).applyMatrix4(m), hex, 0.8 * (L.k || 1), L.size || 1);
-      }
-    } else if (SIGNAL.test(part)) {
-      for (const q of DOCK.signals) {
-        if (q.post ? part !== 'berthLights' : part !== (q.x > 0 ? 'craneLightS' : 'craneLightP')) continue;
-        put(_p.set(q.x, q.y, q.z).applyMatrix4(m), q.col, 0.55, 1);
-      }
-    }
+    (DOCK.lampsOn[part] || []).forEach((p, i) => {
+      put(_p.set(...p).applyMatrix4(m), L.two !== undefined && i % 2 ? L.two : L.col, 0.6 * (L.k || 1), (L.size || 1) * (p[1] < 0 ? 1.25 : 0.9));
+    });
+    if (part === SIGNAL) for (const q of DOCK.signals) put(_p.set(q.x, q.y, q.z), q.col, 0.7, 1.4);
   }
   put(_p.set(...look.beacon.at), look.beacon.col, 1, look.beacon.size || 1);
   for (const q of look.glows || []) put(_p.set(q[0], q[1], q[2]), q[3], q[5] || 0.6, q[4] || 1);

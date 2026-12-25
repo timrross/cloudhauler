@@ -932,7 +932,7 @@ def weather(c, at, n, sky, node, mat):
         c = shade(c, 1 + rough * 0.35)
     # Soot, forward from the nozzles over whatever is beside them.
     away = math.hypot(x - N['x'], y - N['y'])
-    c = mix(c, SOOT, 0.34 * ramp(away, 0.75, 0.25) * ramp(z + rough * 0.12, nz1 - 0.22, nz1 + 0.3))
+    c = mix(c, SOOT, 0.72 * ramp(away, 0.75, 0.25) * ramp(z + rough * 0.3, nz1 - 0.42, nz1 + 0.32))
     if mat in ('paint', 'iron') and away < 0.42 and 0.68 < z < 1.45:
         # Oil out of the gills, blown aft in streaks.
         a = math.atan2(y - N['y'], x - N['x'])

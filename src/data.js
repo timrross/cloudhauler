@@ -671,8 +671,8 @@ export const SHIP = {
    * out from the gondola's shoulder and `wingChord` fore and aft, centred
    * `wingZ` astern of her middle. On the back of each is a nozzle, and out of
    * it a flame: `flameIdle` units long when she is stopped and `flameFull` at
-   * full ahead, trembling by `flicker` of its length. A pale core inside a
-   * wider, redder sheath.
+   * full ahead, trembling by `flicker` of its length. What it is like, and the
+   * smoke after it, is in `exhaust` below.
    */
   thruster: {
     wingSpan: 1.25,
@@ -683,14 +683,31 @@ export const SHIP = {
     wingZ: 1.0,
     nozzleRadius: 0.24,
     nozzleLength: 0.5,
-    flameIdle: 0.3,
-    flameFull: 2.6,
-    flicker: 0.14,
+    flameIdle: 0.28,
+    flameFull: 1.4,
+    flicker: 0.16,
     flickerRate: 31,
-    opacityIdle: 0.35,
-    opacityFull: 0.85,
-    coreColour: 0xfff3c8,
-    sheathColour: 0xff8a2a
+    throatColour: 0xc8642a
+  },
+  /**
+   * WHAT THE ENGINES LEAVE BEHIND THEM. See scene/exhaust.js.
+   *
+   * `puffs` of smoke to an engine, each let out, blown `reach` astern and
+   * worn away, over and over, `rate` times a second: `Idle` is stopped and
+   * `Full` full ahead. They start `sizeFrom` across and grow. Each begins as
+   * `soot` with fire still in it, which `cools`, and ends as `steam`. How
+   * `solid` it is, is what keeps the way ahead in sight from the chase camera.
+   * `valve` is where on each pod a little steam gets out as well, from the
+   * mouth of its nozzle. `swing` is how far the end of it is thrown in a turn.
+   */
+  exhaust: {
+    puffs: 46, rateIdle: 0.5, rateFull: 1.3,
+    reachIdle: 1.1, reachFull: 8.5,
+    sizeFrom: 0.17, sizeIdle: 0.42, sizeFull: 1.0,
+    solidIdle: 0.4, solidFull: 0.62,
+    soot: 0x46301f, steam: 0xe8d4ba, cools: 10,
+    valve: [0, 0.3, -0.95], valvePuffs: 7, valveRate: 0.75,
+    swing: 2.4
   },
   tiltPerPitch: 0.3,
   /** idle bob, slow and shallow so the ship feels heavy rather than bouncy */
@@ -2735,12 +2752,12 @@ export const DOCK = {
   approachDistance: 340,
   /**
    * How far beyond the berth the structure stands, seen from the side she
-   * comes from. The berth is the clear air in front of the ring.
+   * comes from. The berth is the clear air in front of the pier.
    *
-   * The ring and what hangs on it reach about 37 out from the middle, and she
-   * is moored once she is within LEG.arriveWithin (34) of the berth. Much less
+   * The pier she comes in to reaches `front` out from the middle, and she is
+   * moored once she is within LEG.arriveWithin (34) of the berth. Much less
    * than this and those two overlap: she could be moored with her nose through
-   * the ring, and at cast off the far camera, 21 astern of her, was sat in it.
+   * the pier, and at cast off the far camera, 21 astern of her, was sat in it.
    */
   holdOff: 64,
   /**
@@ -2787,40 +2804,57 @@ export const DOCK = {
    * than it is tall, where there is no strip to see it in.
    */
   deck: { away: 92, x: -0.68, y: 0.76 },
-  /** the mooring ring the ship flies into */
-  ringRadius: 27,
-  ringTube: 1.9,
-  /** the tower house, to its corners */
-  drumRadius: 8.5,
-  /** gas bags that hold the whole thing up, half as wide and twice as long */
-  bagRadius: 9,
-  bagY: 22,
-  bagSpread: 12,
-  /** lamps hung around the ring */
-  lampCount: 12,
-  lampSize: 0.42,
-  lampY: -2.9,
-  /** how far outside the ring's middle line they hang, and how wide each glows */
-  lampOut: 2.05,
-  lampGlow: 5.5,
-  /** the walk on top of the ring, and the lamp at the head of the mast */
-  deckY: 1.2,
-  beaconY: 28.4,
+  /** how far out in front the head of the berth's pier reaches, fenders and all */
+  front: 29,
   /**
-   * The name board on the tower, facing the incoming ship. It stands clear of
-   * the front of the ring as seen from the arrival camera, which looks UP at
-   * the dock: any lower and the ring crosses out the name.
+   * THE GAS BALLOONS, as models/station.py builds one: this big, of so many
+   * strips of cloth, sewn in rows that end at these angles down from the
+   * crown. The three narrow rows are where a band goes. `bagHoops` are the
+   * rows with a rope round their top edge, and the net hangs from row `bagNet`.
+   */
+  bagRadius: 9,
+  bagGores: 16,
+  bagRows: [5, 22, 38, 44, 58, 67, 80, 92, 98, 114, 132, 160],
+  bagHoops: [2, 4, 5, 7, 9],
+  bagNet: 5,
+  /** the hoop its load hangs on: how wide, and how far below the balloon's middle */
+  hoopRadius: 2.3,
+  hoopDrop: 16.5,
+  /** the piers, and the shorter ones */
+  pierLong: 15,
+  jettyLong: 11,
+  /** the chimneys of one bank: where each stands and how tall, and how far up a mast its lamp is */
+  stackTops: [[-1.6, 8.5], [0, 10.5], [1.6, 7.2]],
+  mastLamp: 11,
+  /**
+   * WHERE THE LAMPS ARE on each part that has them, in the part's own space.
+   * Above the walk they are on posts, and below it they hang. The model is
+   * built from these and so is the glow round each. See `layLights` in scene/yard.js.
+   */
+  lampsOn: {
+    pier: [[-1.6, 2.5, 2.4], [1.6, 2.5, 6.2], [-1.6, 2.5, 10], [1.6, 2.5, 14.4], [-1.6, 2.5, 14.4], [0, -2.6, 14.2]],
+    jetty: [[1.35, 2.5, 3], [-1.35, 2.5, 7], [1.35, 2.5, 10.5], [0, -2.5, 10.2]],
+    deck: [[-15.3, 2.6, 4.6], [15.3, 2.6, 4.6], [-15.3, 2.6, -4.6], [15.3, 2.6, -4.6], [-8.2, 2.6, 11.8], [8.2, 2.6, 11.8], [-8.2, 2.6, -11.8], [8.2, 2.6, -11.8], [-12.2, -2.4, 8.2], [12.2, -2.4, 8.2]],
+    berth: [[-4.8, 2.5, -2.3], [4.8, 2.5, -2.3], [-8.2, -2.4, 0], [8.2, -2.4, 0]],
+    tower: [[1.9, 12.4, 1.9], [-1.9, 12.4, 1.9]]
+  },
+  /** how many steps the lamps' breathing takes going round the dock, and how wide each glows */
+  lampCount: 12,
+  lampGlow: 4.4,
+  /**
+   * The name board, on legs at the front of the deck, facing the incoming
+   * ship. It stands clear of the edge of the deck as seen from the arrival
+   * camera, which looks UP at the dock: any lower and the deck crosses out the name.
    */
   boardWidth: 20.5,
   boardHeight: 6.4,
   boardY: 7,
   boardZ: 10.4,
-  /** signal lamps: either side of the berth, and at the head of each crane */
+  /** where the berth's own part stands, and the signal lamps either side of it */
+  berthAt: [0, 1.2, 28],
   signals: [
-    { x: -9.5, y: 3.6, z: 27.2, col: 0xff5a3c, post: true },
-    { x: 9.5, y: 3.6, z: 27.2, col: 0x38ff96, post: true },
-    { x: 36.7, y: 11.1, z: -0.6, col: 0xff5a3c },
-    { x: -27.2, y: 13.35, z: -14.8, col: 0xff5a3c }
+    { x: -8.3, y: 4.2, z: 27.6, col: 0xff5a3c },
+    { x: 8.3, y: 4.2, z: 27.6, col: 0x38ff96 }
   ],
   /**
    * The warm halo that shows through the fog before the structure does.
@@ -2875,7 +2909,7 @@ export const DOCK = {
 
   mooringRadius: 0.04,
   /** where the mooring lines leave the dock, in its own space */
-  mooringFrom: { x: 7, y: 1.55, z: 28.2 },
+  mooringFrom: { x: 7, y: 1.95, z: 27.9 },
   /** and where the lower pair land on the ship, in hers: the cleats on her shoulders */
   mooringTo: { x: 0.64, y: -0.06, z: -0.2 },
   /** name board canvas, and the type that has to fit on it */
@@ -2885,10 +2919,24 @@ export const DOCK = {
   boardNameMaxWidth: 930
 };
 
-/** What nearly every station has: something to walk on, and somewhere to tie up. */
-const WALK = 'ring bridges yard board huts berth berthLights fenders posts folk';
+/** The iron town every station is built on: a deck on brackets, a hull under it, and the pier she comes in to. */
+const TOWN = [['deck ribs hoses', { at: [0, 1.2, 0] }], ['hull', { at: [0, 0.95, 0] }], ['pier', { at: [0, 1.2, 12.4], size: [1, 1, 0.87] }], ['berth berthLights', { at: [0, 1.2, 28] }], ['board'], ['folk', { at: [0, 1.2, 0] }]];
+/** What hangs under the hull, down to its spike. */
+const KEEL = ['taper', { at: [0, -5.45, 0] }];
+/** A balloon by its middle, on its hoop, with a net over it or a rope in swags. No two are turned the same way. */
+const BALLOON = (x, y, z, size = 1, how = {}) => ['balloon rig ' + (how.over || 'net'), { at: [x, y, z], size, turn: x * 31 + z * 17, ...how }];
+/** Lines from a balloon's hoop down to where they are made off. `lean` is the balloon's own, in degrees. */
+const LINES = (x, y, z, size, feet, r = 0.09, lean = 0) => feet.map(f => {
+  const a = lean * Math.PI / 180, down = DOCK.hoopDrop * size, hx = x + Math.sin(a) * down, hy = y - Math.cos(a) * down;
+  const long = Math.hypot(f[0] - hx, f[2] - z) || 1, out = DOCK.hoopRadius * size;
+  return [[hx + (f[0] - hx) / long * out, hy + Math.tan(a) * (f[0] - hx) / long * out, z + (f[2] - z) / long * out], f, r];
+});
+/** The same again on the other side of her, for what comes in pairs. */
+const PAIR = make => [make(1), make(-1)];
 /** Which way a flag out on the wind is turned to be seen broadside. */
 const ABROAD = 35;
+/** Out to starboard and out to port, for a pier. */
+const EAST = 90, WEST = -90;
 
 /**
  * THE SEVEN STATIONS, AND WHAT EACH IS LIKE TO LOOK AT.
@@ -2896,16 +2944,17 @@ const ABROAD = 35;
  * All of them are built from the parts of one model (models/station.py names
  * them) by scene/yard.js. A player should know which one it is by its outline
  * before the name can be read, so no two hang from the same balloons in the
- * same way: that is what is seen first. After that, colour.
+ * same way: that is what is seen first. After that, the dye in the cloth and
+ * the colour of the lamps. The iron is much the same rusty brown everywhere.
  *
- *   parts    [names, how]. `how` may have `at`, where the middle of the part
- *            goes, `size`, a number or one for each way with a minus to turn it
- *            over, `turn`, `lean` and `nod` in degrees, `about`, to turn it
- *            round some other spot than its own middle, and `paint` or `bag` of its own
- *   bars     [from, to, how thick], to tie on whatever has been moved
+ *   parts    [names, how]. Every part is built about its own foot, or where it
+ *            hangs from. `how` may have `at`, where that goes, `size`, a number
+ *            or one for each way with a minus to turn it over, `turn`, `lean`
+ *            and `nod` in degrees, and `paint` or `bag` of its own
+ *   bars     [from, to, how thick], to tie on whatever is up in the air
  *   paint    a pot in the model's paint shop, and what is in it here
- *   bag      the balloons' cloth, and how it is sewn: see SEWN in scene/yard.js
- *   lamps    round the ring. `two` is every other one. `beat` is how fast they
+ *   bag      the balloons' cloth, and how it is dyed: see DYED in scene/yard.js
+ *   lamps    on every post. `two` is every other one. `beat` is how fast they
  *            breathe, how deep, and how far each is behind the one before it
  *   smoke    [n] puffs of `col` out of `at`, blown `drift` away as they fade
  *   glows    more spots of light: x, y, z, colour, how big, how bright
@@ -2915,138 +2964,150 @@ const ABROAD = 35;
  * about a spot DOCK.holdOff in front. The trials measure that for all seven.
  */
 export const STATION_LOOKS = {
-  // The one every other is measured against, and just as it always was: two
-  // tan balloons, a crane at either end, and a bit of everything on the deck.
+  // The one every other is measured against: one great balloon and three about
+  // it, cream and oxblood, over a broad iron deck with a crane at either end.
   'Cinder Dock': {
-    parts: [[WALK + ' pipe engine hopper flues house office cabin mast spar flagS flagP wingS wingP shed tanks stairs bagS bagP stayS stayP'
-      + ' lettersS lettersP craneS craneLightS craneP craneLightP goods waiting lamps folkUp']],
-    paint: {}, windows: 0xffb14a, halo: 0xffb060,
-    lamps: { col: 0xffb860, beat: [2.4, 0.45, 1] },
-    beacon: { at: [0, 28.4, 0], col: 0x9cf0c4, rate: 0.9 },
+    parts: [...TOWN, KEEL,
+      BALLOON(0, 34, -3, 1.25), BALLOON(-18.5, 25.5, 2, 0.92), BALLOON(18.5, 27, 0, 0.98), BALLOON(-6, 23, -20, 0.85),
+      ['block', { at: [0, 1.2, -3] }], ['cabin', { at: [0, 5.6, -3] }], ['tripod', { at: [0, 5.6, -3], size: [1.25, 0.96, 1.25] }],
+      ...PAIR(s => ['pier', { at: [s * 15.8, 1.2, 0], turn: s * EAST }]), ...PAIR(s => ['jetty', { at: [s * 10.5, -2.2, 7.4], turn: s * 52 }]),
+      ['jetty', { at: [0, 1.2, -12.3], turn: 180 }],
+      ['crane', { at: [13.2, 1.2, -5.4], turn: 74 }], ['hook', { at: [-13.2, 1.2, -5.4], turn: -74 }],
+      ...PAIR(s => ['turret', { at: [s * 13.6, 0.2, 5.4] }]), ...PAIR(s => ['turret', { at: [s * 11, 0.2, -9], size: 0.8 }]),
+      ['stacks', { at: [-11.6, 1.2, 1.8], size: 0.62 }], ['tank', { at: [11.8, 1.2, 1.2], size: 0.8 }], ['goods', { at: [9.4, 1.2, 9.2], size: 0.8, turn: 40 }]],
+    bars: [...LINES(-18.5, 25.5, 2, 0.92, [[-15.2, 1.4, 6], [-15.2, 1.4, -4], [-29, 1.4, 1.6], [-10, 5.6, -1]]), ...LINES(18.5, 27, 0, 0.98, [[15.2, 1.4, 6], [15.2, 1.4, -4], [29, 1.4, 1.6], [9, 5.6, -2]]),
+      ...LINES(-6, 23, -20, 0.85, [[-10, 1.4, -11.5], [-1.6, 1.4, -21], [8, 1.4, -11.6], [-4, 5.6, -9]])],
+    paint: {}, bag: { dyed: 'belt', col: [0xe8d6ac, 0x97382e] }, windows: 0xffb14a, halo: 0xffb060,
+    lamps: { col: 0xffb860, beat: [2.4, 0.25, 1] },
+    beacon: { at: [0, 12.6, -3], col: 0x9cf0c4, rate: 0.9 },
+    smoke: [[-12.6, 6.4, 1.8], [-11.6, 7.7, 1.8]].map(at => ({ at, n: 9, col: 0xb8a898, rate: 0.12, size: 15, solid: 0.7, drift: [-14, 9, -4] })),
+    moor: { back: 16, down: 4 },
     sign: { owner: 'ORDO DEEP FREIGHT', line: 'MOORING BERTH OPEN', back: '#1a2226', trim: '#c9a227', name: '#ffdf9c', low: '#7fd1a6' }
   },
 
-  // Steam and pipework: one long balloon broadside on, four fat chimneys going
-  // full blast, tanks two deep, and a great coil of pipe hung underneath.
+  // Steam and pipework: four balloons in a row on one long girder, boilers in
+  // heaps on the deck and hung under it, and a bank of chimneys going full blast at each end.
   'Kettle Bay': {
-    parts: [[WALK + ' engine house office stairs lamps folkUp wingS wingP pipe'],
-      ['bagS', { at: [0, 26.5, -2], turn: 90, size: [1, 1, 1.3] }],
-      ['pipe', { at: [0, -3.4, 0], size: [0.86, 1.5, 0.86] }], ['pipe', { at: [0, -6.6, 0], size: [0.7, 1.5, 0.7] }],
-      ['pipe', { at: [0, -9.6, 0], size: [0.54, 1.5, 0.54] }],
-      ['tanks'], ['tanks', { at: [-13.1, 1.2, 0] }], ['tanks', { at: [13.1, 4.4, 0] }], ['tanks', { at: [-13.1, 4.4, 0] }],
-      ['flues', { at: [0, -17, 0], size: [2.4, -3.4, 2.4], paint: { steel: 0xb06a3c } }],
-      ['mast', { at: [-26.5, 1.2, 1] }]],
-    bars: [[[14, 18.4, -2], [23, 1.5, 9], 0.12], [[14, 18.4, -2], [23, 1.5, -11], 0.12], [[-14, 18.4, -2], [-23, 1.5, 9], 0.12], [[-14, 18.4, -2], [-23, 1.5, -11], 0.12],
-      [[5, 18.4, -2], [4, 14, 0], 0.16], [[-5, 18.4, -2], [-4, 14, 0], 0.16]],
-    paint: { oxblood: 0xb9582a, cream: 0x3f8580, copper: 0xd6803c, brass: 0xe08a48, steel: 0x6d5c52, cloth: 0xe4d8bc },
-    bag: { sewn: 'hoops', col: [0x23857f, 0xf0e4c6] }, goods: 0xc87a3c, windows: 0xffa040, halo: 0xffe0c0,
+    parts: [...TOWN, ['hull', { at: [0, -5.45, 0], size: [0.74, 0.8, 0.72] }], ...PAIR(s => ['vats', { at: [s * 3.6, -10.4, 0], size: [s * 0.95, -1.12, 0.98] }]), ['turret', { at: [0, -10.6, 0], size: 1.25 }],
+      ['pipes drum', { at: [0, 0.95, 0] }], ['pipes', { at: [0, -4.6, -2.4], size: [0.74, 0.9, -0.8] }],
+      BALLOON(-25, 29.5, -4, 0.86, { over: 'swags' }), BALLOON(-8.4, 31, -4, 0.92, { over: 'swags' }), BALLOON(8.4, 31, -4, 0.92, { over: 'swags' }), BALLOON(25, 29.5, -4, 0.86, { over: 'swags' }),
+      ...PAIR(s => ['tower', { at: [s * 14.2, 1.2, -4] }]), ...[-24, -12, 0, 12, 24].map(x => ['beam', { at: [x, 15.1, -4] }]),
+      ['block', { at: [0, 1.2, -4], size: [0.9, 1, 0.8] }], ['vats', { at: [0, 5.6, -4], size: 0.95 }],
+      ['vats', { at: [-9.6, 1.2, 4.6], size: 0.85, turn: 40 }], ['vats', { at: [10, 1.2, 4.6], size: 0.85, turn: -60 }],
+      ...PAIR(s => ['stacks', { at: [s * 20.6, -2.2, -8.5], size: [1.1, 1.55, 0.9], turn: s * 28 }]),
+      ...PAIR(s => ['jetty', { at: [s * 14, -2.2, -5], turn: s * 118 }]), ...PAIR(s => ['jetty', { at: [s * 15.8, 1.2, 0], turn: s * EAST }]),
+      ['tank', { at: [-5, 5.6, -1], size: 0.6, turn: 90 }], ['mast', { at: [0, 15.8, -4], size: 0.5 }]],
+    bars: [...[-25, -8.4, 8.4, 25].flatMap(x => LINES(x, x * x > 99 ? 29.5 : 31, -4, x * x > 99 ? 0.86 : 0.92, [[x - 3, 15.8, -4], [x + 3, 15.8, -4]])),
+      ...[1, -1].flatMap(s => [[[s * 29, 14.4, -4], [s * 25, 1.4, 1.5], 0.08], [[s * 29, 14.4, -4], [s * 25, 1.4, -1.5], 0.08]])],
+    paint: { oxblood: 0xb0592c, cream: 0x4a8a82, copper: 0x3f7f78, brass: 0xd88a48, steel: 0x725a4a },
+    bag: { dyed: 'dipped', col: [0xf0e6cc, 0x2c9fae] }, goods: 0xc87a3c, windows: 0xffa040, halo: 0xffe0c0,
     lamps: { col: 0xffd9a0, beat: [1.2, 0.3, 0.5] },
-    beacon: { at: [-26.5, 11.9, 1], col: 0xffb070, rate: 0.6 },
-    smoke: [[20.4, 18, 7.4], [-20.4, 18, 7.4], [7.4, 18, -20.4], [-7.4, 18, -20.4]].map(at => ({ at, n: 18, col: 0xfff3e2, rate: 0.12, size: 40, solid: 2, drift: [9, 27, -3] })),
+    beacon: { at: [0, 21.3, -4], col: 0xffb070, rate: 0.6, lamp: 0xffe0b8 },
+    smoke: [[-20.6, 14, -8.5], [20.6, 14, -8.5], [-22.2, 11, -9.3], [22.2, 9, -9.3]].map(at => ({ at, n: 16, col: 0xefe2d0, rate: 0.12, size: 30, solid: 1.5, drift: [Math.sign(at[0]) * 17, 25, -12] })),
+    moor: { back: 14, down: 4 },
     sign: { owner: 'KETTLE BAY STEAM WORKS', line: 'MIND THE PIPES', back: '#0f3331', trim: '#e08a48', name: '#ffe9c8', low: '#8fe0d2' }
   },
 
-  // High and windy: small blue and white balloons let out on long lines, three
-  // tall masts, and pennants standing straight out from all of them.
+  // High and windy: a slim town with seven small white balloons let out on long
+  // lines above it, all at different heights, and pennants standing out from the masts.
   'Vaneport': {
-    parts: [[WALK + ' house stairs lamps folkUp'],
-      ['engine', { size: [1, 0.45, 1] }],
-      ['office', { at: [0, 7.7, 0], size: [1, 0.25, 1] }], ['cabin', { at: [0, 11, 0], size: 1.25 }],
-      ['mast', { at: [0, 15.6, 0], size: [1.5, 2.1, 1.5] }],
-      ['mast', { at: [-25.5, 1.2, -4], size: [1.3, 2.1, 1.3] }], ['mast', { at: [25.5, 1.2, -4], size: [1.3, 2.1, 1.3] }],
-      ['bagS', { at: [-19, 31, -5], size: [0.52, 0.66, 0.34] }], ['bagS', { at: [-9, 40, -8], size: [0.46, 0.58, 0.3] }],
-      ['bagS', { at: [10.5, 42, -8], size: [0.5, 0.62, 0.32] }], ['bagS', { at: [20, 32, -5], size: [0.46, 0.58, 0.3] }],
-      ['flagS', { at: [0.4, 36.4, 0], size: [9, 3.6, 4], turn: ABROAD, paint: { copper: 0x2f86c4, cloth2: 0xffffff } }],
-      ['flagP', { at: [0.4, 31.6, 0], size: [5, 3, 4], turn: ABROAD, paint: { oxblood: 0x2f86c4, cloth2: 0xffffff } }],
-      ['flagS', { at: [-25.2, 21.6, -4], size: [8, 3.4, 4], turn: ABROAD, paint: { copper: 0x2f86c4, cloth2: 0xffffff } }],
-      ['flagS', { at: [25.8, 21.6, -4], size: [6.4, 3.4, 4], turn: ABROAD, paint: { copper: 0x2f86c4, cloth2: 0xffffff } }]],
-    bars: [[[-19, 25.6, -5], [-26, 1.5, -6], 0.07], [[-19, 25.6, -5], [-6, 15, 0], 0.07], [[-9, 35.3, -8], [-19, 1.5, -19], 0.07], [[-9, 35.3, -8], [-3, 16, 0], 0.07],
-      [[10.5, 37, -8], [19, 1.5, -19], 0.07], [[10.5, 37, -8], [3, 16, 0], 0.07], [[20, 27.3, -5], [26, 1.5, -6], 0.07], [[20, 27.3, -5], [6, 15, 0], 0.07]],
-    paint: { oxblood: 0x2f7fb8, cream: 0xf4f2ea, copper: 0x9fb8c4, steel: 0x9fb0b6, brass: 0xd9d3c0 },
-    bag: { sewn: 'strips', col: [0xfafaf4, 0x3b93cf] }, windows: 0xffe2a0, halo: 0xe8f0ff,
+    parts: [...TOWN, ['taper', { at: [0, -5.45, 0], size: [0.8, 1.15, 0.8] }],
+      BALLOON(-24, 34, -4, 0.5, { over: 'swags' }), BALLOON(-14.5, 45, -8, 0.56, { over: 'swags' }), BALLOON(-6.5, 33, -10, 0.46, { over: 'swags' }), BALLOON(1.5, 52, -7, 0.64, { over: 'swags' }),
+      BALLOON(10, 37, -9, 0.48, { over: 'swags' }), BALLOON(17.5, 48, -7, 0.54, { over: 'swags' }), BALLOON(26, 36, -3, 0.5, { over: 'swags' }),
+      ['block', { at: [0, 1.2, -3], size: [0.72, 1, 0.8] }], ['block', { at: [0, 5.6, -3], size: [0.5, 0.95, 0.6] }], ['cabin', { at: [0, 9.8, -3], size: 1.1 }], ['mast', { at: [0, 13.4, -3], size: [1.3, 1.25, 1.3] }],
+      ...PAIR(s => ['mast', { at: [s * 13.4, 1.2, -5], size: [1.2, 1.6, 1.2] }]),
+      ...PAIR(s => ['pier', { at: [s * 15.8, 1.2, 0], turn: s * EAST, size: [1, 1, 1.15] }]), ...PAIR(s => ['jetty', { at: [s * 9.5, 1.2, -11], turn: s * 145 }]),
+      ['flag', { at: [0.4, 25.2, -3], size: [1.5, 1.5, 1], turn: ABROAD }], ['flag', { at: [-13, 15.8, -5], turn: ABROAD, size: [1.4, 1.3, 1] }], ['flag', { at: [13.8, 15.8, -5], turn: ABROAD, size: [1.4, 1.3, 1] }],
+      ['flag', { at: [30.5, 4.6, 0], turn: ABROAD, size: [0.7, 0.7, 1] }], ['shed', { at: [11, 1.2, 5], size: 0.7, turn: 60 }], ['gable', { at: [-10.8, 1.2, 4.6], size: 0.75, turn: -30 }]],
+    bars: [[-24, 34, -4, 0.5, [[-15, 1.4, 3], [-32, 1.4, 1.6], [-13.4, 16, -5]]], [-14.5, 45, -8, 0.56, [[-13.4, 18, -5], [-15, 1.4, -5], [-6, 5.6, -7]]], [-6.5, 33, -10, 0.46, [[-4, 9.6, -5], [-10, 1.4, -11.5]]],
+      [1.5, 52, -7, 0.64, [[0, 26, -3], [6, 5.6, -7], [-6, 5.6, -7]]], [10, 37, -9, 0.48, [[4, 9.6, -5], [10, 1.4, -11.5]]], [17.5, 48, -7, 0.54, [[13.4, 18, -5], [15, 1.4, -5], [6, 5.6, -7]]],
+      [26, 36, -3, 0.5, [[15, 1.4, 3], [32, 1.4, 1.6], [13.4, 16, -5]]]].flatMap(([x, y, z, k, feet]) => LINES(x, y, z, k, feet, 0.07)),
+    paint: { oxblood: 0x35719c, cream: 0xe6e6dc, copper: 0x6f93a4, steel: 0x7a7470, brass: 0xc9b88c, cloth2: 0xf4f2ea },
+    bag: { dyed: 'crown', col: [0xf2faff, 0x3a94e0] }, windows: 0xffe2a0, halo: 0xe8f0ff,
     lamps: { col: 0xfff0d0, two: 0x9ad8ff, beat: [3, 0.35, 2] },
-    beacon: { at: [0, 38.1, 0], col: 0xe8f6ff, rate: 1.4 },
+    beacon: { at: [0, 27.2, -3], col: 0xe8f6ff, rate: 1.4 },
     smoke: [[-20, 10, -12], [-24, 26, -10]].map(at => ({ at, n: 9, col: 0xfff3e2, rate: 0.2, size: 28, solid: 0.35, drift: [58, 3, 6] })),
-    moor: { back: 22, down: 6 },
+    moor: { back: 34, down: 10 },
     sign: { owner: 'VANEPORT HIGH STATION', line: 'HOLD ON TO YOUR HAT', back: '#123a5c', trim: '#cfe6f2', name: '#ffffff', low: '#9ad8ff' }
   },
 
-  // Deep and dark: built downward. Its tower hangs under the deck, the
-  // balloons are black and low at either side, and every lamp is green.
+  // Deep and dark: built downward. There is next to nothing on its deck. The
+  // town hangs under it, floor below floor, between black balloons, in green light.
   'Low Hollow': {
-    parts: [[WALK + ' house stairs wingS wingP goods lamps'],
-      ['house', { at: [0, 0.4, 0], size: [1.15, -1, 1.15], turn: 180 }], ['office', { at: [0, 0.4, 0], size: [1.3, -1, 1.3] }], ['office', { at: [0, 7.7, 0], size: [1, 0.25, 1] }],
-      ['cabin', { at: [0, -13.9, 0], size: [1.4, -1.2, 1.4] }], ['mast', { at: [0, -18.4, 0], size: [1.4, -1, 1.4] }],
-      ['cabin', { at: [18, -4.5, 0], size: [1.1, -1.5, 1.1] }], ['cabin', { at: [-18, -4.5, 0], size: [1.1, -1.5, 1.1] }],
-      ['lamps', { at: [0, -7, 0], size: [0.76, 1, 0.76] }], ['lamps', { at: [0, -14, 0], size: [0.46, 1, 0.46] }],
-      ['pipe', { at: [0, -8.2, 0], size: [1.13, 0.7, 1.13] }], ['pipe', { at: [0, -15.2, 0], size: [0.69, 0.7, 0.69] }],
-      ['bagS', { at: [22.5, 13.5, -5], size: [0.88, 0.84, 1] }], ['bagS', { at: [-22.5, 13.5, -5], size: [-0.88, 0.84, 1] }]],
-    bars: [[[18, -4.6, 0], [18, -1.5, 0], 0.7], [[-18, -4.6, 0], [-18, -1.5, 0], 0.7],
-      ...[22.5, -22.5].flatMap(x => [[[x, 6.9, 5.5], [x, 1.2, 16], 0.14], [[x, 6.9, -15.5], [x, 1.2, -16], 0.14], [[x, 6.9, 0], [x * 1.15, 1.2, 0], 0.14]]),
-      ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].flatMap(([a, b]) => [[[a * 18, -1.8, b * 18], [a * 15.5, -8.7, b * 15.5], 0.12], [[a * 15.5, -8.7, b * 15.5], [a * 9.5, -15.7, b * 9.5], 0.12]])],
-    paint: { oxblood: 0x33363f, cream: 0x4c5560, copper: 0x2f4a48, steel: 0x3a4248, brass: 0x6f7f68, wood: 0x4a3c34 },
-    bag: { sewn: 'strips', col: [0x12162a, 0x2a3354] }, goods: 0x3f4f4c, windows: 0x63ffb0, halo: 0x58ff9c,
-    lamps: { col: 0x4dffa6, beat: [0.8, 0.6, 0.5], size: 1.2 },
-    beacon: { at: [0, -29.1, 0], col: 0x4dffa6, rate: 0.35, lamp: 0xa8ffd0, size: 2 },
-    moor: { back: 14, down: 1 },
+    parts: [...TOWN, ['hull', { at: [0, -6.2, 0], size: [0.86, 1, 0.86] }], ['deck ribs', { at: [0, -6, 0], size: [0.88, 1, 0.88] }], ['hull', { at: [0, -13.2, 0], size: [0.66, 0.9, 0.66] }], ['deck', { at: [0, -13, 0], size: [0.68, 1, 0.68] }],
+      ['taper', { at: [0, -18.9, 0], size: [0.72, 0.95, 0.72] }],
+      ...PAIR(s => BALLOON(s * 25.5, 27, -5, 1.12)), BALLOON(0, 25, -19, 0.9),
+      ...PAIR(s => ['turret', { at: [s * 14, 0.2, 5], size: [1.2, 1.5, 1.2] }]), ...PAIR(s => ['turret', { at: [s * 11.6, -7, -4], size: [1.1, 1.4, 1.1] }]),
+      ...PAIR(s => ['jetty', { at: [s * 12, -6, 5], turn: s * 62 }]), ...PAIR(s => ['jetty', { at: [s * 15.8, 1.2, -1], turn: s * EAST }]),
+      ['gable', { at: [-9.6, 1.2, -5], turn: 20, size: 0.7 }], ['goods', { at: [10, 1.2, -5] }]],
+    bars: [...[1, -1].flatMap(s => LINES(s * 25.5, 27, -5, 1.12, [[s * 15.4, 1.4, 4], [s * 15.4, 1.4, -5], [s * 26, 1.4, 0.4], [s * 26, 1.4, -2.4]], 0.12)), ...LINES(0, 25, -19, 0.9, [[-7, 1.4, -12], [7, 1.4, -12]], 0.12)],
+    paint: { oxblood: 0x3a4644, cream: 0x55615c, copper: 0x355650, steel: 0x4b4640, brass: 0x7f8560, wood: 0x4f4338, cloth: 0x4a5058 },
+    bag: { dyed: 'strips', col: [0x3a4048, 0x23292f] }, goods: 0x3f4f4c, windows: 0x63ffb0, halo: 0x58ff9c,
+    lamps: { col: 0x4dffa6, beat: [0.8, 0.5, 0.5], size: 1.1 },
+    beacon: { at: [0, -31.5, 0], col: 0x4dffa6, rate: 0.35, lamp: 0xa8ffd0, size: 2 },
+    moor: { back: 22, down: -6 },
     sign: { owner: 'LOW HOLLOW', line: 'KEEP A LAMP LIT', back: '#0c1a18', trim: '#4f7f6c', name: '#7dffbe', low: '#4fae86' }
   },
 
-  // Miners: one fat patched balloon nose on, cranes at both ends, crates two
-  // deep all round, and three hoppers underneath letting go red dust.
+  // Miners: one enormous patched balloon held by the heads of two leaning towers, a
+  // smaller to either side, cranes, crates, and hoppers letting go red dust.
   'Ochre Reach': {
-    parts: [[WALK + ' engine house stairs lamps folkUp wingS wingP goods waiting'],
-      ['goods', { at: [0, 3.4, 0], size: [1, 1.15, 1] }],
-      ['office', { at: [0, 7.7, 0], size: [1, 0.25, 1] }], ['cabin', { at: [0, 11, 0] }],
-      ['bagS', { at: [0, 29, -4], size: [1.4, 1.35, 1] }],
-      ['hopper', { size: 1.1 }], ['hopper', { at: [18, -1.6, 0], size: [1.35, 2, 1.35] }], ['hopper', { at: [-18, -1.6, 0], size: [1.35, 2, 1.35] }],
-      ['shed'], ['shed', { at: [13, 1.2, 0], size: [-1, 1, 1] }],
-      ['craneS craneLightS'], ['craneS craneLightS', { at: [-26.93, 1.2, 1.88], size: [-1, 1, 1] }],
-      ['craneP craneLightP', { size: 1.3 }], ['mast', { at: [22, 1.2, -14], size: [1.4, 1.9, 1.4] }]],
-    bars: [[[0, 18, 7], [18, 1.5, 19], 0.14], [[0, 18, 7], [-18, 1.5, 19], 0.14], [[0, 18, -14], [18, 1.5, -19], 0.14], [[0, 18, -14], [-18, 1.5, -19], 0.14],
-      [[0, 18.6, 0], [2, 14, 0], 0.16], [[0, 18.6, 0], [-2, 14, 0], 0.16]],
-    paint: { oxblood: 0x8c2f18, cream: 0xc78442, copper: 0xa84c24, steel: 0x7c4a38, brass: 0xb87838, wood: 0x8a5230 },
-    bag: { sewn: 'patches', col: [0xb23c1c, 0xe39a42] }, goods: 0xb4461e, windows: 0xffa63c, halo: 0xff6a34,
+    parts: [...TOWN, ['hopper', { at: [0, -5.4, 0], size: 1.5 }], ...PAIR(s => ['hopper', { at: [s * 9.4, -5.2, 0], size: 0.95 }]),
+      BALLOON(0, 42, -4, 1.5), ...PAIR(s => BALLOON(s * 22.5, 23, -8, 0.8)),
+      ...PAIR(s => ['tower', { at: [s * 9, 1.2, -5], lean: s * -20, size: [1.15, 1, 1.15] }]),
+      ['shed', { at: [-10.4, 1.2, 3.4], turn: 90, size: 0.95 }], ['shed', { at: [10.4, 1.2, 3.4], turn: 90, size: 0.95 }], ['shed', { at: [0, 1.2, -5], size: 1.1 }],
+      ['goods', { at: [-9.8, 1.2, 9.2], size: 0.8, turn: -38 }], ['goods', { at: [9.8, 1.2, 9.2], size: 0.8, turn: 38 }], ['goods', { at: [22, 1.3, 0.1], size: [1, 1, 0.7] }], ['goods', { at: [-23, 1.3, 0.1], size: [1, 1, 0.7] }],
+      ...PAIR(s => ['pier', { at: [s * 15.8, 1.2, 0], turn: s * EAST }]), ['crane', { at: [28.6, 1.2, 0], turn: 60 }], ['crane', { at: [-28.6, 1.2, 0], turn: -60 }], ['hook', { at: [0, 1.2, -10.5], turn: 200, size: 1.2 }],
+      ['mast', { at: [14, 1.2, -5.4], size: [1.1, 1.5, 1.1] }]],
+    bars: [...LINES(0, 42, -4, 1.5, [[-12.6, 15.7, -5], [12.6, 15.7, -5], [-12, 1.4, 9], [12, 1.4, 9], [-9, 1.4, -11.5], [9, 1.4, -11.5]], 0.12), ...[1, -1].flatMap(s => LINES(s * 22.5, 23, -8, 0.8, [[s * 15.4, 1.4, -4], [s * 27, 1.4, -1.6], [s * 19, 1.4, -1.6]]))],
+    paint: { oxblood: 0x8c2f18, cream: 0xc78442, copper: 0x9a4a26, steel: 0x80543a, brass: 0xb87838, wood: 0x8a5230 },
+    bag: { dyed: 'patches', col: [0xdb9a54, 0xa8431f] }, goods: 0xb4461e, windows: 0xffa63c, halo: 0xff6a34,
     lamps: { col: 0xff9838, beat: [1.6, 0.4, 3] },
-    beacon: { at: [22, 21.5, -14], col: 0xffa850, rate: 0.8 },
-    smoke: [[18, -11.8, 0], [-18, -11.8, 0], [0, -15, 0]].map(at => ({ at, n: 18, col: 0xb0540e, rate: 0.15, size: 32, solid: 0.9, drift: [5, -21, -2] })),
-    moor: { back: 8, down: 3 },
+    beacon: { at: [14, 17.7, -5.4], col: 0xffa850, rate: 0.8 },
+    smoke: [[9.4, -12.4, 0], [-9.4, -12.4, 0], [0, -16.8, 0]].map(at => ({ at, n: 18, col: 0xb0540e, rate: 0.15, size: 26, solid: 0.9, drift: [5, -21, -2] })),
+    moor: { back: 26, down: 8 },
     sign: { owner: 'OCHRE REACH MINERS', line: 'WIPE YOUR BOOTS', back: '#3a150b', trim: '#e39a42', name: '#ffd9a0', low: '#ff9a5c' }
   },
 
-  // Rich, tall and polished: a house on a house on a house, a second ring half
-  // way up, lamps on every floor, and navy balloons sewn with gold.
+  // Rich, broad and polished: three floors of windows stepping up to brass
+  // domes, inside a crown of girders on four towers, with five striped balloons over it.
   'Brass Pillar': {
-    parts: [[WALK + ' pipe engine hopper house stairs lamps folkUp'],
-      ['house', { at: [0, 9.2, 0], size: [0.82, 0.85, 0.82], turn: 180 }], ['house', { at: [0, 17.1, 0], size: [0.64, 0.75, 0.64], turn: 180 }],
-      ['office', { at: [0, 15.6, 0], size: [0.72, 0.9, 0.72] }], ['cabin', { at: [0, 28.4, 0] }], ['mast', { at: [0, 32, 0], size: [1.2, 0.8, 1.2] }],
-      ['ring', { at: [0, 16.6, 0], size: [0.52, 0.7, 0.52] }],
-      ['lamps', { at: [0, 18.4, 0], size: [0.52, 0.9, 0.52] }], ['lamps', { at: [0, 1.2, 0], size: [0.68, 1, 0.68] }],
-      ['bagS', { at: [21, 28, -4], size: [0.84, 0.9, 1] }], ['bagS', { at: [-21, 28, -4], size: [-0.84, 0.9, 1] }],
-      ['spar', { at: [0, 32, 0] }], ['flagS', { at: [2.2, 34.4, 0], size: [3, 2, 2], turn: ABROAD, paint: { copper: 0x1f3f86, cloth2: 0xf2c04a } }]],
-    bars: [21, -21].flatMap(x => [[[x, 20.6, 6], [x * 0.95, 1.5, 17], 0.12], [[x, 20.6, -14], [x * 0.95, 1.5, -17], 0.12], [[x, 20.6, 0], [x * 0.62, 17, 0], 0.16], [[x, 20.6, -6], [x * 0.5, 17, -8], 0.16]]),
-    paint: { oxblood: 0x23407e, cream: 0xf3e6bc, copper: 0xe2ac38, steel: 0xc09a4a, brass: 0xf2c04a, wood: 0x7a4a28 }, barCol: 0xd8ab3c,
-    bag: { sewn: 'wedges', col: [0x1c3a80, 0xf0bc40] }, windows: 0xffdc8c, halo: 0xffd458,
+    parts: [...TOWN, KEEL, ['pipes drum', { at: [0, 0.95, 0] }],
+      ...[[-19, 33, 1, 0.78], [19, 33, 1, 0.78], [-11.5, 36.5, -14, 0.8], [11.5, 36.5, -14, 0.8], [0, 40.5, -3, 1.0]].map(([x, y, z, k]) => BALLOON(x, y, z, k, { over: 'swags' })),
+      ...PAIR(s => ['tower', { at: [s * 14, 1.2, 2], size: [1, 1.12, 1] }]), ...PAIR(s => ['tower', { at: [s * 9, 1.2, -9.6], size: [1, 1.12, 1] }]),
+      ['beam', { at: [-11.6, 17.4, -3.8], turn: 67, size: [1, 0.9, 0.9] }], ['beam', { at: [11.6, 17.4, -3.8], turn: -67, size: [1, 0.9, 0.9] }], ['beam', { at: [0, 17.4, -9.6], size: [1.5, 0.9, 0.9] }],
+      ['block', { at: [0, 1.2, -1.6], size: [1.12, 1, 1.05] }], ['block', { at: [0, 5.6, -2.2], size: [0.86, 1, 0.82] }], ['dome', { at: [0, 10, -2.4] }], ...PAIR(s => ['dome', { at: [s * 6, 10, -2.4], size: 0.5 }]), ...PAIR(s => ['dome', { at: [s * 12, 1.2, 6.2], size: 0.56 }]),
+      ...PAIR(s => ['pier', { at: [s * 15.8, 1.2, 0], turn: s * EAST, size: [1.2, 1, 1.15] }]), ['pier', { at: [0, 1.2, -12.3], turn: 180 }],
+      ...PAIR(s => ['turret', { at: [s * 13.6, 0.2, 5.4], paint: { steel: 0xb08a44 } }]), ...PAIR(s => ['turret', { at: [s * 13.6, 0.2, -5.4], paint: { steel: 0xb08a44 } }]),
+      ['flag', { at: [-13.9, 21, 2], turn: ABROAD, size: [0.8, 0.9, 1] }]],
+    bars: [[[-14, 17.6, 2], [-14, 22, 2], 0.09], ...[[-19, 33, 1, 0.78, [[-14, 16.6, 2], [-30, 1.4, 1.6], [-30, 1.4, -1.6]]], [19, 33, 1, 0.78, [[14, 16.6, 2], [30, 1.4, 1.6], [30, 1.4, -1.6]]], [-11.5, 36.5, -14, 0.8, [[-9, 16.6, -9.6], [-1.6, 1.4, -26]]], [11.5, 36.5, -14, 0.8, [[9, 16.6, -9.6], [1.6, 1.4, -26]]],
+      [0, 40.5, -3, 1, [[-14, 17, 2], [14, 17, 2], [-9, 17, -9.6], [9, 17, -9.6]]]].flatMap(([x, y, z, k, feet]) => LINES(x, y, z, k, feet, 0.1))],
+    paint: { oxblood: 0x2a4178, cream: 0xefe0b4, copper: 0xc89a3c, steel: 0x92764c, brass: 0xf0bc4a, wood: 0x7a4a28, cloth2: 0xf2c04a }, barCol: 0xb48c44,
+    bag: { dyed: 'stripes', col: [0xf4e8c4, 0x3560c4, 0xf0b838] }, windows: 0xffdc8c, halo: 0xffd458,
     lamps: { col: 0xffe6a8, beat: [1.4, 0.2, 1] },
-    beacon: { at: [0, 40.6, 0], col: 0xffe9a8, rate: 0.7, lamp: 0xfff2c8 },
+    beacon: { at: [0, 18.8, -2.4], col: 0xffe9a8, rate: 0.7, lamp: 0xfff2c8 },
     moor: { back: 24, down: 8 },
     sign: { owner: 'THE BRASS PILLAR COMPANY', line: 'WELCOME ABOARD', back: '#14254c', trim: '#f2c04a', name: '#ffe9a8', low: '#f2c04a' }
   },
 
-  // The far edge, and it has been in a storm: one balloon striped like a
-  // hazard sign and pulling to the side, a tower knocked crooked, and a crane
-  // as big as the dock reaching out over the other end like a hook.
+  // The far edge, and it has been in a storm: what is left of a town leaning
+  // all to one side, two hazard striped balloons pulling at it, crooked houses,
+  // and a crane as big as the dock reaching out over the other end like a hook.
   'Stormhook': {
-    parts: [[WALK + ' engine flues house stairs lamps folkUp wingS tanks'],
-      ['office cabin mast spar', { about: [0, 10.2, 0], at: [0, 10.2, 0], lean: 8 }],
-      ['bagS', { at: [15, 26.5, -5], size: [1.2, 1.2, 1.05], lean: -9 }],
-      ['craneP craneLightP', { at: [-19, 1.2, -9], size: 2.2, turn: 79 }]],
-    bars: [[[13.4, 17, 6], [21, 1.5, 17], 0.14], [[13.4, 17, -16], [20, 1.5, -18], 0.14], [[13.4, 17, 0], [26, 1.5, 3], 0.14], [[13, 17, -15], [-9, 1.5, -25], 0.1], [[13, 17, 0], [5, 13, 0], 0.18]],
-    paint: { oxblood: 0xd99a1c, cream: 0x7d8384, copper: 0x3a4246, steel: 0x474f54, brass: 0x8d8468, wood: 0x5c5148 },
-    bag: { sewn: 'strips', col: [0x24262a, 0xecb01c] }, windows: 0xff8a3c, halo: 0xff4a30,
-    lamps: { col: 0xff4a24, two: 0xffc040, beat: [5, 0.95, Math.PI], size: 1.3 },
-    beacon: { at: [-2.5, 28.2, 0], col: 0xff5a3c, rate: 2.6, lamp: 0xff8a6a, size: 1.6 },
-    smoke: [[-8, -9, -3], [8, -9, -3]].map(at => ({ at, n: 22, col: 0x3d2c1e, rate: 0.16, size: 34, solid: 0.8, drift: [38, 6, -6] })),
+    parts: [...TOWN, ['taper', { at: [2.2, -4.2, 0], size: [0.9, 0.8, 0.9], lean: 7 }],
+      BALLOON(17, 36, -5, 1.3, { lean: -7 }), BALLOON(31, 21, -10, 0.78, { lean: -12 }), BALLOON(2, 27, -17, 0.66, { lean: -9 }),
+      ['tower', { at: [6, 1.2, 4], size: [0.9, 0.86, 0.9], lean: -3 }], ['tower', { at: [6, 1.2, -8], size: [0.9, 0.86, 0.9], lean: -3 }], ['beam', { at: [6.8, 13.6, -2], turn: 90, size: [1.05, 0.9, 0.9] }],
+      ['gable', { at: [11.4, 1.2, -1], size: 0.95, lean: -5 }], ['gable', { at: [1, 1.2, -5.4], size: 1.25, lean: 6, turn: 8 }], ['gable', { at: [11.8, 1.2, 5.6], size: 0.85, turn: 40, lean: 3 }], ['shed', { at: [-5, 1.2, -8], size: 0.85, turn: 90 }],
+      ['hook', { at: [-11, 1.2, -1.5], size: 2.5, turn: -82 }], ['mast', { at: [1, 9.2, -5.6], size: [1, 1.2, 1], lean: 9 }],
+      ['pier', { at: [15.8, 1.2, 0], turn: EAST, lean: 0 }], ['jetty', { at: [-15.8, 1.2, 3], turn: WEST }], ['jetty', { at: [11, -2.2, -6], turn: 130 }],
+      ['turret', { at: [13.6, 0.2, 5.4], size: [1, 1.3, 1] }], ['turret', { at: [-13, 0.2, -6], size: 0.8 }], ['tank', { at: [-10.5, 1.2, 7], size: 0.8, turn: 60 }]],
+    bars: [...LINES(17, 36, -5, 1.3, [[14, 1.4, 6], [6.6, 14.4, 4], [6.6, 14.4, -8], [15.4, 1.4, -5], [27, 1.4, -1.6]], 0.12, -7), ...LINES(31, 21, -10, 0.78, [[27, 1.4, 1.6], [15.4, 1.4, -5]], 0.09, -12), ...LINES(2, 27, -17, 0.66, [[-6, 1.4, -12], [6, 13, -8]], 0.08, -9)],
+    paint: { oxblood: 0xc4902c, cream: 0x8a8678, copper: 0x4a5250, steel: 0x5f554c, brass: 0x8d8468, wood: 0x5c5148 },
+    bag: { dyed: 'hazard', col: [0xb9ae98, 0x2b2927, 0xdca02a] }, windows: 0xff8a3c, halo: 0xff4a30,
+    lamps: { col: 0xff5a30, two: 0xffc040, beat: [5, 0.8, Math.PI], size: 1.2 },
+    beacon: { at: [-1.1, 22.3, -5.6], col: 0xff5a3c, rate: 2.6, lamp: 0xff8a6a, size: 1.6 },
+    smoke: [[-8, -6, -3], [8, -6, -3]].map(at => ({ at, n: 22, col: 0x3d2c1e, rate: 0.16, size: 30, solid: 0.8, drift: [38, 6, -6] })),
+    moor: { back: 14, down: 5 },
     sign: { owner: 'STORMHOOK, THE FAR EDGE', line: 'TIE UP WELL', back: '#1c1d20', trim: '#ecb01c', name: '#ffd25a', low: '#ff7a50' }
   }
 };

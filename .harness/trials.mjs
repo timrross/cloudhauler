@@ -1400,7 +1400,7 @@ const ok = (name, cond, extra) => {
 
   // The structure must stand clear of the ball of air she is moored in, and of
   // the far camera behind her as she casts off.
-  const reach = D.DOCK.ringRadius + D.DOCK.ringTube;
+  const reach = D.DOCK.front;
   ok('nothing solid is inside the berth she moors in', D.DOCK.holdOff - reach > D.LEG.arriveWithin, `${D.DOCK.holdOff - reach}`);
   ok('nor where the camera is at cast off', D.DOCK.holdOff - reach > D.CAMERA.chase.distance);
 
@@ -2066,7 +2066,8 @@ const ok = (name, cond, extra) => {
   // the tower and out of the front.
   let leg = set('Cinder Dock', [0, 0, -200], [0, 0, 0]);
   let least = fly(12);
-  const ring = D.DOCK.ringRadius;
+  // How far out its hull goes behind and to the sides, piers and all left out.
+  const ring = 12;
   ok('flown square at the back of a dock she is stopped by it', ended === null && least > ring && U.groundSpeed() < 0.05 * top && POSE.shipPos.z < mid.z,
     `as near as ${least.toFixed(1)}, speed ${U.groundSpeed().toFixed(1)}`);
   ok('and it is told once, and costs her nothing', bumps === 1 && S.hull === 30, `${bumps} bumps, hull ${S.hull}`);
@@ -2093,15 +2094,9 @@ const ok = (name, cond, extra) => {
   for (const name of D.STATIONS) {
     const g = YARD.layOut(name, 'canvas'), p = g.attributes.position.array, ix = g.index.array;
     faces += ix.length / 3;
-    // The middle of the biggest single piece of cloth, which is a gas bag and
-    // has cloth all round its middle, wherever the middle of all of it may be.
-    const piece = new Int32Array(p.length / 3).map((_, k) => k);
-    const head = k => { while (piece[k] !== k) k = piece[k] = piece[piece[k]]; return k; };
-    for (let f = 0; f < ix.length; f += 3) { piece[head(ix[f + 1])] = head(ix[f]); piece[head(ix[f + 2])] = head(ix[f]); }
-    const size = new Map();
-    for (let k = 0; k < piece.length; k++) size.set(head(k), (size.get(head(k)) || 0) + 1);
-    const biggest = [...size].reduce((x, y) => y[1] > x[1] ? y : x), on = [0, 0, 0];
-    for (let k = 0; k < piece.length; k++) if (head(k) === biggest[0]) for (let d = 0; d < 3; d++) on[d] += p[k * 3 + d] / biggest[1];
+    // The middle of the biggest balloon, which has cloth all round it. The
+    // cloth is sewn from loose squares, so it is asked for by name.
+    const bags = D.STATION_LOOKS[name].parts.filter(p => p[0].startsWith('balloon')), on = bags.reduce((x, y) => y[1].size > x[1].size ? y : x)[1].at;
     for (const stood of [true, false]) {
       const dive = Math.atan2(-70, 60);
       leg = set(name, [on[0], on[1] + 70, on[2] - 60], on);

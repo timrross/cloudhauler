@@ -42,11 +42,14 @@ const BREATH = `(1.0 + uBeat.y * sin(uClock * uBeat.x + uBeat.z * floor(atan(pos
  * @param {M} mat
  * @param {number|string} lit 1 for what gives light, 0 for what does not, or
  *   'corner' to ask each corner, which says so in the fourth part of its colour
- * @param {{beat?:{value:THREE.Vector3}, streaks?:boolean}} [how]
+ * @param {{beat?:{value:THREE.Vector3}, streaks?:boolean, thin?:number}} [how]
  *   `beat` breathes as the ring's lamps do: how fast, how deep, and how far each
  *   is behind the last. `streaks` is what a decade of rain does to a painted
  *   wall: the grain it already wears, drawn out downward. It is done here and
  *   not in the model because it is finer than the corners a wall has to carry it on.
+ *   `thin` is how much of the sun comes through it, for cloth. She nearly always
+ *   comes in with the sun behind the dock, and without it every balloon is the
+ *   same brown shade whatever it was dyed.
  * @returns {M}
  */
 export function hang(mat, lit, how = {}) {
@@ -59,6 +62,12 @@ export function hang(mat, lit, how = {}) {
       shader.uniforms.uClock = clock;
       shader.uniforms.uBeat = how.beat;
       v = 'uniform float uClock;\nuniform vec3 uBeat;\n' + v.replace('#include <color_vertex>', `#include <color_vertex>\n vColor.rgb *= ${BREATH};`);
+    }
+    if (how.thin) {
+      f = f.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+          reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * RECIPROCAL_PI * ${n(how.thin)} * (0.35 + 0.65 * max(0.0, -dot(normal, directionalLights[0].direction)));
+        #endif`);
     }
     if (how.streaks) {
       v = v.replace('void main() {', 'varying vec3 vWallAt;\nvarying vec3 vWallOut;\nvoid main() {\n vWallAt = position; vWallOut = normal;');
@@ -74,7 +83,7 @@ export function hang(mat, lit, how = {}) {
     shader.vertexShader = v;
     shader.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => 'dock' + lit + (how.beat ? 'P' : '') + (how.streaks ? 'S' : '');
+  mat.customProgramCacheKey = () => 'dock' + lit + (how.beat ? 'P' : '') + (how.streaks ? 'S' : '') + (how.thin ? 'T' + how.thin : '');
   return mat;
 }
 

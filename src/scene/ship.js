@@ -15,6 +15,7 @@ import { SHIP, COCKPIT, BEAM } from '../data.js';
 import { scene, followLight } from './setup.js';
 import { dress } from './surface.js';
 import { modelPiece } from './models.js';
+import { buildExhaust, stokeExhaust } from './exhaust.js';
 import { shipPos, shipQuat } from '../flight/pose.js';
 import { S } from '../state.js';
 import { on } from '../bus.js';
@@ -85,9 +86,6 @@ on('ship:abort', applyHullWear);
 // battered comes back out of the shed battered.
 on('boot', applyHullWear);
 
-/** The burner flames, driven by `setThrust`. @type {THREE.Mesh[]} */
-const flames = [];
-
 /** The blur a turning propeller leaves, one a side. @type {THREE.Mesh[]} */
 const discs = [];
 
@@ -147,32 +145,15 @@ export function buildShip() {
 
   const TH = SHIP.thruster, N = SHIP.nacelle, PR = SHIP.prop;
   const throatGeo = new THREE.CircleGeometry(TH.nozzleRadius * 0.7, 16);
-  // Unit cones, stood on end with the point upward, so a scale is a length.
-  const flameGeo = new THREE.ConeGeometry(1, 1, 16, 1, true);
-  flameGeo.translate(0, 0.5, 0);
-  const light = colour => new THREE.MeshBasicMaterial({
-    color: colour, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
-    depthWrite: false, side: THREE.DoubleSide, fog: false
-  });
-  const throatMat = new THREE.MeshBasicMaterial({ color: TH.coreColour, fog: false });
+  const throatMat = new THREE.MeshBasicMaterial({ color: TH.throatColour, fog: false });
   const discGeo = new THREE.CircleGeometry(PR.radius, 28);
-  const aft = TH.wingZ + TH.wingChord / 2;
+  const aft = TH.wingZ + TH.wingChord / 2, mouths = [];
 
   for (let s = -1; s <= 1; s += 2) {
     const throat = add(new THREE.Mesh(throatGeo, throatMat), true);
     throat.position.set(s * N.x, N.y, aft + TH.nozzleLength * 0.55);
 
-    // Two flames, one inside the other: a pale core and a wider, redder
-    // sheath. Turned so the point trails aft.
-    for (const [colour, wide] of [[TH.sheathColour, 1], [TH.coreColour, 0.5]]) {
-      const flame = add(new THREE.Mesh(flameGeo, light(colour)), true);
-      flame.rotation.x = Math.PI / 2;
-      flame.position.set(s * N.x, N.y, aft + TH.nozzleLength - 0.1);
-      flame.userData.wide = wide * TH.nozzleRadius * 0.8;
-      flame.userData.phase = s * 1.7 + wide * 2.3;
-      flame.renderOrder = 4;
-      flames.push(flame);
-    }
+    mouths.push(new THREE.Vector3(s * N.x, N.y, aft + TH.nozzleLength));
 
     // The propeller. One group, so one thing turns.
     const prop = new THREE.Group();
@@ -189,6 +170,8 @@ export function buildShip() {
     discs.push(disc);
   }
 
+  // The fire, the smoke and the steam. See scene/exhaust.js.
+  buildExhaust(mesh => add(mesh, true), mouths);
   hangFlaps(add, M.paint);
 
   // Everything solid throws a shadow and takes one. Light does neither.
@@ -303,30 +286,22 @@ if (typeof window !== 'undefined' && window.matchMedia) {
   listen('change', e => { reduceMotion = e.matches; });
 }
 
+let stoked = 0;
+
 /**
  * Set the burners for a frame.
  *
- * The flame is the throttle, drawn. A flicker at the nozzle when she is
- * stopped, a tail several times as long at full ahead, and it trembles the
- * way a flame does unless the player has asked for less movement.
+ * The flame is the throttle, drawn. A flicker at the nozzle and a wisp of
+ * smoke when she is stopped, a torn tail of fire and a long dirty trail at full
+ * ahead. It is held still for a player who has asked for less movement.
  *
  * @param {number} frac airspeed as a fraction of full ahead, 0 to 1
  * @param {number} t elapsed seconds
  */
 export function setThrust(frac, t) {
-  const TH = SHIP.thruster;
-  const f = Math.max(0, Math.min(1, frac || 0));
-  for (let i = 0; i < flames.length; i++) {
-    const m = flames[i];
-    const u = m.userData;
-    const tremble = reduceMotion ? 1
-      : 1 + TH.flicker * (Math.sin(t * TH.flickerRate + u.phase) * 0.6 + Math.sin(t * TH.flickerRate * 2.7 + u.phase * 3) * 0.4);
-    const len = (TH.flameIdle + (TH.flameFull - TH.flameIdle) * f) * tremble;
-    // Geometry is a unit cone lying along the mesh's own y, which the
-    // rotation has turned aft: y is its length, x and z how wide it is.
-    m.scale.set(u.wide, len, u.wide);
-    m.material.opacity = (TH.opacityIdle + (TH.opacityFull - TH.opacityIdle) * f) * (0.85 + 0.15 * tremble);
-  }
+  const dt = Math.min(0.1, Math.max(0, t - stoked));
+  stoked = t;
+  stokeExhaust(Math.max(0, Math.min(1, frac || 0)), reduceMotion ? 7.3 : t, dt, over.yaw, over.pitch);
 }
 
 /**

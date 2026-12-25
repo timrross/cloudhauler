@@ -85,7 +85,7 @@ const reduceMotion =
  * Build the dock. Call once at boot. It sits hidden until a leg needs it.
  *
  * IT IS A MODEL NOW, like the ships: models/station.py builds it in Blender
- * from the numbers in DOCK, in parts, and scene/yard.js makes one mesh of them
+ * from the numbers in DOCK, as a kit of parts, and scene/yard.js makes one mesh of them
  * for each thing it is made of. What is left here is what moves, gives light, or has to be written
  * on: the beacon, the lamps, the halo, the name and the mooring lines.
  * @returns {THREE.Group}
@@ -101,7 +101,7 @@ export function buildStation() {
     color: 0xffffff, vertexColors: true, roughness, metalness
   }), how), 0, wear);
   const M = {
-    canvas: made(0.95, 0, { grain: 'cloth', bump: 0.35, sky: 0.9 }),
+    canvas: made(0.95, 0, { grain: 'cloth', bump: 0.35, sky: 0.9 }, { thin: 0.6 }),
     coat: made(0.72, 0.08, { grain: 'metal', bump: 0.3, sky: 0.9 }, { streaks: true }),
     brass: made(0.36, 0.9, { sky: 1.4 }),
     iron: made(0.55, 0.55, { sky: 1.15 }),
@@ -144,7 +144,6 @@ export function buildStation() {
     color: 0x7fd1a6, vertexColors: true, transparent: true, opacity: BEAM,
     side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false
   }));
-  parts.beacon.position.y = DOCK.beaconY;
   // Where it stands for a player who has asked for less movement: across the
   // sky as she comes in, where it can be seen for what it is.
   parts.beacon.rotation.y = 0.5;

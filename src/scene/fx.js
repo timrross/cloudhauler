@@ -136,6 +136,10 @@ function billows() {
 
 /* ---------- how one is drawn ---------- */
 
+let billowsMade = null;
+/** That picture, made the first time it is asked for. Her engines' smoke wears it too: see scene/exhaust.js. */
+export function billow() { return billowsMade = billowsMade || billows(); }
+
 const VERTEX = /* glsl */`
 attribute vec4 aFrom, aWay, aHow, aColour, aMore;
 uniform float uTime, uPixel;
@@ -313,7 +317,7 @@ export function buildFx() {
     geo.setAttribute(name, new THREE.InterleavedBufferAttribute(slots, 4, i * 4)));
   geo.instanceCount = 0;
   uniforms = {
-    uTime: { value: 0 }, uPixel: { value: 0.001 }, uBillow: { value: billows() }, uSun: { value: new THREE.Vector3() },
+    uTime: { value: 0 }, uPixel: { value: 0.001 }, uBillow: { value: billow() }, uSun: { value: new THREE.Vector3() },
     fogColor: { value: new THREE.Color() }, fogDensity: { value: 0 }, fogNear: { value: 1 }, fogFar: { value: 2 }
   };
   mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
