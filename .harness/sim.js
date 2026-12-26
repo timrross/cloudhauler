@@ -360,6 +360,9 @@ export const GUIDE = await import('../src/flight/guide.js');
 /** What is said about the winds, drifter country and the deep. */
 export const AIRMOD = await import('../src/flight/air.js');
 
+/** The drifters' wings, to be flown by themselves. */
+export const WING = await import('../src/flight/wing.js');
+
 export const SAVE = await import('../src/save.js');
 export const ECON = await import('../src/economy.js');
 /** The workshop's rows as plain data, from the same economy and the same `S`. */

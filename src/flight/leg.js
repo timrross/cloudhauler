@@ -236,7 +236,7 @@ export function startWave() {
     // Its escort casts off from the barge itself, so the drifters of this
     // wave come from somewhere a pilot can see.
     for (let i = 0; i < FOES.barge.escorts; i++) {
-      spawnFoe('stinger', leg.boss.position);
+      spawnFoe('stinger', leg.boss.position, leg.boss.userData.vel);
       emit('foe:spawn', { kind: 'stinger' });
     }
     leg.total = 1 + FOES.barge.escorts;

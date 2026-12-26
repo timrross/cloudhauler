@@ -511,6 +511,7 @@ function rouse(s) {
     f.quaternion.copy(p.mesh.quaternion);
     // It carries on the way it was going, and has to come about.
     f.userData.dir.set(0, 0, -1).applyQuaternion(f.quaternion);
+    f.userData.vel.copy(f.userData.dir).multiplyScalar(p.r * SIGHTS.distress.turn * 6.28);
     p.foe = f;
     dropPest(p);
     n++;

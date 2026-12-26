@@ -50,6 +50,9 @@ if (typeof window !== 'undefined' && window.matchMedia) {
   if (mq.addEventListener) mq.addEventListener('change', e => { reduceMotion = e.matches; });
 }
 
+/** Whether whoever is playing has asked for less movement. @returns {boolean} */
+export function calm() { return reduceMotion; }
+
 let dice = 1;
 /** Its own dice, 0 to 1. */
 function roll() {

@@ -810,6 +810,10 @@ export const GUN = {
   laser: { core: 0.05, glow: 0.2, length: 3.2, coreColour: 0xf2fff8, colour: 0x6fffb4 },
   /** slug travel speed, units per second */
   slugSpeed: 190,
+  /** the shove a slug gives whatever it hits, in units a second for something of mass 1 */
+  slugPush: 9,
+  /** and how far over it knocks it, radians, for the same */
+  slugRoll: 0.7,
   /** how far a slug flies before it fizzles out, units */
   slugRange: 320,
   /**
@@ -1177,19 +1181,37 @@ export const ROCKS = {
   despawnZ: 25
 };
 
+/**
+ * THE DRIFTERS. How each flies is `wing`, for src/flight/wing.js, and what it
+ * does about her is the rest, for src/flight/tactics.js.
+ *
+ * A PAIR IS [open sky, the worst of the bad country], and what lies between is
+ * between. In open sky a fight should cost her about what it always did. What
+ * makes a shot fair (`fireFromRange`, `aimSeconds`, `seenFrom`, `spread`) is
+ * never a pair.
+ *
+ *   wing.push     what the engine gives, units a second each second, flat out
+ *   wing.along    what the air takes off its speed along its nose, per second.
+ *                 `push / along` is as fast as it goes without the boost
+ *   wing.across   and off any way it has on sideways. The less, the wider it swings
+ *   wing.turn     how fast it can turn, radians a second, and `turnEase` how
+ *                 quickly it gets going and stops
+ *   wing.brake    how much more the air takes with the brakes right out
+ *   wing.bank     how far over it goes for each radian a second of turn, to `bankMost`
+ *   mass          what it weighs, against a slug's shove: see GUN.slugPush
+ *   boost         how much more than flat out it can burn, for `boostFor` seconds
+ *   passes, stay  how many goes it has at her and how long it stays about, seconds
+ */
 export const FOES = {
   stinger: {
     hp: 2,
-    /**
-     * Slowest she may close, units per second, whatever the player's throttle.
-     * Hostiles have engines of their own: a pilot who stops is not safe, they
-     * have simply chosen to fight where they are.
-     */
-    minClose: 11,
-    /** closing speed as a multiple of the world stream speed */
-    closeSpeed: 0.72,
-    /** how strongly it tracks the player, per second */
-    track: 0.55,
+    /** 29 flat out and 61 with the boost in, against her 34. Slower than her on the run in, faster than her to get round. */
+    wing: { push: 26, along: 0.9, across: 1.35, turn: 1.45, turnEase: 6, brake: 1.6, bank: 0.85, bankMost: 1.2 },
+    mass: 1,
+    boost: 2.1,
+    boostFor: [11, 18],
+    passes: [2, 4],
+    stay: [38, 75],
     /**
      * Damage when it rams the ship.
      *
@@ -1202,22 +1224,60 @@ export const FOES = {
      */
     ramDamage: 2,
     /**
-     * BREAKING OFF. Inside this range a stinger that is not in the middle of
-     * a shot stops coming at her and swings wide, for `breakSeconds`, turning
-     * `breakTurn` times harder than it can when it is hunting. Then it has to
-     * come about for another pass, which at full ahead it cannot do before
-     * she has left it behind. A pass is something to watch go by. A ram was
-     * something that happened to you.
+     * BREAKING OFF. This near her, or this few seconds from her at the rate
+     * they are closing, a stinger that is not in the middle of a shot stops
+     * coming at her and swings away for `breakSeconds`, turning `breakHard`
+     * times harder than it does when it is hunting. A pass is something to
+     * watch go by. A ram was something that happened to you.
+     *
+     * `breaks` are the ways out, one by dice: how much of each is on toward
+     * her, out to the side and up. The last goes round its own nose as it goes.
      */
     breakRange: 38,
-    breakSeconds: 2.4,
-    breakTurn: 7,
+    breakTime: 1.5,
+    breakSeconds: 1.6,
+    breakHard: 2.2,
+    breaks: [
+      { on: 0.3, side: 1, up: 0.45 },
+      { on: 0.35, side: 0.45, up: 1 },
+      { on: 0.35, side: 0.7, up: -0.9 },
+      { on: 0.4, side: 1, up: 0.2, roll: true }
+    ],
+    /**
+     * AND THEN IT GETS BACK IN FRONT OF HER, for it may only shoot from there:
+     * to a spot this far ahead, this far out to its own side and this much
+     * over or under, going along with her. It turns in
+     * when, in the `aboutFor` seconds that takes, she will still be `runFrom`
+     * off and it further round than `runBearing` (a cosine, 0 is abeam),
+     * turning `aboutHard` times harder than usual. On the way round it passes
+     * her at `resetClear` of the distance it would break off at. It goes in slowly, at `runBurn` of flat out, to have time to line it up,
+     * and gives a run up after `runMost` seconds.
+     */
+    resetAhead: 165,
+    resetAside: 56,
+    resetClear: 0.55,
+    aboutFor: 1.6,
+    aboutHard: 1.7,
+    aboutBurn: 0.3,
+    resetAbove: 14,
+    resetMost: [17, 25],
+    closeRange: 170,
+    runFrom: 98,
+    runBearing: 0.35,
+    runBurn: 0.5,
+    runMost: 9,
+    /** in the worst country, how much it aims off for the way she is going, 0 not at all */
+    leads: 0.9,
+    /** how many may have an eye lit at once */
+    guns: [1, 2],
+    /** how much longer than `fireCoolMin` to `fireCoolMax` it takes between shots */
+    reload: [1.7, 1.1],
     /**
      * Having made a pass, a stinger this far astern of her has been outrun
      * and turns for home, so a wave is not held open by something that can
-     * no longer reach her. See `updateFoes`.
+     * no longer reach her. See tactics.js.
      */
-    giveUpRange: 150,
+    giveUpRange: 190,
     /**
      * Seconds between shots.
      *
@@ -1304,8 +1364,6 @@ export const FOES = {
     aimSeconds: 0.8,
     /** its own body radius. The collision radius is this plus SHIP.hitRadius */
     hitRadius: 1.5,
-    /** how fast it rolls as it comes, radians per second */
-    spin: 0.6,
     colour: 0x4fd1c5,
     /**
      * The colour of the eye while it is winding up a shot.
@@ -1334,32 +1392,39 @@ export const FOES = {
     hp: 7,
     /** hit points once it has latched on and opened its claws, see latchSeconds */
     latchHp: 2,
+    /** 33 flat out, which is about hers, and 53 for as long as the boost lasts. Heavier, and slower about. */
+    wing: { push: 30, along: 0.9, across: 1.3, turn: 1.25, turnEase: 5, brake: 1.8, bank: 0.7, bankMost: 1 },
+    mass: 1.8,
+    boost: 1.6,
+    boostFor: [6, 9],
+    passes: [2, 4],
+    stay: [40, 65],
     /**
-     * How fast it closes, as a multiple of her own speed, and the slowest it
-     * will come whatever she does.
-     *
-     * It was 2.0 with no floor. At full ahead that is a hundred units a second
-     * of closing speed through fog that hides anything past a hundred and
-     * twenty: about one second from first sight to the claws going on, which
-     * is less than the gun needs to stop it. That is what "they come out of
-     * nowhere" was. And stopped dead she was perfectly safe, because twice
-     * nothing is nothing and the grabber hung in the murk for ever.
+     * IT STALKS HER FIRST: out on her bow, this far ahead and this far aside,
+     * keeping pace, swaying by `weave`. When it has been within `stalkNear` of
+     * that for `stalkFor` seconds, or has tried for `stalkMost`, it goes for
+     * her with everything it has, or gives up if it is still not within `lungeFrom`. It is too heavy to follow a hard turn: once
+     * it is `missedBy` further off than it was it has missed, and it brakes
+     * and comes about for `roundFor` before it can try again.
      */
-    closeSpeed: 0.95,
-    minClose: 11,
-    track: 1.1,
-    /** inside this range it has committed and stops weaving wide */
-    commitRange: 120,
-    /** how much of its steering it uses before then, so the run in is lazy */
-    trackFarScale: 0.25,
-    /** how wide it enters, and how hard it weaves on the way in */
-    entryInsetX: 6,
-    weaveAmp: 7,
+    stalkAhead: 62,
+    stalkAside: 44,
+    stalkNear: 26,
+    stalkFor: [2.2, 1.1],
+    stalkMost: 12,
+    lungeFrom: 90,
+    /** and it does not burn the last of its boost, in seconds, on getting there */
+    keeps: 2.5,
+    weave: 11,
     weaveRate: 1.1,
-    /** the weave shrinks to this once it commits, or it would never connect */
-    weaveCloseScale: 0.35,
-    /** how fast it rolls as it comes, radians per second */
-    spin: 2.2,
+    lungeHard: 1.2,
+    lungeMost: 5,
+    missedBy: 9,
+    roundFor: 1.6,
+    /** how far out on her flank it comes in */
+    entryInsetX: 6,
+    /** and the shove it lets go of her with, units a second */
+    pushOff: 16,
     /** most ore it can take in one grab */
     stealMax: 4,
     /** damage if it latches on and finds nothing it can carry off */
@@ -1524,6 +1589,9 @@ export const FOES = {
     speed: 9,
     /** and the share of that it still makes with none, as it loses them */
     crippled: 0.4,
+    /** how fast it loses way when an engine goes, per second, and how fast the wreck does */
+    slowing: 2.5,
+    wreckDrag: 0.12,
     /** it heels this far, radians, toward the side that has lost its engine */
     list: 0.14,
     /** how fast it takes up a list, per second */
@@ -1647,15 +1715,34 @@ export const FOES = {
   despawnZ: 30,
   /** and anything this far from her has genuinely lost her */
   cullRadius: 420,
-  /** how a beaten or disengaging hostile clears out, units per second */
-  fleeSpeed: 140,
-  fleeRise: 20,
-  fleeSpin: 3,
-  /** how far past the despawn line a fleeing hostile runs before it is dropped */
-  fleeDespawnPad: 10,
-  /** the gentle wallow every hostile flies with, units and cycles per second */
-  bobAmp: 2,
-  bobRate: 3,
+  /**
+   * Clearing out: round and away from her, and up by `rise` of that. It has to
+   * get there from whatever it was doing, so this is a wing and not a speed.
+   */
+  flee: { push: 78, along: 0.6, across: 1.6, turn: 2.6, turnEase: 6, brake: 0, bank: 0.5, bankMost: 1.2, rise: 0.25 },
+  /** a barge gets away as a barge does */
+  fleeBarge: { push: 11, along: 0.18, across: 0.6, turn: 0.25, turnEase: 1.5, brake: 0, bank: 0.4, bankMost: 0.2 },
+  /** the boost comes back at this many seconds of it a second */
+  boostBack: 0.8,
+  /** and one that has burnt it all waits for this much of a tank before it uses any */
+  boostAgain: 0.45,
+  /**
+   * SLIPPING HER SIGHTS. One that has been within `sights` (a cosine) of the
+   * line she is pointing for `after` seconds may slip sideways off it, by
+   * `chance`, with a shove of `push` for `lasts` seconds. Never while its eye is lit,
+   * and not again for `rest`.
+   */
+  dodge: { sights: 0.992, after: 0.45, chance: [0.25, 0.7], push: 46, lasts: 0.45, rest: 3 },
+  /** how far they keep from her when they are not coming at her, from each other, from the barge, and from the face of a rock, and how many seconds ahead they look for one */
+  clearOfHer: 26,
+  clearOfEachOther: 20,
+  clearOfBarge: 24,
+  clearOfRock: 5,
+  looksAhead: 1.6,
+  /** over how many seconds they judge which way she is making for */
+  roadOver: 3,
+  /** how fast one goes round its own nose, radians a second */
+  rollRate: 7,
   /** spawn spread */
   spreadX: 24,
   spreadY: 12,

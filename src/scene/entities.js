@@ -18,6 +18,7 @@ import { world } from './setup.js';
 import { dress } from './surface.js';
 import { modelPiece } from './models.js';
 import { shipPos, shipFwd, shipRight, shipUp } from '../flight/pose.js';
+import { giveWings } from '../flight/wing.js';
 import { clearFx } from './fx.js';
 import { rockGeos, bitGeos, rockMats, rockDangerMats } from './ore.js';
 export { pulseRockDanger } from './ore.js';
@@ -622,7 +623,7 @@ const _abeam = new THREE.Vector3();
  * @param {THREE.Vector3} [from] cast off from here, not from out of the murk
  * @returns {THREE.Group}
  */
-export function spawnFoe(type, from) {
+export function spawnFoe(type, from, way) {
   const g = new THREE.Group();
   const cfg = FOES[type];
   /** the course a barge holds. Only a barge has one that is not "at her". */
@@ -707,12 +708,20 @@ export function spawnFoe(type, from) {
     /** how many times it has broken off, so one that has had its pass can give up */
     passes: 0,
     /**
-     * The way it is actually flying, as opposed to the way the ship happens
-     * to be. It steers this toward her at its own limited rate, so a drifter
-     * has momentum and can be thrown wide by a hard turn.
+     * The way its nose points. Where it is GOING is `vel`, which is not the
+     * same thing in a turn: see flight/wing.js.
      */
     dir: course || born,
     phase: Math.random() * 6.28,
+    /** How bad the country was where it came at her: 0 to 1, and less than nothing until it has looked. See flight/tactics.js. */
+    skill: -1,
+    /** Which side of her it works from, and whether it comes round over or under. */
+    hand: 0,
+    high: 1,
+    /** What is left of a slip sideways, which way, and of a roll. */
+    slip: 0,
+    slipWay: new THREE.Vector3(),
+    rolling: 0,
     fleeing: false,
     /**
      * Grabber wind up. Seconds remaining before it takes something, or 0 when
@@ -725,6 +734,10 @@ export function spawnFoe(type, from) {
     /** the height a barge came in at, which it heaves about */
     baseY: g.position.y
   });
+
+  // Under way already, and one that has cast off from something has that thing's way on it.
+  giveWings(g.userData, type === 'barge' ? cfg.speed : cfg.wing.push / cfg.wing.along);
+  if (way) g.userData.vel.copy(way);
 
   world.add(g);
   foes.push(g);
@@ -936,6 +949,21 @@ export function setGrabberLatched(g, on) {
   if (!claws) return;
   const mat = on ? foeMats.clawLatched : foeMats.claw;
   for (let i = 0; i < claws.length; i++) claws[i].material = mat;
+}
+
+/**
+ * A stinger's flames, by how hard it is burning: long with the boost in, and
+ * next to nothing on the brakes.
+ * @param {THREE.Group} g @param {number} burn as `flyOn` had it @param {number} dt
+ */
+export function setFoeBurn(g, burn, dt) {
+  const flames = g.userData.flames;
+  if (!flames || g.userData.kind !== 'stinger') return;
+  const long = Math.max(0.25, 0.45 + burn * 0.9);
+  for (let i = 0; i < flames.length; i++) {
+    flames[i].scale.y += (long - flames[i].scale.y) * (1 - Math.exp(-12 * dt));
+    flames[i].position.z = 1.575 + 0.475 * flames[i].scale.y;
+  }
 }
 
 /**

@@ -36,10 +36,10 @@ import { emit } from '../bus.js';
 import {
   rocks, foes, bolts, slugs, shards,
   spawnRock, spawnSlug, drawSlug, spawnBolt, spawnShards, despawn,
-  setRockDanger, pulseRockDanger, setGrabberLatched, pulseBargeWeak, setFoeAiming,
+  setRockDanger, pulseRockDanger, setGrabberLatched, pulseBargeWeak, setFoeAiming, setFoeBurn,
   killBargePod, takeBargeCargo
 } from '../scene/entities.js';
-import { burst, stepFx } from '../scene/fx.js';
+import { burst, stepFx, calm } from '../scene/fx.js';
 import { ship, flyShip, setHelm } from '../scene/ship.js';
 import { updateFlightCamera, lookDirection, eyePosition, resetLook } from '../scene/camera.js';
 import { updateCockpit } from '../scene/cockpit.js';
@@ -50,6 +50,8 @@ import { updateNav, bearingOf, wrapPi } from './nav.js';
 import { stepSights } from './sights.js';
 import { nearestTo, oreAt, dangerAt, windAt, pressureAt, heightOf } from './places.js';
 import { fendOff } from './solid.js';
+import { flyOn, knock } from './wing.js';
+import { think, flee, want, order, lit, by } from './tactics.js';
 
 /**
  * How fast she is swinging: yaw and pitch, radians per second.
@@ -295,8 +297,12 @@ function heavyNose() {
   vy *= Math.max(0, Math.min(1, (SHIP.noseMost - nose) / SHIP.noseHeavy));
 }
 
-/** Her way over the ground with the wind's share in it, units per second. */
+/** Her way over the ground with the wind's share in it, units per second, and which way that share goes. */
 let carried = 0;
+const _windWay = new THREE.Vector3();
+
+/** How she is really moving, wind and all. @param {THREE.Vector3} out */
+function shipWay(out) { return out.copy(shipFwd).multiplyScalar(speed).addScaledVector(_windWay, carried); }
 
 /** Speed over the ground, wind and all, units per second. @returns {number} */
 export function groundSpeed() { return speed + carried; }
@@ -322,6 +328,7 @@ function ride(dt) {
     shipPos.addScaledVector(w.way, WIND.push * take * dt);
     shipPos.addScaledVector(w.off, Math.min(1, WIND.hold * take * dt));
     carried = WIND.push * take;
+    _windWay.copy(w.way);
     leg.wind = w.strength * share;
   }
   // Said on the way in and the way out, with a gap between the two levels and a
@@ -856,10 +863,13 @@ const _hitPos = new THREE.Vector3();
 const _back = new THREE.Vector3();
 const _way = new THREE.Vector3();
 
+/** How she is moving this frame, for the drifters to work to. */
+const _shipVel = new THREE.Vector3();
+
 /** How a drifter was moving when it was hit, so its pieces carry on that way. */
 function heading(u) {
-  if (u.latched > 0) return _way.copy(shipFwd).multiplyScalar(speed);
-  return _way.copy(u.dir).multiplyScalar(u.pace || 0);
+  if (u.latched > 0) return shipWay(_way);
+  return _way.copy(u.vel);
 }
 
 /** Smoke behind something that is on fire, a puff at a time. */
@@ -940,8 +950,45 @@ function updateRocks(dt, t) {
   return false;
 }
 
+/**
+ * Nose the way it is pointing, and over into the turn it is making.
+ *
+ * THE MARK IS ASTERN OF IT, NOT AHEAD. `lookAt` turns an object's plus z
+ * toward the mark, and every hostile is built nose to minus z. Looking at a
+ * point ahead therefore flew them all tail first: engine bells and flames
+ * leading, and the eye that lights before a shot, which is the one warning a
+ * bolt gives, on the end facing away from her.
+ */
+function attitude(o, u, dt) {
+  o.lookAt(_v.copy(o.position).sub(u.dir));
+  if (u.rolling) {
+    const left = Math.abs(u.rolling) - FOES.rollRate * dt;
+    u.rolling = left > 0 && !calm() ? Math.sign(u.rolling) * left : 0;
+  }
+  o.rotateZ(u.bank * (calm() ? 0.5 : 1) + u.rolling);
+  setFoeBurn(o, u.burn, dt);
+}
+
+/** Going, from whatever way it had on. */
+function clearOut(o, u, dt) {
+  flee(o);
+  flyOn(o.position, u, want, order.burn, u.kind === 'barge' ? FOES.fleeBarge : FOES.flee, dt);
+  attitude(o, u, dt);
+}
+
+/** It has had enough, or been outrun. It turns for home from whatever it was doing. */
+function giveUp(o, u) {
+  u.fleeing = true;
+  u.aiming = 0;
+  setFoeAiming(o, false);
+  leg.alive--;
+  emit('foe:escape', { kind: u.kind });
+  if (leg.alive <= 0) waveCleared();
+}
+
 /** @returns {boolean} true if the leg ended */
 function updateFoes(dt, t) {
+  shipWay(_shipVel);
   for (let i = foes.length - 1; i >= 0; i--) {
     const o = foes[i];
     const u = o.userData;
@@ -952,7 +999,8 @@ function updateFoes(dt, t) {
       // rolling over as it goes, and still carrying the way it had on.
       const B = FOES.barge;
       u.sink += B.sinkGravity * dt;
-      o.position.addScaledVector(u.dir, B.speed * B.crippled * dt);
+      o.position.addScaledVector(u.vel, dt);
+      u.vel.multiplyScalar(Math.exp(-B.wreckDrag * dt));
       o.position.y -= u.sink * dt;
       trail(u, dt, _back.copy(o.position).addScaledVector(u.dir, Math.sin(u.sink * 9) * FX.bargeBangReach * 0.7));
       o.rotateZ(B.wreckRoll * dt);
@@ -964,15 +1012,10 @@ function updateFoes(dt, t) {
     }
 
     if (u.fleeing) {
-      // Away from her, whichever way that is, and up. Dropped once it is out
-      // of the world she can see rather than once it is behind her, because
-      // there is no behind any more.
-      _rel.copy(o.position).sub(shipPos);
-      if (_rel.lengthSq() < 1e-6) _rel.copy(shipFwd).negate();
-      _rel.normalize();
-      o.position.addScaledVector(_rel, FOES.fleeSpeed * dt);
-      o.position.addScaledVector(shipUp, FOES.fleeRise * dt);
-      o.rotation.z += dt * FOES.fleeSpin;
+      // Round and away from her, whichever way that is, and up. Dropped once
+      // it is out of the world she can see rather than once it is behind her,
+      // because there is no behind any more.
+      clearOut(o, u, dt);
       if (o.position.distanceTo(shipPos) > FOES.cullRadius) {
         despawn(o); foes.splice(i, 1);
       }
@@ -993,99 +1036,20 @@ function updateFoes(dt, t) {
     _prev.copy(o.position);
 
     /*
-     * It flies its own heading and TURNS toward her at a limited rate.
+     * IT FLIES. What it wants is worked out in tactics.js and what comes of
+     * that in wing.js, and nothing else moves it.
      *
      * Not straight at her. A thing that simply moves along the bearing to the
      * ship every frame is a homing missile: it cannot be dodged, only
      * outrun, and measured that way it latched on nine times out of ten and
-     * rammed her constantly. Giving it a heading it has to steer means a hard
-     * turn genuinely throws it wide and it has to come round again, which is
-     * the whole reason to have a helm.
+     * rammed her constantly. One that has to steer, and has its own way to
+     * carry, is genuinely thrown wide by a hard turn and has to come round
+     * again, which is the whole reason to have a helm.
      */
-    _rel.copy(shipPos).sub(o.position);
-    const range = _rel.length();
-    if (range > 1e-4) _rel.divideScalar(range);
-
-    /*
-     * A STINGER BREAKS OFF. It does not fly into her.
-     *
-     * Inside its own firing range a stinger used to hold its fire and keep
-     * coming, and since it is steering for the ship that meant it rammed,
-     * for the heaviest blow in the game. Now, once it is close and not in the
-     * middle of a shot, it swings wide and goes by, and has to come about
-     * before it can do anything else. The way out is chosen when it breaks
-     * and then held: across her beam to whichever side it is already on, and
-     * a little up, so it clears the bag rather than the keel.
-     */
-    let turn = cfg.track;
-    if (u.kind === 'stinger') {
-      /*
-       * AND ONE THAT HAS BEEN LEFT BEHIND GIVES UP.
-       *
-       * It used to end its run by ramming her, which at least ended it. Now
-       * that it goes by instead, a stinger she has outrun would trail along
-       * astern for most of a minute, too slow to catch her and too close to
-       * be dropped, holding the wave open the whole time with nothing in it
-       * left to fight. Once it has made a pass and she has put this much sky
-       * between them with it on her tail, it turns for home and the wave can
-       * clear. `_rel` runs from it to her, so along her heading means astern.
-       */
-      if (u.passes > 0 && range > cfg.giveUpRange && _rel.dot(shipFwd) > 0) {
-        u.fleeing = true;
-        leg.alive--;
-        emit('foe:escape', { kind: u.kind });
-        if (leg.alive <= 0) waveCleared();
-        continue;
-      }
-      if (u.breaking > 0) {
-        u.breaking -= dt;
-      } else if (u.aiming <= 0 && range < cfg.breakRange) {
-        u.breaking = cfg.breakSeconds;
-        u.passes++;
-        const side = _v.copy(o.position).sub(shipPos).dot(shipRight) >= 0 ? 1 : -1;
-        u.breakDir.copy(_rel).multiplyScalar(0.3)
-          .addScaledVector(shipRight, side)
-          .addScaledVector(shipUp, 0.45)
-          .normalize();
-      }
-      if (u.breaking > 0) {
-        _rel.copy(u.breakDir);
-        turn = cfg.track * cfg.breakTurn;
-      }
-    }
-    u.dir.lerp(_rel, Math.min(1, turn * dt)).normalize();
-
-    const close = Math.max(speed * cfg.closeSpeed, cfg.minClose || 0);
-    o.position.addScaledVector(u.dir, close * dt);
-    u.pace = close;
-
-    if (u.kind === 'grabber') {
-      // It weaves across her line on the way in rather than coming straight
-      // down the barrel, which is why it survives the approach at all. The
-      // weave is across her beam, and it shrinks once the thing commits.
-      const G = FOES.grabber;
-      const committed = range < G.commitRange;
-      const amp = G.weaveAmp * (committed ? G.weaveCloseScale : 1);
-      o.position.addScaledVector(shipRight, Math.cos(t * G.weaveRate + u.phase) * amp * dt);
-    }
-
-    // The gentle wallow everything out here flies with.
-    o.position.addScaledVector(shipUp, Math.sin(t * FOES.bobRate + u.phase) * FOES.bobAmp * dt);
-    o.rotation.z += dt * cfg.spin;
-
-    /*
-     * Point it the way it is going, so a drifter has a nose.
-     *
-     * THE MARK IS ASTERN OF IT, NOT AHEAD. `lookAt` turns an object's plus z
-     * toward the mark, and every hostile is built nose to minus z. Looking at
-     * a point ahead therefore flew them all tail first: engine bells and
-     * flames leading, and the eye that lights before a shot, which is the
-     * one warning a bolt gives, on the end facing away from her. The same
-     * for a grabber, whose claws are the whole of how it is told apart and
-     * were trailing behind it.
-     */
-    _v.copy(o.position).sub(u.dir);
-    o.lookAt(_v);
+    think(o, leg.danger, _shipVel, dt, t);
+    if (order.leave) { giveUp(o, u); clearOut(o, u, dt); continue; }
+    flyOn(o.position, u, want, order.burn, cfg.wing, dt, order.hard);
+    attitude(o, u, dt);
 
     if (u.kind === 'stinger') stingerGun(o, u, dt);
 
@@ -1173,7 +1137,7 @@ function stingerGun(o, u, dt) {
     spawnBolt(o, u.dir, S_.spread);
     burst('muzzle', _back.copy(o.position).addScaledVector(u.dir, 2), { colour: FOES.bolt.colour, dir: u.dir, size: 2 });
     emit('bolt:fire', { kind: 'stinger', pos: o.position.clone() });
-    u.cool = S_.fireCoolMin + Math.random() * (S_.fireCoolMax - S_.fireCoolMin);
+    u.cool = (S_.fireCoolMin + Math.random() * (S_.fireCoolMax - S_.fireCoolMin)) * by(S_.reload, u.skill);
     return;
   }
 
@@ -1205,8 +1169,11 @@ function stingerGun(o, u, dt) {
   // And only from where she can see it coming. `_rel` runs from the stinger
   // to the ship, so its reverse is where the stinger lies from her.
   if (-_rel.dot(shipFwd) < S_.seenFrom) return;
+  // And they take turns, so that there is one light to watch and not three.
+  if (lit() >= Math.round(by(S_.guns, u.skill))) return;
 
   u.aiming = S_.aimSeconds;
+  u.slip = 0;
   setFoeAiming(o, true);
   emit('foe:aim', { kind: 'stinger', pos: o.position.clone(), seconds: S_.aimSeconds });
 }
@@ -1238,8 +1205,12 @@ function updateLatched(o, dt) {
   if (u.latched > 0) return false;
 
   // Time is up. It takes what it came for and peels off.
+  // With HER way on it, for it has been riding her, and a shove off the hull.
   u.latched = 0;
   u.fleeing = true;
+  u.dir.copy(o.position).sub(shipPos).normalize();
+  shipWay(u.vel).addScaledVector(u.dir, G.pushOff);
+  u.turning.set(0, 0, 0);
   setGrabberLatched(o, false);
   leg.alive--;
 
@@ -1285,9 +1256,12 @@ function updateBarge(o, dt, t) {
     return false;
   }
 
-  // On its way, at whatever its engines still give it, with a slow heave.
-  const pace = B.speed * (B.crippled + (1 - B.crippled) * u.podsLeft / u.pods.length);
-  o.position.addScaledVector(u.dir, pace * dt);
+  // On its way, at whatever its engines still give it, with a slow heave. An
+  // engine out does not stop it dead: it is a long time losing the way it had.
+  const give = B.speed * (B.crippled + (1 - B.crippled) * u.podsLeft / u.pods.length);
+  const pace = give + (u.vel.length() - give) * Math.exp(-B.slowing * dt);
+  u.vel.copy(u.dir).multiplyScalar(pace);
+  o.position.addScaledVector(u.vel, dt);
   o.position.y = u.baseY + Math.sin(t * B.heaveRate + u.phase) * B.heave;
 
   // Nose down its course. `lookAt` points an object's BACK at the mark, so
@@ -1522,7 +1496,7 @@ function updateSlugs(dt) {
     }
 
     if (hitFoe >= 0) {
-      hitHostile(hitFoe, hitPod, u.at);
+      hitHostile(hitFoe, hitPod, u.at, u.dir);
       despawn(o); slugs.splice(i, 1);
     }
   }
@@ -1533,12 +1507,19 @@ function updateSlugs(dt) {
  * @param {number} j index into foes
  * @param {number} pod which engine it found, if this is a barge, or -1
  * @param {THREE.Vector3} at where the slug was
+ * @param {THREE.Vector3} way the way it was going
  */
-function hitHostile(j, pod, at) {
+function hitHostile(j, pod, at, way) {
   const f = foes[j];
   const u = f.userData;
 
   if (u.kind === 'barge') { hitBarge(j, pod, at); return; }
+
+  // Shoved along the way the slug was going, and over. Not one that has hold of her.
+  if (!(u.latched > 0)) {
+    knock(u, way, GUN.slugPush, FOES[u.kind].mass);
+    u.bank += (Math.random() < 0.5 ? -1 : 1) * GUN.slugRoll / FOES[u.kind].mass;
+  }
 
   u.hp--;
   burst('foeHit', at, { dir: _back.copy(shipPos).sub(at).normalize() });

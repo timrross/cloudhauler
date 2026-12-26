@@ -1,5 +1,5 @@
 /* Targeted trials. Each one drives the real modules and asserts a fact. */
-import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, touch, SOLID, standNear, POSE, NAVMOD, PLACE, ECON, WORK, resetState, CHART, HANDS, GUIDE, YARD, SIGHT, AIRMOD } from './sim.bundle.mjs';
+import { THREE, flyLeg, M, reset, world, E, D, S, U, BUS, L, setEnd, KEYS, touch, SOLID, standNear, POSE, NAVMOD, PLACE, ECON, WORK, resetState, CHART, HANDS, GUIDE, YARD, SIGHT, AIRMOD, WING } from './sim.bundle.mjs';
 const hands = () => { for (const k of Object.keys(KEYS)) KEYS[k] = false; };
 
 let fails = 0;
@@ -419,6 +419,148 @@ const ok = (name, cond, extra) => {
   ok('and both are spent', E.bolts.length === 0, `${E.bolts.length} still flying`);
   off();
   L.endLeg(false);
+}
+
+/* ---- 5g. THE DRIFTERS HAVE WEIGHT ---- */
+{
+  hands();
+  setEnd(() => {});
+  const F = D.FOES, V = THREE.Vector3;
+  const realRandom = Math.random;
+  let a = 7;
+  const dice = () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let x = Math.imul(a ^ a >>> 15, 1 | a);
+    x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+    return ((x ^ x >>> 14) >>> 0) / 4294967296;
+  };
+  Math.random = dice;
+
+  // Nothing burning and nothing to turn for: it goes on the way it was going.
+  const W = F.stinger.wing;
+  const winged = (dir, along) => { const u = { dir: new V(...dir).normalize() }; WING.giveWings(u, along); return u; };
+  {
+    const u = winged([0.3, 0.1, -1], 40), at = new V(), line = u.dir.clone();
+    for (let i = 0; i < 60; i++) WING.flyOn(at, u, u.dir, 0, W, 1 / 60);
+    const strayed = at.clone().addScaledVector(line, -at.dot(line)).length();
+    ok('with nothing burning a drifter coasts, dead straight, and only the air slows it',
+      strayed < 1e-6 && Math.abs(u.vel.length() - 40 * Math.exp(-W.along)) < 1e-6, `${u.vel.length().toFixed(2)} of 40 left after a second`);
+  }
+  {
+    // Told to go back the way it came, it goes on past first.
+    const u = winged([0, 0, -1], 40), at = new V();
+    let far = 0;
+    for (let i = 0; i < 240; i++) { WING.flyOn(at, u, new V(0.2, 0, 1), 1, W, 1 / 60); far = Math.min(far, at.z); }
+    ok('told to turn back it runs on first, and then it comes', far < -15 && at.z > far + 20, `${-far.toFixed(0)} on, then ${(at.z - far).toFixed(0)} back`);
+  }
+  {
+    // The same orders at three frame rates.
+    const ends = [30, 60, 144].map(hz => {
+      const u = winged([0, 0, -1], 29), at = new V();
+      for (let i = 0; i < hz * 4; i++) { const t = i / hz; WING.flyOn(at, u, t < 1.5 ? new V(1, 0.3, 0) : new V(-0.4, 0, -1), t < 2.5 ? 2 : -0.5, W, 1 / hz); }
+      return at;
+    });
+    const apart = Math.max(ends[0].distanceTo(ends[1]), ends[2].distanceTo(ends[1])), gone = ends[1].length();
+    ok('it is the same flight at 30, 60 and 144 frames a second', apart < gone * 0.05, `${apart.toFixed(2)} apart after ${gone.toFixed(0)}`);
+  }
+
+  /** One of them, or more, and a pilot. `each` is given every frame of every one. */
+  const fight = (kinds, skill, helm, secs, each) => {
+    S.mode = 'flight'; S.hull = S.hullMax = 9999;
+    U.resetFlight(); moorHome(); L.startLeg(); hands();
+    L.leg.active = true; L.leg.alive = L.leg.total = kinds.length;
+    POSE.shipPos.set(0, 900, 0);
+    let t = 0;
+    for (let i = 0; i < 240; i++) { helm(t); L.leg.rockTimer = 1e9; U.stepFlight(1 / 60, t); t += 1 / 60; }
+    const fs = kinds.map(k => { const f = E.spawnFoe(k); f.userData.skill = skill; return f; });
+    let i = 0;
+    for (; i < secs * 60 && L.leg.alive > 0; i++) {
+      helm(t); L.leg.rockTimer = 1e9;
+      const was = fs.map(f => ({ at: f.position.clone(), vel: f.userData.vel.clone(), held: f.userData.latched > 0 }));
+      const she = POSE.shipPos.clone();
+      U.stepFlight(1 / 60, t); t += 1 / 60;
+      she.subVectors(POSE.shipPos, she).multiplyScalar(60);
+      if (each) fs.forEach((f, k) => { if (E.foes.includes(f)) each(f, was[k], she, i); });
+    }
+    // And on for a little, for those that are leaving.
+    for (let j = 0; j < 90; j++) {
+      const was = fs.map(f => ({ at: f.position.clone(), vel: f.userData.vel.clone(), held: f.userData.latched > 0 }));
+      U.stepFlight(1 / 60, t); t += 1 / 60;
+      if (each) fs.forEach((f, k) => { if (E.foes.includes(f)) each(f, was[k], new V(), i + j); });
+    }
+    const left = L.leg.alive;
+    L.endLeg(false); hands();
+    return { secs: i / 60, left };
+  };
+  const HELMS = {
+    stopped: () => {}, ahead: () => { KEYS.arrowup = true; },
+    weaving: t => { KEYS.arrowup = true; KEYS.a = t % 6 < 3; KEYS.d = !KEYS.a; }
+  };
+
+  let slidWhen = '';
+  let jump = 0, slid = 0, longest = 0, open = 0, frames = 0;
+  for (const kind of ['stinger', 'grabber']) for (const skill of [0, 1]) for (const helm of Object.keys(HELMS)) for (let run = 0; run < 2; run++) {
+    const G = F[kind], r = fight([kind], skill, HELMS[helm], G.stay[1] + 30, (f, was) => {
+      const u = f.userData;
+      if (u.latched > 0 || was.held) return;
+      frames++;
+      const w = u.fleeing ? F.flee : G.wing, v = was.vel.length();
+      const most = w.push * (u.fleeing ? 1 : G.boost) + (w.along + w.across + w.brake) * v + F.dodge.push;
+      jump = Math.max(jump, was.vel.distanceTo(u.vel) * 60 / most);
+      // What it covered, against what it was doing between the two frames.
+      const off = f.position.clone().sub(was.at).multiplyScalar(60).sub(was.vel.clone().add(u.vel).multiplyScalar(0.5)).length();
+      if (off > slid) { slid = off; slidWhen = `${kind} ${u.doing} ${u.fleeing ? 'leaving' : ''} at ${v.toFixed(0)}`; }
+    });
+    longest = Math.max(longest, r.secs); if (r.left > 0) open++;
+  }
+  ok('nothing a drifter does changes its way faster than its engine, its brakes and the air can', jump <= 1, `at most ${(jump * 100).toFixed(0)}% of what they could, over ${frames} frames`);
+  ok('and it is never moved but by the way it has on', slid < 1, `${slid.toFixed(2)} units a second out at worst, ${slidWhen}`);
+  ok('every fight comes to an end, whatever she does', open === 0, `${open} still open, longest ${longest.toFixed(0)}s`);
+
+  // Left behind, it catches her up and gets in front. And it does it on the throttle.
+  let astern = 0, before = 0, slow = 1e9, fast = 0;
+  fight(['stinger'], 1, HELMS.ahead, 60, (f, was, she, i) => {
+    const u = f.userData, d = f.position.clone().sub(POSE.shipPos).dot(POSE.shipFwd), v = u.vel.length();
+    if (u.fleeing) return;
+    if (u.passes > 0) { astern = Math.min(astern, d); if (astern < -30) before = Math.max(before, d); }
+    if (i > 60) { slow = Math.min(slow, v); fast = Math.max(fast, v); }
+  });
+  ok('one that has gone by her at full ahead catches her up and gets in front again', astern < -30 && before > 60, `${-astern.toFixed(0)} astern, then ${before.toFixed(0)} ahead`);
+  ok('it goes slower than she does and faster, in the one fight', slow < 20 && fast > 45, `${slow.toFixed(0)} to ${fast.toFixed(0)}, and she makes ${D.LEG.forwardSpeed}`);
+
+  // They take turns, and in the worst country two at a time.
+  const most = [0, 0];
+  for (const skill of [0, 1]) for (let run = 0; run < 4; run++) {
+    fight(['stinger', 'stinger', 'stinger'], skill, HELMS.stopped, 40, () => {
+      most[skill] = Math.max(most[skill], E.foes.filter(f => f.userData.aiming > 0).length);
+    });
+  }
+  ok('in open sky one eye is lit at a time, and in the worst country two', most[0] === 1 && most[1] === 2, `${most}`);
+
+  // A grabber that lets go has her way on it.
+  let let_go = null;
+  fight(['grabber'], 0, HELMS.ahead, 40, (f, was, she) => { if (was.held && !(f.userData.latched > 0) && !let_go) let_go = f.userData.vel.clone().sub(she).length(); });
+  for (let i = 0; i < 6 && let_go === null; i++) fight(['grabber'], 1, HELMS.ahead, 60, (f, was, she) => { if (was.held && !(f.userData.latched > 0) && !let_go) let_go = f.userData.vel.clone().sub(she).length(); });
+  ok('a grabber that lets go of her has her way on it, and a shove', let_go !== null && Math.abs(let_go - F.grabber.pushOff) < 1.5, `${let_go === null ? 'never held her' : let_go.toFixed(1)} from hers`);
+
+  // And a slug shoves what it hits, along its own line, by what it weighs.
+  for (const kind of ['stinger', 'grabber']) {
+    S.mode = 'flight'; U.resetFlight(); moorHome(); L.startLeg(); hands();
+    L.leg.active = true; L.leg.alive = L.leg.total = 1; L.leg.rockTimer = 1e9;
+    const f = E.spawnFoe(kind), u = f.userData;
+    f.position.copy(POSE.shipPos).add(new V(0, 0, -60)); u.vel.set(3, 0, 5);
+    const way = new V(0.2, 0.1, -1).normalize(), hp = u.hp;
+    E.spawnSlug(f.position.x, f.position.y, f.position.z, way);
+    // So short a frame that it has no time to do anything of its own. The slug is put there by hand.
+    E.slugs[0].userData.at.copy(f.position).addScaledVector(way, -0.5);
+    U.stepFlight(1e-6, 0);
+    const got = u.vel.clone().sub(new V(3, 0, 5)), due = D.GUN.slugPush / F[kind].mass;
+    ok(`a slug shoves a ${kind} along its own line, by what it weighs`, u.hp === hp - 1 && got.distanceTo(way.clone().multiplyScalar(due)) < 0.01, `${got.length().toFixed(2)} of ${due.toFixed(2)}`);
+    L.endLeg(false);
+  }
+
+  Math.random = realRandom;
+  hands();
 }
 
 /* ---- 6. POOLING: no geometry or material churn once warm ---- */
