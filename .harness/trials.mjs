@@ -1581,6 +1581,83 @@ const ok = (name, cond, extra) => {
     const both = [...outline[a]].filter(c => outline[b].has(c)).length, same = both / (outline[a].size + outline[b].size - both);
     if (same > alike[1]) alike = [`${a} and ${b}`, same];
   }
+  // The balloons are packed close, and are balls, near enough: `cloth` is one
+  // out to the folds between its seams. Two whose hoops are nearer than they are
+  // wide have nothing to hold them apart, so they must be touching, and pressed
+  // no deeper than cloth would be. No girder, roof or rope may go through one.
+  // And they pull straight up, from over the middle of the weight. What a thing
+  // weighs goes by its surface.
+  const cloth = D.DOCK.bagRadius + 0.35, sunk = [], leaning = [], hung = [], gaping = [], deep = [];
+  let bags = 0, worst = 0, pairs = 0;
+  for (const name of D.STATIONS) {
+    const look = D.STATION_LOOKS[name], isBag = p => p[0].startsWith('balloon'), parts = look.parts, bars = look.bars || [];
+    const balls = parts.filter(isBag).map(p => {
+      const how = p[1], up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(how.nod * Math.PI / 180, how.turn * Math.PI / 180, how.lean * Math.PI / 180, 'ZYX'));
+      return { at: new THREE.Vector3(...how.at), r: how.size * cloth, up, lift: how.size ** 3, hoop: new THREE.Vector3(...how.at).addScaledVector(up, -D.DOCK.hoopDrop * how.size) };
+    });
+    bags += balls.length;
+    const v = new THREE.Vector3(), inside = (x, y, z, what) => { v.set(x, y, z); if (balls.some(b => b.at.distanceTo(v) < b.r)) sunk.push(`${name}: ${what}`); };
+    const canvas = YARD.layOut(name, 'canvas').attributes.position.array;
+    balls.forEach((a, i) => {
+      for (const b of balls.slice(i + 1)) {
+        const [ra, rb] = [a, b].map(q => q.r / cloth * D.DOCK.bagRadius), gap = a.at.distanceTo(b.at) - ra - rb;
+        if (gap < -0.1 * Math.min(ra, rb)) deep.push(`${name} by ${(-gap).toFixed(1)}`);
+        if (Math.hypot(a.hoop.x - b.hoop.x, a.hoop.z - b.hoop.z) >= ra + rb) continue;
+        pairs++;
+        if (gap > 0) { gaping.push(`${name} by ${gap.toFixed(1)}`); continue; }
+        // And the cloth as it is laid out does come to the flat place between them, from both sides.
+        const out = b.at.clone().sub(a.at), far = out.length(), flat = (far * far + ra * ra - rb * rb) / (2 * far), on = [0, 0];
+        out.divideScalar(far);
+        for (let k = 0; k < canvas.length; k += 3) {
+          v.fromArray(canvas, k).sub(a.at);
+          const past = v.dot(out) - flat;
+          if (Math.abs(past) < 0.03 && v.addScaledVector(out, -v.dot(out)).length() < Math.min(ra, rb) * 0.4) on[past < 0 ? 0 : 1]++;
+        }
+        if (Math.min(...on) < 4) gaping.push(`${name}, whose cloth stops short`);
+      }
+      // Only one with another right up against it, on the side it leans from.
+      if (a.up.y < 0.9999 && !balls.some(b => b !== a && a.at.distanceTo(b.at) < a.r + b.r + 0.6 && v.subVectors(a.at, b.at).setY(0).normalize().dot(a.up) > 0.8 * Math.hypot(a.up.x, a.up.z))) leaning.push(name);
+    });
+    for (const [a, b] of bars) for (let k = 0; k <= 60; k++) inside(...a.map((c, j) => c + (b[j] - c) * k / 60), 'a line');
+    const town = new THREE.Vector3(), lift = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    let weight = 0, lifts = 0;
+    look.parts = parts.filter(p => !isBag(p)); look.bars = [];
+    for (const made of ['coat', 'brass', 'iron']) {
+      const g = YARD.layOut(name, made), p = g.attributes.position.array, ix = g.index.array;
+      for (let i = 0; i < p.length; i += 3) inside(p[i], p[i + 1], p[i + 2], 'the town');
+      for (let i = 0; i < ix.length; i += 3) {
+        a.fromArray(p, ix[i] * 3); b.fromArray(p, ix[i + 1] * 3); c.fromArray(p, ix[i + 2] * 3);
+        const mid = v.copy(a).add(b).add(c).divideScalar(3).clone(), area = b.sub(a).cross(c.sub(a)).length();
+        weight += area; town.addScaledVector(mid, area);
+      }
+    }
+    look.parts = parts; look.bars = bars;
+    for (const q of balls) { lifts += q.lift; lift.addScaledVector(q.hoop, q.lift); }
+    const off = lift.divideScalar(lifts).sub(town.divideScalar(weight)).setY(0).length();
+    worst = Math.max(worst, off);
+    if (off > D.LIFT_OFF) hung.push(`${name} by ${off.toFixed(1)}`);
+  }
+  ok('balloons with their hoops closer than they are wide are touching', pairs > 8 && !gaping.length, gaping.join(', ') || `${pairs} pairs`);
+  ok('and none is pressed in by more than a tenth', !deep.length, deep.join(', '));
+  ok('nothing goes through the cloth', bags > 20 && !sunk.length, sunk.length ? [...new Set(sunk)].join(', ') : `${bags} balloons`);
+  ok('every balloon pulls straight up, unless another is pushing it over', !leaning.length, leaning.join(', '));
+  ok('and between them they lift from over the middle of the weight', !hung.length, hung.join(', ') || `${worst.toFixed(1)} units off at worst`);
+  // Seen from below, what hangs under a town is most of its outline. All that is lower than the hull.
+  // When all but one of them went down to a spike the worst two were 0.92 alike.
+  const under = {};
+  let twins = ['', 0];
+  for (const name of D.STATIONS) under[name] = new Set([...outline[name]].filter(c => +c.split(',')[1] < -6));
+  for (const a of D.STATIONS) for (const b of D.STATIONS) {
+    if (a >= b) continue;
+    const both = [...under[a]].filter(c => under[b].has(c)).length, same = both / (under[a].size + under[b].size - both);
+    if (same > twins[1]) twins = [`${a} and ${b}`, same];
+  }
+  const spikes = D.STATIONS.filter(n => D.STATION_LOOKS[n].parts.some(p => p[0].split(' ').includes('taper')));
+  ok('no two stations go down the same way', twins[1] < 0.65, `most alike are ${twins[0]}, ${twins[1].toFixed(2)}`);
+  ok('and only one of them comes to a spike', spikes.length === 1, spikes.join(', '));
+  // What moves is drawn by itself, and nowhere else.
+  const movers = D.STATIONS.map(n => YARD.layMoving(n)), counted = n => YARD.layOut(n, 'coat').index.count - YARD.layOut(n, 'coat', false, true).index.count;
+  ok('what moves is left out of the rest of it', movers.flat().length > 5 && D.STATIONS.every((n, i) => counted(n) === movers[i].reduce((s, m) => s + m.shape.index.count, 0)), `${movers.flat().length} moving parts`);
   ok('and no two have the same outline', alike[1] < 0.7, `most alike are ${alike[0]}, ${alike[1].toFixed(2)}`);
   U.resetFlight();
   L.endLeg(true);

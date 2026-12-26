@@ -1,7 +1,7 @@
 /**
  * Puts the seven stations together out of one model's parts.
  *
- * models/station.py builds a kit of about thirty parts, and STATION_LOOKS in
+ * models/station.py builds a kit of about fifty parts, and STATION_LOOKS in
  * data.js says, station by station, which of them there are, where each one
  * stands, how big, and in whose paint. What comes out of here is one shape for
  * each thing a dock is made of, whichever station it is, so all seven cost
@@ -123,6 +123,27 @@ function partsOf(look) {
   return out;
 }
 
+/** What a balloon is made of, all of which gives where another is pressed on it. */
+const SOFT = /^(balloon|rig|net|swags)$/;
+
+/**
+ * Where each balloon is pressed on by another: from the one `how` to a list of
+ * flat places, each the way out to the other and how far along it the cloth can
+ * go. Two in contact share one flat place half way, so there is no daylight
+ * between them and neither goes into the other.
+ */
+function pressed(look) {
+  const bags = look.parts.filter(p => p[0].startsWith('balloon')).map(p => ({ how: p[1], at: new Vector3(...p[1].at), r: p[1].size * DOCK.bagRadius }));
+  const flats = new Map();
+  for (const a of bags) for (const b of bags) {
+    const apart = a.at.distanceTo(b.at);
+    if (a === b || apart >= a.r + b.r) continue;
+    if (!flats.has(a.how)) flats.set(a.how, []);
+    flats.get(a.how).push({ at: a.at, near: a.r * 1.2, out: b.at.clone().sub(a.at).divideScalar(apart), far: (apart * apart + a.r * a.r - b.r * b.r) / (2 * apart) - 0.02 });
+  }
+  return flats;
+}
+
 /** One part's piece in one material, or null if it has nothing of that. */
 function piece(part, mat) {
   const k = part + '.' + mat;
@@ -130,7 +151,7 @@ function piece(part, mat) {
 }
 
 /** What is too small to be seen from a long way off. */
-const SMALL = /^(folk|goods|hoses|berthLights|swags|(net|balloon|cabin|dome|shed|gable|vats|deck|pier|jetty|berth|block|tank)\.iron|(deck|pier|jetty|berth|tower|board|gable|stacks|crane|hook|turret)\.brass|(pier|jetty|berth)\.canvas)/;
+const SMALL = /^(folk|goods|hoses|berthLights|swags|(net|balloon|cabin|dome|shed|gable|vats|deck|pier|jetty|berth|block|tank)\.iron|(deck|pier|jetty|berth|tower|board|gable|stacks|crane|hook|turret|ring|cistern|headframe)\.brass|(pier|jetty|berth)\.canvas)/;
 
 /** A round bar from one place to another, for what holds up a bag that has been moved. */
 function barOf([a, b, r = 0.1], sides = 4) {
@@ -168,19 +189,38 @@ function nearestLamp(posts, x, y, z) {
  * @param {string} name a station
  * @param {string} made one of MADE_OF
  * @param {boolean} [far] leave out what is too small to see from a long way off
+ * @param {boolean} [still] leave out what moves, which is drawn by itself: see `layMoving`
  * @returns {BufferGeometry}
  */
-export function layOut(name, made, far) {
-  const look = STATION_LOOKS[name], mat = made === 'lamps' ? 'lamp' : made;
+export function layOut(name, made, far, still) {
+  const look = STATION_LOOKS[name];
+  return lay(look, made, partsOf(look).filter(([part]) => !(still && DOCK.moves[part])), made === 'iron' ? look.bars : [], far);
+}
+
+/**
+ * What moves about a station, each a shape in its own space and where that goes.
+ * @param {string} name a station
+ * @returns {{shape:BufferGeometry, at:Matrix4, how:{spin?:number, slide?:number, sway?:number}, rate:number}[]}
+ */
+export function layMoving(name) {
+  const look = STATION_LOOKS[name], shapes = {};
+  return partsOf(look).filter(([part]) => DOCK.moves[part]).map(([part, at, how]) => ({
+    shape: shapes[part] = shapes[part] || lay(look, 'coat', [[part, new Matrix4(), {}]]), at, how: DOCK.moves[part], rate: how.rate || 1
+  }));
+}
+
+/** Some parts of a look, in one material, as a single shape. */
+function lay(look, made, parts, ties = [], far = false) {
+  const mat = made === 'lamps' ? 'lamp' : made, flats = pressed(look);
   const list = [];
   let corners = 0, ends = 0;
-  for (const [part, m, how] of partsOf(look)) {
+  for (const [part, m, how] of parts) {
     const g = piece(part, mat);
     if (!g || (far && SMALL.test(part + '.' + mat))) continue;
     list.push([part, m, how, g]);
     corners += g.attributes.position.count; ends += g.index.count;
   }
-  const bars = made === 'iron' ? (look.bars || []).map(b => barOf(b)) : [];
+  const bars = (ties || []).map(b => barOf(b));
   for (const b of bars) { corners += b.at.length / 3; ends += b.index.length; }
 
   const pos = new Float32Array(corners * 3), nor = new Int8Array(corners * 3), col = new Uint16Array(corners * 3);
@@ -200,11 +240,12 @@ export function layOut(name, made, far) {
     // How to paint this one.
     const bag = part === 'balloon' && mat === 'canvas', names = mat === 'coat' ? COAT : mat === 'canvas' && part === 'flag' ? FLAG : null;
     const lit = (mat === 'glow' || mat === 'lamp') && part !== SIGNAL, posts = look.lamps.two !== undefined && mat === 'lamp' && DOCK.lampsOn[part];
-    const one = lit && new Color(part === 'mast' ? look.beacon.lamp || 0xc8ffe2 : mat === 'lamp' ? look.lamps.col : look.windows), two = posts && new Color(look.lamps.two);
+    const one = lit && new Color(part === 'mast' ? look.beacon.lamp || 0xc8ffe2 : mat === 'lamp' ? look.lamps.col : how.windows || look.windows), two = posts && new Color(look.lamps.two);
     const goods = part === 'goods' && mat === 'coat';
     const match = names ? matchPaint(part + '.' + mat, C, names) : null;
     const cloth = bag && (how.bag || look.bag), square = cloth && squaresOf(g);
     const dyes = cloth && cloth.col.map(c => new Color(c)), dye = cloth && DYED[cloth.dyed];
+    const flat = SOFT.test(part) && flats.get(how);
     const wash = mat === 'brass' ? [paint.brass, pot.brass] : mat === 'iron' ? [paint.steel, pot.steel] : null;
 
     for (let i = 0; i < n; i++) {
@@ -212,6 +253,11 @@ export function layOut(name, made, far) {
       pos[o] = M[0] * x + M[4] * y + M[8] * z + M[12];
       pos[o + 1] = M[1] * x + M[5] * y + M[9] * z + M[13];
       pos[o + 2] = M[2] * x + M[6] * y + M[10] * z + M[14];
+      if (flat) for (const f of flat) {
+        _p.fromArray(pos, o).sub(f.at);
+        const over = _p.dot(f.out) - f.far;
+        if (over > 0 && _p.length() < f.near) _p.addScaledVector(f.out, -over).add(f.at).toArray(pos, o);
+      }
       const a = N[i3], b = N[i3 + 1], c = N[i3 + 2];
       const nx = K[0] * a + K[3] * b + K[6] * c, ny = K[1] * a + K[4] * b + K[7] * c, nz = K[2] * a + K[5] * b + K[8] * c;
       const l = 127 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);

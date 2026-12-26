@@ -29,7 +29,7 @@ import * as THREE from 'three';
 import { DOCK, SHIP, STATIONS, STATION_LOOKS } from '../data.js';
 import { scene, camera, renderer } from './setup.js';
 import { dress } from './surface.js';
-import { MADE_OF, layFar, layLights, layOut } from './yard.js';
+import { MADE_OF, layFar, layLights, layMoving, layOut } from './yard.js';
 import { blobOf, clock, glowPaint, hang } from './dockair.js';
 import { buildFarOff, facingOf, hideFarOff, updateFarOff } from './faroff.js';
 import { ship } from './ship.js';
@@ -46,7 +46,7 @@ import { renderPost } from './post.js';
 export let station = null;
 
 /** Parts that need driving each frame. */
-const parts = { made: {}, beacon: null, halo: null, glows: null, lines: null, boardCtx: null, boardTex: null };
+const parts = { made: {}, moving: [], beacon: null, halo: null, glows: null, lines: null, boardCtx: null, boardTex: null };
 
 /**
  * 'away' the dock is not in the world, 'run' she is flying within range of it,
@@ -86,7 +86,7 @@ const reduceMotion =
  *
  * IT IS A MODEL NOW, like the ships: models/station.py builds it in Blender
  * from the numbers in DOCK, as a kit of parts, and scene/yard.js makes one mesh of them
- * for each thing it is made of. What is left here is what moves, gives light, or has to be written
+ * for each thing it is made of, and one for each that goes round. What is left here is what moves, gives light, or has to be written
  * on: the beacon, the lamps, the halo, the name and the mooring lines.
  * @returns {THREE.Group}
  */
@@ -109,6 +109,14 @@ export function buildStation() {
   };
   M.lamps = hang(new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1.5, 1.4, 1.3) }), 1, { beat });
   for (const k of MADE_OF) station.add(parts.made[k] = new THREE.Mesh(new THREE.BufferGeometry(), M[k]));
+
+  // And what goes round, or up and down, or swings, each by itself.
+  for (let i = 0; i < MOST_MOVING; i++) {
+    const m = new THREE.Mesh(new THREE.BufferGeometry(), M.coat);
+    m.matrixAutoUpdate = m.visible = false;
+    station.add(m);
+    parts.moving.push(m);
+  }
 
   parts.glows = new THREE.Points(new THREE.BufferGeometry(), glowPaint(beat));
   station.add(parts.glows);
@@ -192,17 +200,20 @@ export function buildStation() {
 
 /* ---------- one station or another ---------- */
 
+/** The most that any station has moving at once. */
+const MOST_MOVING = Math.max(...STATIONS.map(n => STATION_LOOKS[n].parts.filter(p => DOCK.moves[p[0]]).length));
+
 /** The shapes of each station laid out so far, by its name. */
 const laid = {};
 
 /** What is still to be laid out: [station, which of its shapes], then the lights, then all of it as seen from far off. */
 const toLay = [];
-for (const name of STATIONS) for (const made of MADE_OF.concat('lights', 'far')) toLay.push([name, made]);
+for (const name of STATIONS) for (const made of MADE_OF.concat('moving', 'lights', 'far')) toLay.push([name, made]);
 
 /** One shape of one station, laid out now if it has not been. */
 function shapeOf(name, made) {
   const all = laid[name] = laid[name] || {};
-  return all[made] = all[made] || (made === 'lights' ? layLights(name, reduceMotion) : made === 'far' ? layFar(name) : layOut(name, made));
+  return all[made] = all[made] || (made === 'lights' ? layLights(name, reduceMotion) : made === 'far' ? layFar(name) : made === 'moving' ? layMoving(name) : layOut(name, made, false, true));
 }
 
 /** Lay out one more, if there is any left to do. About a millisecond, and five at the worst. */
@@ -224,12 +235,34 @@ function wear(name) {
   worn = name;
   look = STATION_LOOKS[name];
   for (const made of MADE_OF) parts.made[made].geometry = shapeOf(name, made);
+  moving = shapeOf(name, 'moving');
+  parts.moving.forEach((m, i) => {
+    m.visible = i < moving.length;
+    if (m.visible) m.geometry = moving[i].shape;
+  });
+  move();
   parts.glows.geometry = shapeOf(name, 'lights');
   beat.value.set(...look.lamps.beat);
   parts.beacon.position.set(...look.beacon.at);
   parts.beacon.material.color.set(look.beacon.col);
   parts.halo.material.color.set(look.halo);
   drawBoard(name);
+}
+
+/** What this one has moving: see `layMoving` in scene/yard.js. */
+let moving = [];
+
+const _go = new THREE.Matrix4();
+
+/** Put whatever moves where it is by now. */
+function move() {
+  moving.forEach(({ at, how, rate }, i) => {
+    const t = clock.value * rate, m = parts.moving[i].matrix.copy(at);
+    if (how.spin) m.multiply(_go.makeRotationZ(t * how.spin));
+    else if (how.slide) m.multiply(_go.makeTranslation(0, -THREE.MathUtils.euclideanModulo(t * how.slide, DOCK.bucketPitch), 0));
+    else m.multiply(_go.makeRotationZ(Math.sin(t * 0.7) * how.sway)).multiply(_go.makeRotationX(Math.sin(t * 0.43 + 1) * how.sway));
+    parts.moving[i].matrixWorldNeedsUpdate = true;
+  });
 }
 
 let blob = null;
@@ -435,6 +468,7 @@ export function updateStation(t) {
       station.rotation.y = Math.sin(t * DOCK.driftRate * 0.6) * DOCK.driftYaw;
     }
   }
+  if (!reduceMotion) move();
   if (parts.lines.visible) layLines();
 
   // The halo is the reveal. It blooms in the band of distance where the fog

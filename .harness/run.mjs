@@ -1,6 +1,8 @@
 import { flyLeg, M, reset, world, D } from './sim.bundle.mjs';
 
-const N = Number(process.argv[2] || 300);
+// How many legs, and which to begin at: `run.mjs 100 200` is the last hundred of three,
+// so three of them side by side fly the same three hundred in a third of the time.
+const N = Number(process.argv[2] || 300), FROM = Number(process.argv[3] || 0);
 const dtModes = ['fuzz', 'slow', 'fast'];
 let towed = 0, crashes = 0, kidsBad = 0, totSecs = 0;
 const bossWindows = [];
@@ -15,7 +17,7 @@ const flown = Object.fromEntries(D.STATIONS.map(n => [n, 0]));
 const stuck = [];
 
 reset();
-for (let i = 0; i < N; i++) {
+for (let i = FROM; i < FROM + N; i++) {
   const [at, to] = routes[(i * 5) % routes.length];
   const r = flyLeg({
     at, to,

@@ -270,8 +270,8 @@ def lamp(m, r, hot=LAMP_HOT, rim=LAMP):
     lantern(m, r, None, hot, rim, 'lamp')
 
 
-def lamps_of(name):
-    """The lamps a part has, by the list the game has too: on a post if above the deck, on a bracket if below."""
+def lamps_of(name, hang=(-0.3,)):
+    """The lamps a part has, by the list the game has too: on a post if above the deck, and if below, hung from the lowest of `hang` that is over it."""
     for x, y, z in LAMPS_ON[name]:
         if y > 0:
             out = -math.copysign(0.42, x) if abs(x) > 0.1 else 0
@@ -279,7 +279,7 @@ def lamps_of(name):
             put(lathe([(0, 0.2), (0.25, 0.17), (0.3, 0.1)], 6), 'iron', DARK, place(x + out, 0, z) @ UPRIGHT, closed=False)
             lamp(place(x, y, z), 0.25)
         else:
-            bar(V(x, -0.3, z), V(x, y + 0.4, z), 0.05, colour=DARK)
+            bar(V(x, min(h for h in hang if h > y), z), V(x, y + 0.4, z), 0.05, colour=DARK)
             lamp(place(x, y, z), 0.38)
 
 
@@ -505,7 +505,7 @@ for k in range(10):
     bar(V(math.cos(a) * HOOP_R, HOOP_Y, math.sin(a) * HOOP_R), V(math.cos(b) * HOOP_R * 0.92, HOOP_Y - 0.75, math.sin(b) * HOOP_R * 0.92), 0.06)
     bar(V(math.cos(a) * HOOP_R, HOOP_Y, math.sin(a) * HOOP_R), V(math.cos(a) * HOOP_R * 0.92, HOOP_Y - 0.75, math.sin(a) * HOOP_R * 0.92), 0.06)
 # The gas hose, down through the middle of it.
-put(tube([V(0, NY - 1.9, 0), V(0.15, HOOP_Y + 1.0, 0.1), V(-0.1, HOOP_Y - 1.4, 0)], 0.16, 5, caps=False), 'iron', DARK)
+put(tube([V(0, NY - 1.9, 0), V(0.15, HOOP_Y + 1.0, 0.1), V(0, HOOP_Y - 0.5, 0)], 0.16, 5, caps=False), 'iron', DARK)
 
 # ================================================================ THE HULL
 part('hull')
@@ -692,7 +692,8 @@ def pier(name, long, wide=3.5):
         # The arch it stands on, back to the hull.
         reach = min(long * 0.62, 8.0)
         n2 = 7
-        low = [V(s * (half - 0.25), -4.9 + 3.6 * math.sin(i / n2 * math.pi / 2), reach * (1 - math.cos(i / n2 * math.pi / 2)) - 0.8 * (1 - i / n2)) for i in range(n2 + 1)]
+        foot_y, rise = (-3.0, 1.7) if name == 'jetty' else (-4.9, 3.6)
+        low = [V(s * (half - 0.25), foot_y + rise * math.sin(i / n2 * math.pi / 2), reach * (1 - math.cos(i / n2 * math.pi / 2)) - 3.8 * (1 - i / n2)) for i in range(n2 + 1)]
         put(tube(low, 0.15, 4, caps=False), 'iron', STEEL)
         for i in range(1, n2):
             bar(low[i], V(low[i].x, -1.5, low[i].z), 0.07)
@@ -994,7 +995,11 @@ for x in (-0.8, 0.8):
         q = Matrix.Rotation(0.5, 4, 'Y') @ V(x, 0, z)
         wire(hang @ V(0, -0.2, 0), hang @ (q + V(0, -1.3, 0)), 0.03, colour=ROPE)
 part('hook')
-crane(Matrix(), 40, 10.5, 4.0)
+hang = crane(Matrix(), 40, 10.5, 3.6)
+# With nothing on it, so the hook itself is seen: a shank, the bend, and a point that turns out.
+bar(V(0, -0.2, 0), V(0, -0.62, 0), 0.13, colour=STEEL_L, seg=6, m=hang)
+bend = curve([V(0, -0.55, 0), V(0.06, -0.85, 0), V(0.5, -1.2, 0), V(0.42, -1.75, 0), V(-0.12, -1.95, 0), V(-0.6, -1.62, 0), V(-0.72, -1.15, 0)], 16)
+put(tube(bend, [lerp(0.13, 0.21, min(1, i / 7)) * (1 if i < 10 else lerp(1, 0.25, (i - 9) / 6)) for i in range(16)], 7), 'iron', STEEL_L, hang)
 
 part('board')
 # ---------------------------------------------------------- the name board
@@ -1047,6 +1052,358 @@ part('folk')
 for x, z, ry, coat, reach in ((-10.5, 9.0, 0.6, 0x3c5560, 1.2), (-9.6, 9.4, -0.9, 0xa8743a, 0.4), (11.0, 8.2, 2.0, 0x6e2c22, 0.2), (13.4, 3.0, 1.4, 0x3c5560, 0.0), (-13.8, 1.5, -1.5, 0xa8743a, 1.0),
                               (2.6, 11.4, 0.1, 0x6e2c22, 0.3), (12.6, -5.0, 2.4, 0xa8743a, 1.5), (-12.0, -6.4, 3.0, 0x3a3a3a, 0.6)):
     docker(place(x, 0, z, ry=ry), rgb(coat), reach)
+
+# ================================================================ WHAT IS UNDER THEM
+# No two stations go down the same way: that is what is seen of one from below,
+# and against the cloud. Each of these hangs from its own top, which is y 0.
+
+
+def spin(rows, seg, mat, colour, m=None, squash=1.0, **how):
+    """Something round, given from the foot up as (y, how far out)."""
+    put(lathe(sorted(rows, key=lambda q: q[0]) if how.pop('sort', False) else rows, seg, squash), mat, colour, (m or Matrix.Identity(4)) @ UPRIGHT, closed=False, **how)
+
+
+def flange(m, r):
+    spin([(-0.14, r * 0.95), (-0.13, r + 0.17), (0.13, r + 0.17), (0.14, r * 0.95)], 9, 'iron', STEEL_L, m)
+
+
+part('ring')
+# A round girder, wide enough to go out past the piers, with a walk on it and lamps under it.
+RR, RN = D['ringRadius'], 40
+spots = [polar(1, k / RN * 360) for k in range(RN)]
+for r in (RR - 1.25, RR + 1.25):
+    for y, thick in ((-0.12, 0.17), (-1.6, 0.17)):
+        put(tube([p * r + UP * y for p in spots], thick, 5, close=True), 'iron', STEEL)
+    for k in range(RN):
+        a, b = spots[k] * r, spots[(k + 1) % RN] * r
+        bar(a - UP * 0.12, a - UP * 1.6, 0.08)
+        bar(*((a - UP * 0.12, b - UP * 1.6) if k % 2 else (a - UP * 1.6, b - UP * 0.12)), 0.07)
+for k in range(RN):
+    a = spots[k]
+    bar(a * (RR - 1.25) - UP * 1.6, a * (RR + 1.25) - UP * 1.6, 0.08)
+    p, q = spots[k], spots[(k + 1) % RN]
+    put(quad(p * (RR + 1.3) - UP * 0.1, q * (RR + 1.3) - UP * 0.1, q * (RR - 1.3) - UP * 0.1, p * (RR - 1.3) - UP * 0.1), 'coat', WOOD_D, closed=False)
+    for i in range(6):
+        a, b, lift = p.lerp(q, i / 6 + 0.008), p.lerp(q, (i + 1) / 6 - 0.008), dice.uniform(-0.015, 0.02)
+        put(quad(a * (RR - 1.3) + UP * lift, b * (RR - 1.3) + UP * lift, b * (RR + 1.3) + UP * lift, a * (RR + 1.3) + UP * lift), 'coat', mix(WOOD, WOOD_D, 0.2 + dice.random() * 0.75), closed=False)
+for r in (RR - 1.35, RR + 1.35):
+    put(grid([[p * r + UP * 0.1 for p in spots], [p * (r + math.copysign(0.12, r - RR)) + UP * 0.1 for p in spots], [p * (r + math.copysign(0.12, r - RR)) - UP * 0.3 for p in spots], [p * r - UP * 0.3 for p in spots], [p * r + UP * 0.1 for p in spots]], close=True, flip=r < RR), 'coat', OXBLOOD, closed=False)
+    rail([p * (r - math.copysign(0.12, r - RR)) for p in spots], [spots[k] * (r - math.copysign(0.12, r - RR)) for k in range(0, RN, 2)], close=True)
+# Four gantries carry it, out from the drum in the middle.
+for deg in (45, 135, 225, 315):
+    a, b = polar(8.0, deg), polar(RR - 1.2, deg)
+    truss(a - UP * 0.12, b - UP * 0.12, 1.5, 9, polar(1, deg + 90), 1.7, STEEL, 0.14, 0.075)
+    n = 22
+    for i in range(n):
+        p = a.lerp(b, (i + 0.5) / n)
+        put(box(1.5, 0.1, (b - a).length / n * 0.93), 'coat', mix(WOOD, WOOD_D, 0.2 + dice.random() * 0.75), place(p.x, dice.uniform(-0.01, 0.02), p.z, ry=math.radians(90 - deg)))
+    for s in (-1, 1):
+        off = polar(0.82, deg + 90) * s
+        path = [a.lerp(b, i / 9) + off for i in range(10)]
+        rail(path, path)
+# And hoses from it back to the middle, let hang.
+for a, b, drop in ((20, 24, 3.4), (70, 62, 4.2), (112, 118, 3.0), (160, 150, 4.6), (200, 208, 3.6), (250, 243, 4.4), (292, 300, 3.2), (338, 330, 4.0)):
+    swag(polar(RR - 1.3, a, -1.5), polar(8.4, b, -1.6), drop, 0.11, n=12)
+lamps_of('ring', (-1.6,))
+
+part('drumbase')
+# Short, round and flat underneath: engine rooms, with a grille in the floor of it.
+spin([(-5.0, 0.0), (-5.0, 7.3), (-4.7, 8.2), (-4.0, 8.6), (-0.6, 8.6), (-0.5, 9.0), (0.0, 9.0), (0.0, 0.0)], 28, 'coat', lambda p: STEEL_D if p.y < -4.4 or p.y > -0.65 else STEEL)
+for y in (-0.75, -4.1):
+    spin([(y - 0.16, 8.6), (y - 0.14, 8.85), (y + 0.14, 8.85), (y + 0.16, 8.6)], 28, 'brass', BRASS)
+for k in range(20):
+    m = at(8.6, k / 20 * 360, -3.5)
+    if k % 5 in (2, 3):
+        # A gantry comes in here, and it wants a door.
+        if k % 5 == 3:
+            put(box(0.26, 3.4, 0.3), 'iron', STEEL_L, at(8.65, (k + 0.5) / 20 * 360, -2.4))
+        else:
+            arched(at(8.6, (k + 0.5) / 20 * 360, -2.55), 1.2, 1.6)
+        continue
+    if k % 5 == 0:
+        put(lathe([(0, 0.8), (0.4, 0.8), (0.45, 0.62), (0.12, 0.55), (0.12, 0.0)], 12), 'iron', lambda p: DARK if p.z < 0.15 else STEEL_L, m @ place(0, 1.2, 0), closed=False, local=True)
+    else:
+        arched(m, 1.1, 2.1, dice.random() < 0.85)
+    put(box(0.26, 3.4, 0.3), 'iron', STEEL_L, at(8.65, (k + 0.5) / 20 * 360, -2.4))
+for r in (2.4, 4.2, 6.0):
+    put(tube([polar(r, k / 20 * 360, -5.06) for k in range(20)], 0.13, 4, close=True), 'iron', STEEL_L)
+for k in range(6):
+    bar(polar(0.4, k * 60, -5.06), polar(7.3, k * 60, -5.06), 0.13, colour=STEEL_L)
+put((([polar(1.9, k / 12 * 360, -5.03) for k in range(12)]), [tuple(range(12))]), 'glow', AMBER, closed=False)
+
+part('hangmast')
+# A lattice mast let down from a deck, 8 long, to have a windmill on the foot of it.
+for sx, sz in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+    bar(V(sx * 0.7, 0.2, sz * 0.7), V(sx * 0.32, -8, sz * 0.32), 0.13)
+for i in range(6):
+    w0, w1, y0, y1 = lerp(0.7, 0.32, i / 6), lerp(0.7, 0.32, (i + 1) / 6), -8 * i / 6, -8 * (i + 1) / 6
+    for (ax, az), (bx, bz) in (((1, 1), (1, -1)), ((1, -1), (-1, -1)), ((-1, -1), (-1, 1)), ((-1, 1), (1, 1))):
+        bar(V(ax * w0, y0, az * w0), V(bx * w1, y1, bz * w1), 0.06)
+        bar(V(ax * w1, y1, az * w1), V(bx * w1, y1, bz * w1), 0.06)
+put(box(2.2, 0.3, 2.2), 'coat', STEEL_D, place(0, -0.1, 0))
+
+part('nacelle')
+# The generator: a brass egg with its shaft out along +z and a vane behind. Its middle is where it hangs.
+put(lathe([(-2.2, 0.0), (-2.1, 0.4), (-1.5, 0.85), (-0.3, 1.05), (0.7, 0.95), (1.2, 0.7), (1.25, 0.0)], 14), 'brass', shade(BRASS, 0.85))
+for z, r in ((-1.0, 0.98), (0.4, 1.02)):
+    put(lathe([(z - 0.12, r - 0.03), (z - 0.1, r + 0.1), (z + 0.1, r + 0.1), (z + 0.12, r - 0.03)], 14), 'iron', STEEL_L, closed=False)
+put(tube([V(0, 0, 1.1), V(0, 0, 2.1)], 0.26, 7), 'iron', DARK)
+put(box(1.0, 0.7, 1.4), 'coat', STEEL_D, place(0, 0.95, -0.2))
+bar(V(0, 0, -2.0), V(0, 0, -4.4), 0.12)
+for flip in (1, -1):
+    put(solid([[V(flip * 0.05, y, z) for y, z in ((-0.35, -3.3), (0.35, -3.3), (1.1, -5.2), (-1.1, -5.2))], [V(flip * 0.02, y, z) for y, z in ((-0.35, -3.3), (0.35, -3.3), (1.1, -5.2), (-1.1, -5.2))]]), 'coat', OXBLOOD)
+lamp(place(0, -1.35, 0.2), 0.3)
+
+part('rotor')
+# What turns: three riveted blades. About its hub, facing +z. One stuff, because it is a thing by itself in the game.
+put(lathe([(-0.45, 0.0), (-0.45, 0.72), (0.2, 0.72), (0.7, 0.45), (0.95, 0.0)], 12), 'coat', OXBLOOD)
+for k in range(3):
+    turn = Matrix.Rotation(k * TAU / 3, 4, 'Z')
+    rows = []
+    for i in range(8):
+        t = i / 7
+        y, w = lerp(0.5, D['rotorReach'], t), (0.34 + 1.05 * math.sin(min(1, t * 1.5 + 0.18) * math.pi * 0.62)) * (1 - 0.42 * t * t)
+        tilt = lerp(0.95, 0.2, t ** 0.6)
+        rows.append([V(math.cos(tilt) * x, y, math.sin(tilt) * x + dz) for x, dz in ((-w * 0.36, 0.0), (-w * 0.05, 0.13), (w * 0.64, 0.0), (-w * 0.05, -0.07))])
+    put(solid(rows), 'coat', lambda p: OXBLOOD if p.length > D['rotorReach'] * 0.8 else STEEL_L if p.length < 1.3 else CREAM, turn)
+
+part('furnace')
+# A boiler house: four square, flat underneath, and fires all the way round it.
+FW, FD, FH = 22.5, 17.4, 8.4
+hi, lo = foot(FW, FD, 0.7), foot(FW, FD, 0.7, -FH)
+walls(lo, hi, lambda p: mix(STEEL, OXBLOOD, 0.35), cut=2.5, tall=4)
+put((lo, [tuple(range(8))]), 'coat', shade(STEEL_D, 0.6), closed=False)
+put((hi, [tuple(reversed(range(8)))]), 'coat', STEEL_D, closed=False)
+for y, h, d, c in ((-0.3, 0.6, 0.35, STEEL_D), (-3.0, 0.3, 0.22, STEEL_L), (-FH + 0.35, 0.7, 0.4, STEEL_D)):
+    belt([p + UP * y for p in hi], h, d, c)
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        # A pier of brick and iron at each corner, and the chute the ash goes down.
+        x, z = sx * (FW / 2 - 0.5), sz * (FD / 2 - 0.5)
+        put(box(1.7, FH - 0.2, 1.7), 'coat', OXBLOOD, place(x, -FH / 2, z))
+        for y in (-1.6, -4.4, -7.0):
+            put(box(1.95, 0.26, 1.95), 'iron', STEEL_L, place(x, y, z))
+        put(box(2.4, 0.3, 2.4), 'coat', STEEL_D, place(x, -FH - 0.05, z))
+        for (w0, y0), (w1, y1) in (((2.3, -FH), (2.3, -FH - 0.8)), ((2.3, -FH - 0.8), (1.25, -FH - 2.0)), ((1.25, -FH - 2.0), (1.25, -FH - 2.9))):
+            walls([p + V(x, 0, z) for p in foot(w1, w1, w1 * 0.1, y1)], [p + V(x, 0, z) for p in foot(w0, w0, w0 * 0.1, y0)], STEEL_D, cut=3, tall=1)
+        put(quad(*[V(x + a * 0.6, -FH - 2.85, z + b * 0.6) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]), 'glow', AMBER, closed=False)
+for m, long in sides(hi):
+    if long < 3:
+        continue
+    n = round((long - 2) / 3.1)
+    for i in range(n):
+        x = lerp(-long / 2 + 1.3, long / 2 - 1.3, (i + 0.5) / n)
+        # A fire door: the fire, an iron surround, and the bars across it.
+        w = m @ place(x, -7.2, 0.04)
+        arched(w, 1.9, 2.7, True, STEEL_L)
+        for q in (-0.6, -0.2, 0.2, 0.6):
+            put(box(0.09, 2.2, 0.1), 'iron', BLACK, w @ place(q, 1.15, 0.14))
+        put(box(2.5, 0.22, 0.75), 'iron', STEEL_D, w @ place(0, -0.2, 0.35))
+        arched(m @ place(x, -2.4, 0.02), 0.9, 1.4, dice.random() < 0.8)
+        put(box(0.3, FH - 1.2, 0.34), 'iron', STEEL, m @ place(x + (long - 2.6) / n / 2, -FH / 2, 0.12))
+for x in (-6, -3, 3, 6):
+    put(box(1.2, 0.12, 9.5), 'iron', DARK, place(x, -FH - 0.05, 0))
+
+part('downpipes')
+# Pipes let down through the floor and left at whatever length they came in.
+for x, z, r, long, c in ((-4.6, 0.8, 0.95, 6.8, 'b'), (-2.0, -2.0, 0.6, 9.4, 'c'), (-1.4, 2.4, 0.5, 4.2, 'i'), (0.9, 0.3, 1.1, 8.2, 'b'), (3.1, -2.2, 0.7, 5.4, 'i'), (3.6, 2.0, 0.6, 10.2, 'b'), (5.6, 0.0, 0.8, 6.0, 'c'), (-6.6, -1.8, 0.5, 3.6, 'i')):
+    mat, tint = {'b': ('brass', shade(BRASS, 0.85)), 'c': ('coat', COPPER), 'i': ('iron', STEEL)}[c]
+    put(tube([V(x, 0.3, z), V(x, -long, z)], r, 10, caps=False), mat, tint)
+    spin([(-long - 0.02, r * 0.7), (-long - 0.02, r * 1.02), (-long + 0.02, r * 1.02)][::1], 10, 'iron', STEEL_L, place(x, 0, z))
+    spin([(-long + 0.5, 0.0), (-long + 0.5, r * 0.72), (-long - 0.02, r * 0.74)], 10, 'iron', BLACK, place(x, 0, z))
+    for k in range(max(1, round(long / 2.6))):
+        flange(place(x, -1.2 - k * 2.6, z), r)
+# Two joined by an elbow and a valve, because pipes always are.
+put(tube(curve([V(-4.6, -3.2, 0.8), V(-3.2, -3.4, 1.4), V(-1.4, -3.0, 2.4)], 7), 0.3, 6), 'brass', BRASS)
+put(tube(curve([V(0.9, -5.0, 0.3), V(2.4, -5.4, 1.0), V(3.6, -5.0, 2.0)], 7), 0.34, 6), 'coat', COPPER)
+put(tube([V(2.3 + math.cos(k / 10 * TAU) * 0.6, -5.3 + math.sin(k / 10 * TAU) * 0.6, 1.75) for k in range(10)], 0.09, 4, close=True), 'brass', OXBLOOD)
+bar(V(2.3, -5.3, 0.9), V(2.3, -5.3, 1.8), 0.08)
+
+part('bowl')
+# A dome, the wrong way up: a gallery of windows, and polished brass below it.
+BO, BN = 10.6, 24
+spin([(-3.0, BO - 0.2), (-0.7, BO), (-0.6, BO + 0.45), (0.0, BO + 0.45), (0.0, 0.0)], BN * 2, 'coat', lambda p: STEEL_D if p.y > -0.65 else CREAM)
+for k in range(BN):
+    arched(at(BO + 0.02, k / BN * 360, -2.65), 1.15, 1.75, dice.random() < 0.92, BRASS)
+    put(box(0.3, 2.3, 0.32), 'brass', BRASS, at(BO, (k + 0.5) / BN * 360, -1.8))
+shell = [(-3.0 - 6.4 * math.sin(t), (BO + 0.1) * math.cos(t) ** 0.82) for t in (i / 9 * math.radians(74) for i in range(10))]
+spin([(shell[-1][0], 0.0)] + shell[::-1], BN * 2, 'brass', lambda p: BRASS)
+for y, r, d in ((-0.75, BO, 0.3), (-3.05, BO + 0.05, 0.5), (shell[5][0], shell[5][1], 0.16), (shell[-1][0], shell[-1][1], 0.3)):
+    spin([(y - 0.2, r - 0.1), (y - 0.16, r + d), (y + 0.16, r + d), (y + 0.2, r - 0.1)], BN * 2, 'coat' if d == 0.16 else 'brass', OXBLOOD if d == 0.16 else shade(BRASS, 1.1))
+for k in range(12):
+    put(tube([polar(r + 0.05, k * 30, y) for y, r in shell], 0.17, 5, caps=False), 'brass', shade(BRASS, 1.15))
+put(([polar(shell[-1][1] - 0.45, k / 16 * 360, shell[-1][0] - 0.05) for k in range(16)], [tuple(range(16))]), 'glow', LAMP, closed=False)
+
+part('chandelier')
+# All the lamps a rich town can think of, on three hoops one under another.
+put(tube([V(0, 0.4, 0), V(0, -7.2, 0)], 0.2, 7), 'brass', BRASS)
+for y, r in ((-3.4, 5.2), (-5.4, 3.4), (-7.0, 1.7)):
+    put(tube([polar(r, k / 24 * 360, y) for k in range(24)], 0.17, 6, close=True), 'brass', BRASS)
+    put(tube([polar(r - 0.3, k / 24 * 360, y + 0.32) for k in range(24)], 0.08, 4, close=True), 'brass', BRASS)
+    for k in range(8 if r > 2 else 4):
+        a = k * (45 if r > 2 else 90)
+        put(tube(curve([polar(0.1, a, y + 1.5), polar(r * 0.45, a, y + 0.5), polar(r, a, y)], 7), 0.08, 4, caps=False), 'brass', BRASS)
+for k in range(8):
+    wire(V(0, -0.2, 0), polar(5.2, k * 45 + 22.5, -3.3), 0.05, colour=BRASS, mat='brass')
+put(ball(0.62, 10, 7), 'brass', BRASS, place(0, -7.5, 0))
+lamps_of('chandelier', (-3.4, -5.4, -7.0))
+
+part('headframe')
+# The frame over a mine, only it is under it: four square, open, and the bucket chain goes down the middle.
+HB, HL = 2.7, 16.0
+for sx, sz in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+    bar(V(sx * HB, 0.3, sz * HB), V(sx * HB, -HL, sz * HB), 0.25)
+for i in range(6):
+    y0, y1 = -HL * i / 6, -HL * (i + 1) / 6
+    for (ax, az), (bx, bz) in (((1, 1), (1, -1)), ((1, -1), (-1, -1)), ((-1, -1), (-1, 1)), ((-1, 1), (1, 1))):
+        a, b = V(ax * HB, 0, az * HB), V(bx * HB, 0, bz * HB)
+        bar(a + UP * y1, b + UP * y1, 0.16)
+        bar(*((a + UP * y0, b + UP * y1) if i % 2 else (b + UP * y0, a + UP * y1)), 0.1)
+# A stage half way, and the great square shoe at the foot where the wheel is.
+for y, w in ((-HL * 0.5, HB + 1.0), (-HL, HB + 1.3)):
+    ring = foot(w * 2, w * 2, 0.5, y)
+    inner = foot(HB * 1.7, HB * 1.7, 0.3, y)
+    put(grid([inner, ring, [p - UP * 0.33 for p in ring], [p - UP * 0.33 for p in inner]], close=True), 'coat', STEEL_D, closed=False)
+    belt([p - UP * 0.12 for p in ring], 0.42, 0.12, OXBLOOD)
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        n = max(1, round((b - a).length / 1.8))
+        path = [a.lerp(b, i / n) for i in range(n + 1)]
+        rail(path, path[:-1])
+put(box(4.4, 2.6, 2.6, 0.12), 'coat', STEEL, place(0, -HL - 0.6, 0))
+for y in (0.62, -1.82):
+    put(box(4.7, 0.3, 2.9), 'iron', STEEL_L, place(0, -HL + y, 0))
+for s in (-1, 1):
+    put(lathe([(0.0, 1.0), (0.22, 1.0), (0.26, 0.8), (0.1, 0.74), (0.1, 0.25), (0.34, 0.2), (0.34, 0)], 14), 'brass', BRASS, place(0, -HL - 0.6, s * 1.3, ry=0 if s > 0 else math.pi), closed=False)
+# The slot the chain goes in by.
+put(box(3.3, 0.06, 1.9), 'iron', BLACK, place(0, -HL + 0.79, 0))
+lamps_of('headframe', (-8.2, -16.2))
+
+part('buckets')
+# One side of the chain, and it is slid along by one bucket and put back, for ever: see DOCK.moves.
+PITCH = D['bucketPitch']
+n = round((HL - 1.0) / PITCH)
+put(tube([V(0, PITCH * 2, 0), V(0, -n * PITCH, 0)], 0.09, 4, caps=False), 'coat', DARK)
+for i in range(n * 4 + 8):
+    put(box(0.34, 0.12, 0.3), 'coat', STEEL_L, place(0, PITCH * 2 - (i + 0.5) * PITCH / 4, 0))
+# One more than can be seen, up inside the hull, to come down when the rest have moved on by one.
+for i in range(-1, n):
+    m = place(0, -(i + 0.5) * PITCH, 0.5)
+    put(solid([foot(0.8, 0.5, 0.05, -0.55), foot(1.15, 0.95, 0.05, 0.3)]), 'coat', OXBLOOD, m)
+    put(ball(0.45, 6, 3, (1.05, 0.45, 0.85)), 'coat', RUST, m @ place(0, 0.32, 0))
+
+part('chute')
+# A great soft hose, ribbed, for what comes out of a hopper. It hangs from y 0 and is 7 long.
+rows, N = [], 14
+for i in range(N * 2 + 1):
+    rows.append((-7.0 * i / (N * 2), (0.98 if i % 2 else 0.76) * lerp(1, 0.9, i / (N * 2))))
+spin(rows[::-1], 11, 'coat', lambda p: mix(DARK, RUST, 0.35 + 0.35 * noise.noise(p * 0.8)))
+for y in (-0.1, -6.9):
+    spin([(y - 0.22, 0.7), (y - 0.2, 1.08), (y + 0.2, 1.08), (y + 0.22, 0.7)], 12, 'coat', STEEL_L)
+spin([(-6.5, 0.0), (-6.5, 0.7), (-7.1, 0.72)], 11, 'coat', BLACK)
+
+part('boat')
+# The hull of an old airship, hung up under a town. It runs along x, with its
+# stern to port, and the plates are gone off the bow. Its top is y 0.
+BL, BB, BD = 24.0, 8.0, 8.2
+
+
+def boat(x, a):
+    """A spot on the skin: x along it, and `a` from one gunwale, 0, under the keel, to the other, pi."""
+    t = x / BL
+    full = max(0.0, 1 - abs(t) ** 2.6) ** 0.62
+    s, c = math.sin(a), math.cos(a)
+    return V(x, -BD * (0.12 + 0.88 * full) * abs(s) ** 0.75 * (0.35 + 0.65 * full), BB * full * math.copysign(abs(c) ** 0.8, c))
+
+
+BARE, AR = 9.0, 14
+xs = [lerp(-BL + 0.25, BARE, i / 20) for i in range(21)]
+for i in range(20):
+    for j in range(AR):
+        if i > 16 and dice.random() < (i - 16) * 0.13:
+            continue                                                        # gone in the storm
+        a0, a1 = math.pi * j / AR, math.pi * (j + 1) / AR
+        tone = shade(mix(STEEL, OXBLOOD if j in (3, 4, 9, 10) else STEEL_D, 0.5 if j in (3, 4, 9, 10) else 0.3), dice.uniform(0.72, 1.18))
+        patch = [[boat(xs[i], a0), boat(xs[i], a1)], [boat(xs[i + 1], a0), boat(xs[i + 1], a1)]]
+        put(grid(patch), 'coat', tone, closed=False)
+        put(grid(patch, flip=True), 'coat', shade(DARK, 0.8), closed=False)
+ribs = [-20, -16, -12, -8, -4, 0, 4, 8, 10.6, 13.2, 15.8, 18.4, 20.8]
+for x in ribs:
+    put(tube([boat(x, math.pi * k / 16) * 1.012 for k in range(17)], 0.2 if x > BARE else 0.15, 5, caps=False), 'iron', RUST if x > BARE else STEEL_L)
+    if x > BARE - 2:
+        bar(boat(x, 0), boat(x, math.pi), 0.13)
+for k in (0, 4, 8, 12, 16):
+    put(tube([boat(lerp(-BL + 0.3 if k == 8 else 7, 23.2, i / 16), math.pi * k / 16) for i in range(17)], 0.32 if k == 8 else 0.13, 5), 'iron', DARK if k == 8 else STEEL)
+# A flat iron lid on what is still whole, so nobody looks down into it.
+lid = [boat(x, 0) for x in xs] + [boat(x, math.pi) for x in reversed(xs)]
+put((lid, [tuple(range(len(lid)))]), 'coat', STEEL_D, closed=False)
+put(([p.copy() for p in lid], [tuple(reversed(range(len(lid))))]), 'coat', STEEL_D, closed=False)
+for s in (0, 1):
+    for i in range(7):
+        x, a = -18 + i * 3.9, math.radians(24)
+        p = boat(x, a if s == 0 else math.pi - a)
+        out = V(0, 0.12, 1 if s == 0 else -1).normalized()
+        m = aim(p, out)
+        put(lathe([(-0.1, 0.62), (0.16, 0.62), (0.2, 0.46), (0.1, 0.44)], 10), 'brass', BRASS, m, closed=False)
+        put(([V(math.cos(k / 10 * TAU) * 0.46, math.sin(k / 10 * TAU) * 0.46, 0.11) for k in range(10)], [tuple(range(10))]), 'glow', AMBER if i % 3 else LAMP, m, closed=False)
+# Her old rudder.
+for z in (-0.12, 0.12):
+    put(solid([[V(x, y, z + dz) for x, y in ((-20.5, -1.4), (-26.2, 1.0), (-26.6, -7.6), (-23.4, -7.9), (-19.4, -4.4))] for dz in (-0.04, 0.04)]), 'coat', shade(OXBLOOD, 0.9))
+for x, y in ((-20.6, -1.4), (-20.6, -4.0), (-22.6, -6.4)):
+    bar(V(x, y - 0.4, 0), V(-26.3, y, 0), 0.22)
+
+part('anchor')
+# A chain, and an anchor nobody could lift. 9 long.
+for i in range(15):
+    m = place(0, -0.2 - i * 0.42, 0, ry=math.pi / 2 * (i % 2))
+    put(tube([V(math.cos(k / 8 * TAU) * 0.17, math.sin(k / 8 * TAU) * 0.3, 0) for k in range(8)], 0.07, 3, close=True), 'iron', DARK, m)
+bar(V(0, -6.4, 0), V(0, -9.0, 0), 0.2, colour=DARK, seg=6)
+bar(V(-1.0, -6.9, 0), V(1.0, -6.9, 0), 0.14, colour=DARK, seg=5)
+put(tube(curve([V(-1.7, -7.7, 0), V(-1.25, -8.7, 0), V(0, -9.1, 0), V(1.25, -8.7, 0), V(1.7, -7.7, 0)], 11), 0.2, 5), 'iron', DARK)
+for s in (-1, 1):
+    put(solid([[V(s * x, y, z) for x, y in ((1.15, -7.95), (1.85, -7.1), (2.0, -8.0))] for z in (-0.3, 0.3)]), 'iron', DARK)
+
+part('stubs')
+# Pipes that were cut off short by the weather, and hoses with nothing on the end of them.
+for x, z, r, long, bend in ((-5.0, 1.5, 0.75, 4.6, 0.5), (-1.8, -1.6, 0.5, 6.4, -0.9), (1.6, 1.4, 0.9, 3.6, 0.3), (4.2, -1.0, 0.45, 5.4, 1.2)):
+    path = curve([V(x, 0.3, z), V(x, -long * 0.55, z), V(x + bend, -long, z + bend * 0.3)], 8)
+    put(tube(path, r, 9, caps=False), 'iron', lambda p: mix(STEEL, RUST, 0.5))
+    # The torn end: teeth of plate, each bent its own way.
+    e, d = path[-1], (path[-1] - path[-2]).normalized()
+    m = aim(e, d)
+    for k in range(7):
+        a0, a1 = k / 7 * TAU, (k + 1) / 7 * TAU
+        o = dice.uniform(0.9, 1.5)
+        tip = V(math.cos((a0 + a1) / 2) * r * o, math.sin((a0 + a1) / 2) * r * o, dice.uniform(0.3, 0.9))
+        tri = [V(math.cos(a0) * r, math.sin(a0) * r, -0.05), V(math.cos(a1) * r, math.sin(a1) * r, -0.05), tip]
+        put((tri, [(0, 1, 2)]), 'iron', RUST, m, closed=False)
+        put((tri, [(2, 1, 0)]), 'iron', SOOT, m, closed=False)
+    flange(place(x, -1.0, z), r)
+for x, z, long, way in ((-6.6, -0.6, 7.4, 1.4), (0.2, 2.2, 8.6, -1.6), (3.0, 1.8, 6.6, 1.1), (6.2, 0.8, 7.8, -1.0)):
+    put(tube(curve([V(x, 0.2, z), V(x + way * 0.2, -long * 0.4, z), V(x + way * 0.6, -long * 0.75, z + 0.3), V(x + way * 1.3, -long, z - 0.2)], 12), 0.14, 5), 'iron', DARK)
+
+part('cistern')
+# A water tank on legs, staved like a barrel, with a pointed hat on. 7.9 high.
+for k in range(4):
+    a = 45 + k * 90
+    bar(polar(2.0, a, 0), polar(1.75, a, 3.0), 0.17)
+    bar(polar(1.98, a, 0.3), polar(1.8, a + 90, 2.7), 0.07)
+    bar(polar(1.98, a + 90, 0.3), polar(1.8, a, 2.7), 0.07)
+    put(box(0.8, 0.16, 0.8), 'iron', STEEL_L, at(2.0, a, 0.08))
+spin([(2.85, 0.0), (2.85, 2.35), (3.05, 2.4), (3.06, 2.15)], 20, 'coat', STEEL_D)
+for k in range(20):
+    a0, a1 = k / 20 * 360, (k + 1) / 20 * 360
+    tone = mix(WOOD, WOOD_D, dice.random() * 0.6)
+    put(grid([[polar(r, a1, y), polar(r, a0, y)] for y, r in ((3.0, 2.08), (4.6, 2.2), (6.3, 2.08))]), 'coat', tone, closed=False)
+for y, r in ((3.4, 2.13), (4.6, 2.22), (5.9, 2.13)):
+    spin([(y - 0.1, r), (y - 0.08, r + 0.09), (y + 0.08, r + 0.09), (y + 0.1, r)], 20, 'brass', shade(BRASS, 0.85))
+spin([(6.15, 2.0), (6.2, 2.5), (6.32, 2.5), (7.4, 0.35), (7.45, 0.45), (7.65, 0.4), (7.9, 0.0)], 20, 'coat', lambda p: COPPER if p.y < 7.35 else BRASS)
+put(tube([V(0, 2.9, 0), V(0, 0.9, 0), V(0.0, 0.5, 0.5), V(0, 0.45, 1.6)], 0.2, 6), 'brass', BRASS)
+put(tube([V(0, 0.45, 1.5), V(0, 0.15, 1.75)], 0.27, 6), 'iron', DARK)
+for s in (-0.22, 0.22):
+    bar(V(2.45, 0, s), V(2.35, 6.3, s), 0.045, seg=3)
+for k in range(12):
+    bar(V(2.43, 0.4 + k * 0.5, -0.22), V(2.43, 0.4 + k * 0.5, 0.22), 0.03, seg=3)
+
 
 # ================================================================ WEATHER
 SUN = V(-30, 40, 25).normalized()
